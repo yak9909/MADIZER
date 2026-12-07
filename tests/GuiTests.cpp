@@ -1,0 +1,125 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "gui/Palette.h"
+#include "plugin/PluginEditor.h"
+#include "plugin/PluginProcessor.h"
+
+namespace
+{
+juce::Component* findById(juce::Component& root, const juce::String& id)
+{
+    if (root.getComponentID() == id)
+        return &root;
+
+    for (auto* child : root.getChildren())
+        if (auto* found = findById(*child, id))
+            return found;
+
+    return nullptr;
+}
+
+void collectAll(juce::Component& root, juce::Array<juce::Component*>& out)
+{
+    out.add(&root);
+    for (auto* child : root.getChildren())
+        collectAll(*child, out);
+}
+
+juce::Rectangle<int> boundsInEditor(juce::Component& editor, juce::Component& c)
+{
+    return editor.getLocalArea(c.getParentComponent(), c.getBounds());
+}
+} // namespace
+
+TEST_CASE("palette matches the values taken from reference image 1 (D-060)")
+{
+    using namespace madizer::gui;
+    REQUIRE(palette::background == juce::Colour(0xff0d0e11));
+    REQUIRE(palette::panel == juce::Colour(0xff1d1e21));
+    REQUIRE(palette::raised == juce::Colour(0xff222329));
+    REQUIRE(palette::outline == juce::Colour(0xff35353b));
+    REQUIRE(palette::text == juce::Colour(0xffd0d0d0));
+    REQUIRE(palette::selection == juce::Colour(0xff3b2f5f));
+    REQUIRE(palette::tabSelected == juce::Colour(0xff382372));
+    REQUIRE(palette::accent == juce::Colour(0xff9170ee));
+    REQUIRE(palette::line == juce::Colour(0xffa17ffb));
+}
+
+TEST_CASE("editor contains every panel of the layout draft (10 section 3.5)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    for (auto id : { "header", "tabs", "page-main", "page-pre", "page-mod", "page-fx",
+                     "layers", "waveform", "play", "sequence", "env", "macros", "bottom" })
+    {
+        INFO(id);
+        REQUIRE(findById(editor, id) != nullptr);
+    }
+}
+
+TEST_CASE("switching tabs shows exactly one page")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    const juce::StringArray pages { "page-main", "page-pre", "page-mod", "page-fx" };
+    REQUIRE(editor.getCurrentPage() == 0);
+
+    for (int i = 0; i < pages.size(); ++i)
+    {
+        editor.showPage(i);
+        REQUIRE(editor.getCurrentPage() == i);
+        for (int j = 0; j < pages.size(); ++j)
+            REQUIRE(findById(editor, pages[j])->isVisible() == (i == j));
+    }
+}
+
+TEST_CASE("no component takes keyboard focus outside text entry (D-016)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    juce::Array<juce::Component*> all;
+    collectAll(editor, all);
+    REQUIRE(all.size() > 20);
+
+    for (auto* c : all)
+    {
+        if (dynamic_cast<juce::TextEditor*>(c) != nullptr)
+            continue; // 値・文字列の入力中だけ現れる入力欄
+        INFO(c->getComponentID() << " " << typeid(*c).name());
+        REQUIRE_FALSE(c->getWantsKeyboardFocus());
+    }
+}
+
+TEST_CASE("main page panels fit in the window and do not overlap")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    const juce::StringArray ids { "header", "tabs", "layers", "waveform", "play",
+                                  "sequence", "env", "macros", "bottom" };
+    juce::Array<juce::Rectangle<int>> rects;
+
+    for (auto& id : ids)
+    {
+        auto* c = findById(editor, id);
+        auto r = boundsInEditor(editor, *c);
+        INFO(id << " " << r.toString());
+        REQUIRE_FALSE(r.isEmpty());
+        REQUIRE(editor.getLocalBounds().contains(r));
+        rects.add(r);
+    }
+
+    for (int i = 0; i < rects.size(); ++i)
+        for (int j = i + 1; j < rects.size(); ++j)
+        {
+            INFO(ids[i] << " / " << ids[j]);
+            REQUIRE_FALSE(rects[i].intersects(rects[j]));
+        }
+}

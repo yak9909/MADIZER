@@ -27,9 +27,18 @@ clap_juce_extensions_plugin(TARGET MADIZER
 
 target_sources(MADIZER PRIVATE
     src/plugin/PluginProcessor.cpp
-    src/plugin/PluginEditor.cpp)
+    src/plugin/PluginEditor.cpp
+    src/gui/MadizerLookAndFeel.cpp
+    src/gui/Widgets.cpp
+    src/gui/MainPanels.cpp
+    src/gui/Chrome.cpp)
 
 target_include_directories(MADIZER PUBLIC src)
+
+# ソースは UTF-8（日本語のコメントを含む）。MSVC は指定しないと Shift_JIS として読む。
+if(MSVC)
+    target_compile_options(MADIZER PUBLIC /utf-8)
+endif()
 
 target_compile_definitions(MADIZER PUBLIC
     JUCE_WEB_BROWSER=0
@@ -53,7 +62,9 @@ FetchContent_Declare(Catch2
 FetchContent_MakeAvailable(Catch2)
 
 add_executable(madizer_tests
-    tests/SmokeTests.cpp)
+    tests/SmokeTests.cpp
+    tests/GuiTests.cpp
+    tests/SnapshotTool.cpp)
 
 target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain)
 target_include_directories(madizer_tests PRIVATE src $<TARGET_PROPERTY:MADIZER,INCLUDE_DIRECTORIES>)
