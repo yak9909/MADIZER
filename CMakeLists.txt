@@ -1,0 +1,65 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(MADIZER VERSION 0.1.0)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_subdirectory(external/JUCE)
+add_subdirectory(external/clap-juce-extensions EXCLUDE_FROM_ALL)
+
+juce_add_plugin(MADIZER
+    COMPANY_NAME "MADIZER"
+    BUNDLE_ID "com.madizer.madizer"
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    PLUGIN_MANUFACTURER_CODE Mdzr
+    PLUGIN_CODE Mdz1
+    FORMATS VST3 Standalone
+    PRODUCT_NAME "MADIZER")
+
+clap_juce_extensions_plugin(TARGET MADIZER
+    CLAP_ID "com.madizer.madizer"
+    CLAP_FEATURES instrument sampler stereo)
+
+target_sources(MADIZER PRIVATE
+    src/plugin/PluginProcessor.cpp
+    src/plugin/PluginEditor.cpp)
+
+target_include_directories(MADIZER PUBLIC src)
+
+target_compile_definitions(MADIZER PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0)
+
+target_link_libraries(MADIZER
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_formats
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# ---- テスト ----
+include(FetchContent)
+FetchContent_Declare(Catch2
+    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+    GIT_TAG v3.7.1)
+FetchContent_MakeAvailable(Catch2)
+
+add_executable(madizer_tests
+    tests/SmokeTests.cpp)
+
+target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain)
+target_include_directories(madizer_tests PRIVATE src $<TARGET_PROPERTY:MADIZER,INCLUDE_DIRECTORIES>)
+target_compile_definitions(madizer_tests PRIVATE $<TARGET_PROPERTY:MADIZER,COMPILE_DEFINITIONS>)
+
+include(CTest)
+list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+include(Catch)
+catch_discover_tests(madizer_tests)
