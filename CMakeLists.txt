@@ -29,6 +29,7 @@ target_sources(MADIZER PRIVATE
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
     src/gui/MadizerLookAndFeel.cpp
+    src/gui/Neumorph.cpp
     src/gui/Widgets.cpp
     src/gui/MainPanels.cpp
     src/gui/Chrome.cpp)
@@ -64,6 +65,7 @@ FetchContent_MakeAvailable(Catch2)
 add_executable(madizer_tests
     tests/SmokeTests.cpp
     tests/GuiTests.cpp
+    tests/EnvScaleTests.cpp
     tests/SnapshotTool.cpp)
 
 target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain)

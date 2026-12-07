@@ -17,5 +17,10 @@ inline const juce::Colour line        { 0xffa17ffb }; // 線（波形・エン�
 
 // 上の色から作る補助の色
 inline juce::Colour textDim()   { return text.withAlpha(0.55f); }
-inline juce::Colour knobBody()  { return background.interpolatedWith(raised, 0.5f); }
+inline juce::Colour knobBody()  { return raised; }
+// ニューモーフィズム（D-061）：窓の背景はパネルより少しだけ暗くし、影と光の両方が見えるようにする
+inline juce::Colour window()    { return background.interpolatedWith(panel, 0.72f); }
+inline juce::Colour well()      { return background; }                         // へこんだ面（グラフ、溝）
+inline juce::Colour shadow()    { return juce::Colours::black.withAlpha(0.62f); }
+inline juce::Colour light()     { return juce::Colours::white.withAlpha(0.055f); }
 } // namespace madizer::gui::palette

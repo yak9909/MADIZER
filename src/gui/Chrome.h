@@ -6,35 +6,27 @@
 
 namespace madizer::gui
 {
-// 見出し：ロゴ、プリセット、元に戻す・やり直す、設定
+// ページのタブ（見出しの中、ロゴのすぐ右。10 §3.5）
+class PageTabs : public Segmented
+{
+public:
+    explicit PageTabs(const juce::StringArray& pageNames);
+};
+
+// 見出し：ロゴ、ページのタブ、プリセット、元に戻す・やり直す、設定
 class HeaderBar : public juce::Component
 {
 public:
-    HeaderBar();
+    explicit HeaderBar(const juce::StringArray& pageNames);
     void paint(juce::Graphics& g) override;
     void resized() override;
+    PageTabs tabs;
 
 private:
     IconButton prevPreset { "prev", IconButton::Icon::chevronLeft }, nextPreset { "next", IconButton::Icon::chevronRight };
     juce::ComboBox preset;
     IconButton undo { "undo", IconButton::Icon::undo }, redo { "redo", IconButton::Icon::redo },
         settings { "settings", IconButton::Icon::gear };
-};
-
-// ページのタブと、鳴らし方のモード（D-054）
-class PageTabs : public juce::Component
-{
-public:
-    explicit PageTabs(const juce::StringArray& pageNames);
-    void resized() override;
-    void paint(juce::Graphics& g) override;
-    void setSelected(int index);
-    std::function<void(int)> onChange;
-
-private:
-    juce::OwnedArray<juce::TextButton> buttons;
-    juce::Label modeLabel;
-    juce::ComboBox mode;
 };
 
 // キースイッチの鍵盤の色を変える鍵盤
@@ -50,10 +42,11 @@ protected:
                        juce::Colour noteFillColour) override;
 
 private:
-    static bool isKeyswitch(int note) { return note >= 24 && note < 36; } // 見本：C1〜B1
+    // 見本：C0〜B0（ノート番号 24〜35。真ん中の C＝C3 の表記）
+    static bool isKeyswitch(int note) { return note >= 24 && note < 36; }
 };
 
-// 下段：ピッチ・モジュレーションのホイール、グライド、ボイス数、ボイスモード、鍵盤
+// 下段（演奏）：ホイール、MACRO、鍵盤、ボイス数・ボイスモード・グライド。どのページでも見える
 class BottomBar : public juce::Component
 {
 public:
@@ -64,6 +57,7 @@ public:
 private:
     juce::Slider pitchWheel, modWheel;
     juce::Label pitchLabel, modLabel, voicesLabel;
+    MacroStrip macros;
     std::unique_ptr<Knob> glide;
     juce::ComboBox voices, voiceMode;
     MadizerKeyboard keyboard;
@@ -80,19 +74,23 @@ private:
     juce::String title, note;
 };
 
-// MAIN ページ
+// MAIN ページ（案 1。10 §3.5）
 class MainPage : public juce::Component
 {
 public:
     MainPage();
+    void paint(juce::Graphics& g) override;
     void resized() override;
 
 private:
+    void selectSlice(int index);
+
     LayerList layers;
+    LayerPanel layer;
     WaveformView waveform;
-    PlayPanel play;
-    SequencePanel sequence;
+    SlicePanel slice;
     EnvPanel env;
-    MacroPanel macros;
+    SequencePanel sequence;
+    std::vector<SliceSettings> sliceSettings;
 };
 } // namespace madizer::gui

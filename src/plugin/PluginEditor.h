@@ -23,8 +23,7 @@ private:
     madizer::gui::MadizerLookAndFeel lookAndFeel; // 子より先に作り、後に壊す
     juce::MidiKeyboardState keyboardState;
 
-    madizer::gui::HeaderBar header;
-    madizer::gui::PageTabs tabs { { "MAIN", "PRE", "MOD", "FX" } };
+    madizer::gui::HeaderBar header { { "MAIN", "PRE", "MOD", "FX" } };
     madizer::gui::MainPage mainPage;
     madizer::gui::PlaceholderPage prePage { "page-pre", "PRE", "Pre-process chain and harmonic operations. Layout to be decided." };
     madizer::gui::PlaceholderPage modPage { "page-mod", "MOD", "MACRO, ENV, LFO and the modulation matrix. Layout to be decided." };

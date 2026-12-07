@@ -45,14 +45,14 @@ TEST_CASE("palette matches the values taken from reference image 1 (D-060)")
     REQUIRE(palette::line == juce::Colour(0xffa17ffb));
 }
 
-TEST_CASE("editor contains every panel of the layout draft (10 section 3.5)")
+TEST_CASE("editor contains every panel of layout 1 (10 section 3.5)")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
     MadizerAudioProcessor processor;
     MadizerAudioProcessorEditor editor(processor);
 
     for (auto id : { "header", "tabs", "page-main", "page-pre", "page-mod", "page-fx",
-                     "layers", "waveform", "play", "sequence", "env", "macros", "bottom" })
+                     "layers", "layer", "waveform", "slice", "env", "env-graph", "sequence", "macros", "bottom" })
     {
         INFO(id);
         REQUIRE(findById(editor, id) != nullptr);
@@ -102,8 +102,7 @@ TEST_CASE("main page panels fit in the window and do not overlap")
     MadizerAudioProcessor processor;
     MadizerAudioProcessorEditor editor(processor);
 
-    const juce::StringArray ids { "header", "tabs", "layers", "waveform", "play",
-                                  "sequence", "env", "macros", "bottom" };
+    const juce::StringArray ids { "header", "layers", "layer", "waveform", "slice", "env", "sequence", "bottom" };
     juce::Array<juce::Rectangle<int>> rects;
 
     for (auto& id : ids)
@@ -122,4 +121,40 @@ TEST_CASE("main page panels fit in the window and do not overlap")
             INFO(ids[i] << " / " << ids[j]);
             REQUIRE_FALSE(rects[i].intersects(rects[j]));
         }
+}
+
+TEST_CASE("page tabs sit in the header, and the macros in the bottom bar (10 section 3.5)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    REQUIRE(boundsInEditor(editor, *findById(editor, "header")).contains(boundsInEditor(editor, *findById(editor, "tabs"))));
+    REQUIRE(boundsInEditor(editor, *findById(editor, "bottom")).contains(boundsInEditor(editor, *findById(editor, "macros"))));
+}
+
+TEST_CASE("panel edges and gaps are multiples of 8 (D-063)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    for (auto id : { "header", "tabs", "layers", "layer", "waveform", "slice", "env", "env-graph", "sequence", "macros", "bottom" })
+    {
+        const auto r = boundsInEditor(editor, *findById(editor, id));
+        INFO(id << " " << r.toString());
+        REQUIRE(r.getX() % 8 == 0);
+        REQUIRE(r.getY() % 8 == 0);
+        REQUIRE(r.getWidth() % 8 == 0);
+        REQUIRE(r.getHeight() % 8 == 0);
+    }
+
+    // パネルどうしの間は 16
+    const auto waveform = boundsInEditor(editor, *findById(editor, "waveform"));
+    const auto slice = boundsInEditor(editor, *findById(editor, "slice"));
+    const auto env = boundsInEditor(editor, *findById(editor, "env"));
+    const auto layers = boundsInEditor(editor, *findById(editor, "layers"));
+    REQUIRE(slice.getX() - waveform.getRight() == 16);
+    REQUIRE(env.getY() - waveform.getBottom() == 16);
+    REQUIRE(waveform.getX() - layers.getRight() == 16);
 }

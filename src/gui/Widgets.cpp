@@ -1,5 +1,7 @@
 #include "gui/Widgets.h"
+#include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
+#include "gui/Neumorph.h"
 #include "gui/Palette.h"
 
 namespace madizer::gui
@@ -10,30 +12,50 @@ Panel::Panel(const juce::String& componentId, const juce::String& t) : title(t)
     setComponentID(componentId);
 }
 
-void Panel::paint(juce::Graphics& g)
+void Panel::setTitle(const juce::String& newTitle)
 {
-    const auto area = getLocalBounds().toFloat().reduced(0.5f);
-    g.setColour(palette::panel);
-    g.fillRoundedRectangle(area, 6.0f);
-    g.setColour(palette::outline);
-    g.drawRoundedRectangle(area, 6.0f, 1.0f);
-
-    if (title.isNotEmpty())
-    {
-        g.setColour(palette::text);
-        g.setFont(uiFont(15.0f, true));
-        g.drawText(title, getTitleBarBounds().withTrimmedLeft(14), juce::Justification::centredLeft);
-    }
+    title = newTitle;
+    repaint();
 }
 
-juce::Rectangle<int> Panel::getTitleBarBounds() const
+void Panel::paint(juce::Graphics& g)
 {
-    return getLocalBounds().removeFromTop(titleHeight);
+    if (title.isEmpty())
+        return;
+
+    // 見出しの左に小さな紫の印を置く
+    const auto rowArea = getTitleRow();
+    const auto mark = juce::Rectangle<float>((float) rowArea.getX(), (float) rowArea.getCentreY() - 7.0f, 3.0f, 14.0f);
+    g.setColour(palette::accent);
+    g.fillRoundedRectangle(mark, 1.5f);
+
+    g.setColour(palette::text);
+    g.setFont(uiFont(14.0f, true).withExtraKerningFactor(0.08f));
+    g.drawText(title, rowArea.withTrimmedLeft(12), juce::Justification::centredLeft);
+}
+
+int Panel::getTitleTextWidth() const
+{
+    return 12 + juce::roundToInt(juce::GlyphArrangement::getStringWidth(uiFont(14.0f, true).withExtraKerningFactor(0.08f), title)) + 8;
+}
+
+juce::Rectangle<int> Panel::getTitleRow() const
+{
+    return { layout::pad, layout::space, getWidth() - 2 * layout::pad, layout::row };
 }
 
 juce::Rectangle<int> Panel::getContentBounds() const
 {
-    return getLocalBounds().withTrimmedTop(title.isNotEmpty() ? titleHeight : 0).reduced(10, 6);
+    auto area = getLocalBounds();
+    area.removeFromTop(title.isNotEmpty() ? layout::titleBar + layout::space : layout::pad);
+    return area.withTrimmedLeft(layout::pad).withTrimmedRight(layout::pad).withTrimmedBottom(layout::pad);
+}
+
+void paintPanelSurfaces(juce::Graphics& g, juce::Component& parent)
+{
+    for (auto* child : parent.getChildren())
+        if (child->isVisible() && dynamic_cast<Panel*>(child) != nullptr)
+            neu::drawRaised(g, child->getBounds().toFloat(), 12.0f, palette::panel, 1.0f);
 }
 
 // ---- Knob ----
@@ -53,12 +75,12 @@ Knob::Knob(const juce::String& name, double min, double max, double initial, con
     addAndMakeVisible(slider);
 
     nameLabel.setText(name, juce::dontSendNotification);
-    nameLabel.setFont(uiFont(12.5f, true));
+    nameLabel.setFont(uiFont(11.5f, true).withExtraKerningFactor(0.06f));
     nameLabel.setJustificationType(juce::Justification::centred);
     nameLabel.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(nameLabel);
 
-    valueLabel.setFont(uiFont(12.5f));
+    valueLabel.setFont(uiFont(11.5f));
     valueLabel.setColour(juce::Label::textColourId, palette::textDim());
     valueLabel.setJustificationType(juce::Justification::centred);
     valueLabel.setEditable(false, true, false);
@@ -73,9 +95,9 @@ Knob::Knob(const juce::String& name, double min, double max, double initial, con
 void Knob::resized()
 {
     auto area = getLocalBounds();
-    valueLabel.setBounds(area.removeFromBottom(16));
-    nameLabel.setBounds(area.removeFromBottom(16));
-    slider.setBounds(area.reduced(2));
+    valueLabel.setBounds(area.removeFromBottom(layout::label));
+    nameLabel.setBounds(area.removeFromBottom(layout::label));
+    slider.setBounds(area);
 }
 
 void Knob::updateValueText()
@@ -87,6 +109,59 @@ void Knob::updateValueText()
     valueLabel.setText(text + suffix, juce::dontSendNotification);
 }
 
+// ---- Segmented ----
+Segmented::Segmented(const juce::StringArray& o, int s) : options(o), selected(s)
+{
+}
+
+juce::Rectangle<float> Segmented::segmentBounds(int index) const
+{
+    auto inner = getLocalBounds().toFloat().reduced(3.0f);
+    const float w = inner.getWidth() / (float) options.size();
+    return inner.withX(inner.getX() + w * (float) index).withWidth(w);
+}
+
+void Segmented::paint(juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    const float radius = juce::jmin(8.0f, area.getHeight() * 0.3f);
+    neu::drawInset(g, area, radius, palette::well(), 0.6f);
+
+    for (int i = 0; i < options.size(); ++i)
+    {
+        const auto seg = segmentBounds(i);
+        const bool on = i == selected;
+        if (on)
+        {
+            neu::drawRaised(g, seg.reduced(1.0f), radius - 2.0f, palette::raised, 0.3f);
+            // 選んでいる印：下に紫の細い線
+            g.setColour(palette::accent.withAlpha(0.9f));
+            g.fillRoundedRectangle(seg.withSizeKeepingCentre(juce::jmin(18.0f, seg.getWidth() * 0.4f), 2.0f)
+                                       .withY(seg.getBottom() - 5.0f), 1.0f);
+        }
+        g.setColour(on ? palette::accent.brighter(0.35f) : palette::textDim());
+        g.setFont(uiFont(fontHeight, true).withExtraKerningFactor(0.05f));
+        g.drawText(options[i], seg.toNearestInt(), juce::Justification::centred);
+    }
+}
+
+void Segmented::mouseDown(const juce::MouseEvent& e)
+{
+    for (int i = 0; i < options.size(); ++i)
+        if (segmentBounds(i).contains(e.position))
+            setSelected(i, true);
+}
+
+void Segmented::setSelected(int index, bool notify)
+{
+    if (index == selected)
+        return;
+    selected = index;
+    repaint();
+    if (notify && onChange)
+        onChange(selected);
+}
+
 // ---- IconButton ----
 IconButton::IconButton(const juce::String& name, Icon i) : juce::Button(name), icon(i)
 {
@@ -94,14 +169,24 @@ IconButton::IconButton(const juce::String& name, Icon i) : juce::Button(name), i
 
 void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
-    const auto area = getLocalBounds().toFloat().reduced(6.0f);
+    auto box = getLocalBounds().toFloat();
+    if (raisedStyle)
+    {
+        const auto shape = box.reduced(3.0f);
+        if (down || getToggleState())
+            neu::drawInset(g, shape, 8.0f, palette::well(), 0.5f);
+        else
+            neu::drawRaised(g, shape, 8.0f, palette::raised, 0.3f);
+    }
+
+    const auto area = box.reduced(raisedStyle ? 10.0f : 6.0f);
     const auto c = area.getCentre();
     const auto r = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f;
 
     auto colour = palette::text;
-    if (icon == Icon::power)
-        colour = getToggleState() ? palette::accent : palette::textDim();
-    if (highlighted || down)
+    if (icon == Icon::power || icon == Icon::lock)
+        colour = getToggleState() ? palette::accent.brighter(0.2f) : palette::textDim();
+    if (highlighted && !down)
         colour = colour.brighter(0.3f);
     g.setColour(colour);
 
@@ -118,7 +203,6 @@ void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
             const float startAngle = -1.15f, endAngle = 2.5f;
             p.addCentredArc(c.x, c.y, radius, radius, 0.0f, startAngle, endAngle, true);
             const auto tip = c.getPointOnCircumference(radius, startAngle);
-            // 反時計回りの進む向き
             const juce::Point<float> forward(-std::cos(startAngle), -std::sin(startAngle));
             for (float side : { 0.6f, -0.6f })
             {
@@ -159,7 +243,31 @@ void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
             g.drawLine(c.x, c.y - r * 0.95f, c.x, c.y - r * 0.15f, 1.6f);
             break;
         }
+        case Icon::lock:
+        {
+            // 南京錠：四角い本体と、上の輪（外しているときは輪を右にずらして開いた形にする）
+            const auto body = juce::Rectangle<float>(c.x - r * 0.62f, c.y - r * 0.05f, r * 1.24f, r * 0.95f);
+            g.fillRoundedRectangle(body, 2.0f);
+            const float shackleX = getToggleState() ? c.x : c.x + r * 0.45f;
+            const float shackleBottom = getToggleState() ? body.getY() : body.getY() - r * 0.25f;
+            p.startNewSubPath(shackleX - r * 0.38f, shackleBottom);
+            p.lineTo(shackleX - r * 0.38f, c.y - r * 0.45f);
+            p.addCentredArc(shackleX, c.y - r * 0.45f, r * 0.38f, r * 0.38f, 0.0f, -juce::MathConstants<float>::halfPi,
+                            juce::MathConstants<float>::halfPi);
+            p.lineTo(shackleX + r * 0.38f, body.getY());
+            g.strokePath(p, stroke);
+            break;
+        }
     }
+}
+
+// ---- 小さな見出し ----
+void setupCaption(juce::Label& label, const juce::String& text)
+{
+    label.setText(text, juce::dontSendNotification);
+    label.setFont(uiFont(11.5f, true).withExtraKerningFactor(0.08f));
+    label.setColour(juce::Label::textColourId, palette::textDim());
+    label.setBorderSize({ 0, 0, 0, 0 });
 }
 
 // ---- キーボード入力 ----
