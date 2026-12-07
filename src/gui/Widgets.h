@@ -64,6 +64,8 @@ private:
 
     void showValueInName(bool show);
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    juce::String ringSignature() const;
+    void repaintRing();
     juce::String sourceOf(const SourceDetails& details) const;
     juce::String ringSource() const;   // 輪に出す・輪で量を変える接続のソース
     void showModMenu();
@@ -78,6 +80,7 @@ private:
     juce::String modTarget;
     ModulationHub* hub = nullptr;
     bool dropHover = false;
+    juce::String lastRingSignature;
     std::unique_ptr<ModRing> ring;
 };
 

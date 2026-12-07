@@ -160,6 +160,8 @@ Knob::Knob(const juce::String& n, double min, double max, double initial, const 
     slider.setDoubleClickReturnValue(true, initial);
     slider.onValueChange = [this] {
         updateValueText();
+        if (lastRingSignature.containsChar(':'))   // つないでいれば、つまみの外にはみ出す輪も描き直す
+            repaintRing();
         if (onChange)
             onChange();
     };
@@ -226,9 +228,35 @@ void Knob::parentHierarchyChanged()
         hub->addChangeListener(this);
 }
 
+// ハブが変わるたびに全部のつまみを描き直すと、画面のほぼ全体の描き直しになって重い。
+// 輪の見た目を決めるもの（つなげるか・接続の中身・注目しているソース）を文字列にまとめ、変わったときだけ輪のまわりを描き直す。
+juce::String Knob::ringSignature() const
+{
+    if (hub == nullptr || modTarget.isEmpty())
+        return {};
+    juce::String sig;
+    if (hub->dragging.isNotEmpty() && ModMatrix::canConnect(hub->dragging, modTarget))
+        sig << "drag;";
+    const auto links = hub->matrix.linksTo(modTarget);
+    for (auto& l : links)
+        sig << l.source << ':' << l.amount << ':' << (int) l.bipolar << (int) l.bypass << ';';
+    if (!links.empty())
+        sig << "focus=" << hub->focused;
+    return sig;
+}
+
+void Knob::repaintRing()
+{
+    repaint(slider.getBounds().expanded(ringRoom + 4));
+}
+
 void Knob::changeListenerCallback(juce::ChangeBroadcaster*)
 {
-    repaint();
+    auto sig = ringSignature();
+    if (sig == lastRingSignature)
+        return;
+    lastRingSignature = std::move(sig);
+    repaintRing();
 }
 
 juce::String Knob::sourceOf(const SourceDetails& details) const
@@ -259,13 +287,13 @@ bool Knob::isInterestedInDragSource(const SourceDetails& details)
 void Knob::itemDragEnter(const SourceDetails&)
 {
     dropHover = true;
-    repaint();
+    repaintRing();
 }
 
 void Knob::itemDragExit(const SourceDetails&)
 {
     dropHover = false;
-    repaint();
+    repaintRing();
 }
 
 void Knob::itemDropped(const SourceDetails& details)

@@ -75,10 +75,9 @@ void drawSelectedTab(juce::Graphics& g, juce::Rectangle<float> area)
 
 void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width)
 {
-    g.setColour(colour.withAlpha(0.10f));
-    g.strokePath(path, juce::PathStrokeType(width + 6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour(colour.withAlpha(0.22f));
-    g.strokePath(path, juce::PathStrokeType(width + 2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    // 以前は太さを変えて 3 回描いていたが、重いので光は 1 回にした
+    g.setColour(colour.withAlpha(0.16f));
+    g.strokePath(path, juce::PathStrokeType(width + 4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setColour(colour);
     g.strokePath(path, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }

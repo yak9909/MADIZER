@@ -119,13 +119,37 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     pan = std::make_unique<Knob>("PAN", -100.0, 100.0, 0.0);
     unison = std::make_unique<Knob>("UNI", 1.0, 16.0, 1.0);
     detune = std::make_unique<Knob>("DET", 0.0, 100.0, 20.0, " %");
+    spread = std::make_unique<Knob>("SPREAD", 0.0, 100.0, 50.0, " %");
+    randomStart = std::make_unique<Knob>("RAND", 0.0, 100.0, 0.0, " %");   // 再生開始位置のばらつき（05 §3.8）
+    setupCaption(unisonLabel, "UNISON");
 
-    for (juce::Component* c : { (juce::Component*) &playbackLabel, (juce::Component*) &playback,
-                                (juce::Component*) &formantLabel, (juce::Component*) &formantMode })
+    // 再生方式ごとのつまみ（05 §3.6・§3.7）。リサンプル再生は速さがピッチで決まるので、つまみを持たない
+    speed = std::make_unique<Knob>("SPEED", 0.0, 400.0, 100.0, " %");
+    scan = std::make_unique<Knob>("SCAN", 0.0, 100.0, 0.0, " %");
+    frame = std::make_unique<Knob>("FRAME", 0.0, 100.0, 0.0, " %");
+    methodNote.setText("Loop is set per slice (SLICE)", juce::dontSendNotification);
+    methodNote.setFont(uiFont(10.5f));
+    methodNote.setColour(juce::Label::textColourId, palette::textDim());
+    methodNote.setJustificationType(juce::Justification::centredLeft);
+    playback.onChange = [this] { showMethodKnobs(); };
+
+    for (juce::Component* c : { (juce::Component*) &playbackLabel, (juce::Component*) &playback, (juce::Component*) &methodNote,
+                                (juce::Component*) &formantLabel, (juce::Component*) &formantMode, (juce::Component*) &unisonLabel })
         addAndMakeVisible(c);
-    for (auto* k : { oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(), vol.get(), pan.get(),
-                     unison.get(), detune.get() })
+    for (auto* k : { speed.get(), scan.get(), frame.get(), oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(),
+                     vol.get(), pan.get(), unison.get(), detune.get(), spread.get(), randomStart.get() })
         addAndMakeVisible(k);
+    showMethodKnobs();
+}
+
+void LayerPanel::showMethodKnobs()
+{
+    const int method = playback.getSelectedItemIndex();   // 0 Resample, 1 PSOLA, 2 Resynth, 3 Wavetable
+    speed->setVisible(method == 1 || method == 2);
+    scan->setVisible(method == 2);
+    frame->setVisible(method == 3);
+    methodNote.setVisible(method == 0);
+    resized();
 }
 
 void LayerPanel::showLayer(int index, const juce::String& name)
@@ -136,7 +160,9 @@ void LayerPanel::showLayer(int index, const juce::String& name)
     // 連続的に動かす CRS を使う（マスター §5 の用語集）。つなぐ先はレイヤーごとに別
     const auto prefix = "layer" + juce::String(index + 1) + ".";
     for (auto [knob, id] : { std::pair { fin.get(), "fin" }, { crs.get(), "crs" }, { keep.get(), "keep" },
-                             { shift.get(), "shift" }, { vol.get(), "vol" }, { pan.get(), "pan" }, { detune.get(), "detune" } })
+                             { shift.get(), "shift" }, { vol.get(), "vol" }, { pan.get(), "pan" }, { detune.get(), "detune" },
+                             { spread.get(), "spread" }, { randomStart.get(), "rand" }, { speed.get(), "speed" },
+                             { scan.get(), "scan" }, { frame.get(), "frame" } })
         knob->setModTarget(prefix + id);
 }
 
@@ -146,13 +172,27 @@ void LayerPanel::resized()
     auto area = getContentBounds();
     placeLabelled(area.removeFromTop(row), playbackLabel, playback, 88);
     area.removeFromTop(space);
+    // 再生方式ごとのつまみ：見えているものだけを左から詰める
+    auto methodRow = area.removeFromTop(knobH);
+    for (auto* k : { speed.get(), scan.get(), frame.get() })
+        if (k->isVisible())
+        {
+            k->setBounds(methodRow.removeFromLeft(smallKnobW));
+            methodRow.removeFromLeft(space);
+        }
+    methodNote.setBounds(methodRow.withSizeKeepingCentre(methodRow.getWidth(), row));
+    area.removeFromTop(pad);
     placeKnobs(area.removeFromTop(knobH), { oct.get(), sem.get(), fin.get(), crs.get() }, smallKnobW);
     area.removeFromTop(pad);
     placeLabelled(area.removeFromTop(row), formantLabel, formantMode, 88);
     area.removeFromTop(space);
     placeKnobs(area.removeFromTop(knobH), { keep.get(), shift.get() }, smallKnobW);
     area.removeFromTop(pad);
-    placeKnobs(area.removeFromTop(knobH), { vol.get(), pan.get(), unison.get(), detune.get() }, smallKnobW);
+    placeKnobs(area.removeFromTop(knobH), { vol.get(), pan.get() }, smallKnobW);
+    area.removeFromTop(pad);
+    unisonLabel.setBounds(area.removeFromTop(label));
+    area.removeFromTop(space);
+    placeKnobs(area.removeFromTop(knobH), { unison.get(), detune.get(), spread.get(), randomStart.get() }, smallKnobW);
 }
 
 // ---- WaveformView ----
@@ -451,13 +491,20 @@ void WaveformView::paint(juce::Graphics& g)
     // 中心線と波形（選んでいるスライスの中は明るく）
     g.setColour(palette::outline.withAlpha(0.6f));
     g.drawHorizontalLine((int) midY, (float) area.getX(), (float) area.getRight());
+    // 縦線を 1 本ずつ描くと遅い（約 900 回の描画）ので、色ごとに長方形の一覧にまとめて 1 回で塗る
+    juce::RectangleList<float> inside, outside;
+    inside.ensureStorageAllocated((int) peaks.size());
     for (size_t i = 0; i < peaks.size(); ++i)
     {
         const float t = (float) i / (float) peaks.size();
         const bool inSelection = model.isWhole() || (t >= region.start && t < region.end);
-        g.setColour(inSelection ? palette::line.brighter(0.15f) : palette::line.withAlpha(0.55f));
-        g.drawVerticalLine(juce::roundToInt(toX(t)), midY - peaks[i] * half, midY + peaks[i] * half);
+        const float h = juce::jmax(1.0f, peaks[i] * half * 2.0f);
+        (inSelection ? inside : outside).addWithoutMerging({ (float) juce::roundToInt(toX(t)), midY - h * 0.5f, 1.0f, h });
     }
+    g.setColour(palette::line.brighter(0.15f));
+    g.fillRectList(inside);
+    g.setColour(palette::line.withAlpha(0.55f));
+    g.fillRectList(outside);
 
     if (searchLabelX >= 0.0f)
     {

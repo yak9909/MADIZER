@@ -4,9 +4,16 @@
 #include "plugin/PluginProcessor.h"
 
 #include <iostream>
+#include <map>
+
+#if JUCE_WINDOWS
+ #define NOMINMAX
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
+#endif
 
 // 描画と A/B の切り替えにかかる時間を測る道具。ふだんは実行しない（[.] のタグ）。
-// 使い方：madizer_tests "[bench]"
+// 使い方：Release で madizer_tests "[bench]"。読み方は docs/design/10-gui.md §3.12
 namespace
 {
 juce::Component* findById(juce::Component& root, const juce::String& id)
@@ -43,6 +50,20 @@ TEST_CASE("measure painting and A/B switching", "[.][bench]")
     paintAll();
     std::cout << "whole window paint: " << averageMs(3, paintAll) << " ms\n";
 
+    // 同じ画面をソフトウェア描画で描いたとき（JUCE 8 の Windows の既定は Direct2D）
+    juce::Image softImage(juce::Image::ARGB, editor.getWidth(), editor.getHeight(), true, juce::SoftwareImageType());
+    const auto paintSoft = [&] {
+        juce::Graphics g(softImage);
+        editor.paintEntireComponent(g, true);
+    };
+    paintSoft();
+    std::cout << "whole window paint (software): " << averageMs(5, paintSoft) << " ms\n";
+    std::cout << "env area paint (software): " << averageMs(5, [&] {
+        juce::Graphics g(softImage);
+        g.reduceClipRegion(editor.getLocalArea(findById(editor, "env")->getParentComponent(), findById(editor, "env")->getBounds()));
+        editor.paintEntireComponent(g, true);
+    }) << " ms\n";
+
     // ENV のグラフのあたりだけを描き直す（ドラッグ中の 1 フレームに近い）
     auto* env = findById(editor, "env");
     const auto envArea = editor.getLocalArea(env->getParentComponent(), env->getBounds());
@@ -51,6 +72,107 @@ TEST_CASE("measure painting and A/B switching", "[.][bench]")
         g.reduceClipRegion(envArea);
         editor.paintEntireComponent(g, true);
     }) << " ms\n";
+
+    // 部品ごとに、自分の paint だけ（子を除く）の時間を測り、遅い順に出す
+    std::vector<std::pair<double, juce::String>> perComponent;
+    std::function<void(juce::Component&, juce::String)> walk = [&](juce::Component& c, juce::String path) {
+        const auto name = path + "/" + (c.getComponentID().isNotEmpty() ? c.getComponentID()
+                                                                         : juce::String(typeid(c).name()).fromLastOccurrenceOf(" ", false, false));
+        if (c.getWidth() > 0 && c.getHeight() > 0 && (c.isVisible() || &c == &editor))
+        {
+            juce::Image local(juce::Image::ARGB, c.getWidth(), c.getHeight(), true);
+            // 文脈を作って閉じる決まった時間（Direct2D で約 0.8 ms）を除くため、1 つの文脈で 20 回描いてならす
+            const auto ms = averageMs(1, [&] {
+                juce::Graphics g(local);
+                for (int i = 0; i < 20; ++i)
+                    c.paint(g);
+            }) / 20.0;
+            perComponent.emplace_back(ms, name + " (" + juce::String(c.getWidth()) + "x" + juce::String(c.getHeight()) + ")");
+            for (auto* child : c.getChildren())
+                walk(*child, name);
+        }
+    };
+    walk(editor, "");
+    std::sort(perComponent.begin(), perComponent.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    double total = 0.0;
+    std::map<juce::String, std::pair<int, double>> byKind;   // 部品の種類ごとの数と合計
+    for (auto& [ms, name] : perComponent)
+    {
+        total += ms;
+        auto kind = name.fromLastOccurrenceOf("/", false, false).upToFirstOccurrenceOf(" ", false, false);
+        byKind[kind].first++;
+        byKind[kind].second += ms;
+    }
+    std::cout << "components: " << perComponent.size() << ", sum of own paints: " << total << " ms\n";
+    for (auto& [kind, v] : byKind)
+        if (v.second > 0.5)
+            std::cout << "  kind " << kind << ": " << v.first << " pcs, " << v.second << " ms\n";
+    for (size_t i = 0; i < std::min<size_t>(25, perComponent.size()); ++i)
+        std::cout << "  " << juce::String(perComponent[i].first, 2) << " ms  " << perComponent[i].second << "\n";
+
+#if JUCE_WINDOWS
+    // 実際の窓：画面に出してメッセージを回し、毎回描き直しを頼んで、1 回の描画の間隔を測る。
+    // Direct2D の窓は画面の更新（60 Hz なら 16.7 ms）に合わせて描くので、間隔が 16.7 ms 前後なら間に合っている。
+    {
+        struct Probe : juce::Component
+        {
+            std::vector<double> times;
+            void paint(juce::Graphics& g) override
+            {
+                times.push_back(juce::Time::getMillisecondCounterHiRes());
+                g.fillAll(juce::Colours::black);
+            }
+        } probe;
+        editor.addAndMakeVisible(probe);
+        probe.setBounds(0, 0, 1, 1);
+        editor.addToDesktop(juce::ComponentPeer::windowHasTitleBar);
+        editor.setVisible(true);
+
+        const auto pump = [](double ms, const std::function<void()>& eachTurn) {
+            const auto end = juce::Time::getMillisecondCounterHiRes() + ms;
+            while (juce::Time::getMillisecondCounterHiRes() < end)
+            {
+                eachTurn();
+                MSG msg;
+                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+                {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                Sleep(1);
+            }
+        };
+        const auto frameMs = [&](const char* what, const std::function<void()>& invalidate) {
+            pump(300.0, [&] { probe.repaint(); });   // 落ち着かせる
+            probe.times.clear();
+            pump(1500.0, [&] { invalidate(); probe.repaint(); });
+            const auto& t = probe.times;
+            const double avg = t.size() > 1 ? (t.back() - t.front()) / (double) (t.size() - 1) : -1.0;
+            double worst = 0.0;
+            for (size_t i = 1; i < t.size(); ++i)
+                worst = std::max(worst, t[i] - t[i - 1]);
+            std::cout << "real window, " << what << ": " << avg << " ms per frame (worst " << worst << " ms, " << t.size() << " frames)\n";
+        };
+        frameMs("probe only", [] {});
+        frameMs("env area", [&] { env->repaint(); });
+        auto* lfoGraph = findById(editor, "lfo-graph");
+        frameMs("lfo graph", [&] { lfoGraph->repaint(); });
+        auto* wave = findById(editor, "waveform");
+        frameMs("waveform", [&] { wave->repaint(); });
+        frameMs("whole window", [&] { editor.repaint(); });
+        int abSlot = 0;
+        frameMs("A/B switch every turn", [&] { editor.switchAb(abSlot = 1 - abSlot); });
+
+        // 測り方の確かめ：ソフトウェア描画に切り替えると、画面全体の描き直しは間に合わなくなるはず
+        if (auto* peer = editor.getPeer(); peer != nullptr && peer->getAvailableRenderingEngines().size() > 1)
+        {
+            peer->setCurrentRenderingEngine(0);
+            frameMs("whole window (software renderer)", [&] { editor.repaint(); });
+        }
+        editor.removeFromDesktop();
+        editor.removeChildComponent(&probe);
+    }
+#endif
 
     int slot = 0;
     std::cout << "A/B switch (state only): " << averageMs(4, [&] { editor.switchAb(slot = 1 - slot); }) << " ms\n";

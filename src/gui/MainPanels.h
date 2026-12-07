@@ -32,7 +32,7 @@ private:
     int selected = 0;
 };
 
-// LAYER：選んでいるレイヤーの再生方式、ピッチ、フォルマント、音量・パン・ユニゾン
+// LAYER：選んでいるレイヤーの再生方式と方式ごとのつまみ、ピッチ、フォルマント、音量・パン、ユニゾン
 class LayerPanel : public Panel
 {
 public:
@@ -41,9 +41,12 @@ public:
     void showLayer(int index, const juce::String& name);
 
 private:
+    void showMethodKnobs();   // 再生方式に合うつまみだけを出す（05 §3.6・§3.7）
+
     juce::ComboBox playback, formantMode;
-    juce::Label playbackLabel, formantLabel;
-    std::unique_ptr<Knob> oct, sem, fin, crs, keep, shift, vol, pan, unison, detune;
+    juce::Label playbackLabel, formantLabel, unisonLabel, methodNote;
+    std::unique_ptr<Knob> speed, scan, frame;   // 再生方式ごと：PSOLA・再合成の速さ、再合成の位置、波形テーブルのフレーム
+    std::unique_ptr<Knob> oct, sem, fin, crs, keep, shift, vol, pan, unison, detune, spread, randomStart;
 };
 
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
