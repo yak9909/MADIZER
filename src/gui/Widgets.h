@@ -14,6 +14,7 @@ public:
     Panel(const juce::String& componentId, const juce::String& title);
     void paint(juce::Graphics& g) override;
     void setTitle(const juce::String& newTitle);
+    static juce::Font titleFont();
 
 protected:
     juce::Rectangle<int> getContentBounds() const;
@@ -90,7 +91,7 @@ public:
     void setSelected(int index, bool notify = false);
     int getSelected() const { return selected; }
     std::function<void(int)> onChange;
-    float fontHeight = 13.0f;
+    float fontHeight = 11.5f;
 
 private:
     juce::Rectangle<float> segmentBounds(int index) const;

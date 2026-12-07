@@ -29,7 +29,7 @@ target_sources(MADIZER PRIVATE
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
     src/gui/MadizerLookAndFeel.cpp
-    src/gui/Neumorph.cpp
+    src/gui/Skin.cpp
     src/gui/Widgets.cpp
     src/gui/MainPanels.cpp
     src/gui/Modulation.cpp
@@ -69,7 +69,9 @@ add_executable(madizer_tests
     tests/EnvScaleTests.cpp
     tests/SampleModelTests.cpp
     tests/ModulationTests.cpp
-    tests/SnapshotTool.cpp)
+    tests/LfoShapeTests.cpp
+    tests/SnapshotTool.cpp
+    tests/BenchTool.cpp)
 
 target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain)
 target_include_directories(madizer_tests PRIVATE src $<TARGET_PROPERTY:MADIZER,INCLUDE_DIRECTORIES>)

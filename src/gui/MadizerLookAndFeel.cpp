@@ -1,5 +1,5 @@
 #include "gui/MadizerLookAndFeel.h"
-#include "gui/Neumorph.h"
+#include "gui/Skin.h"
 #include "gui/Palette.h"
 
 namespace madizer::gui
@@ -52,14 +52,13 @@ void MadizerLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
     const auto arcRadius = size * 0.5f - thickness * 0.5f - 1.0f;
     const auto angle = startAngle + sliderPos * (endAngle - startAngle);
 
-    // へこんだ溝
+    // reference-4 のつまみ：暗い丸の本体、外に細い溝と銀色の値の弧、中心から外へ白い針
     juce::Path track;
     track.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
-    juce::Path groove;
-    juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath(groove, track);
-    neu::drawInset(g, groove, palette::well(), 0.35f);
+    g.setColour(palette::outline.brighter(0.4f));
+    g.strokePath(track, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // 値の弧（両側のつまみは中央から）。下に薄い光を重ねる
+    // 値の弧（両側のつまみは中央から）
     const bool bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0;
     const auto fromAngle = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
     if (std::abs(angle - fromAngle) > 0.001f && slider.isEnabled())
@@ -67,22 +66,25 @@ void MadizerLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
         juce::Path value;
         value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f,
                             juce::jmin(fromAngle, angle), juce::jmax(fromAngle, angle), true);
-        g.setColour(palette::accent.withAlpha(0.22f));
-        g.strokePath(value, juce::PathStrokeType(thickness + 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(palette::accent);
-        g.strokePath(value, juce::PathStrokeType(thickness - 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(palette::line.withAlpha(0.18f));
+        g.strokePath(value, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(palette::line);
+        g.strokePath(value, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    // 浮いた本体
-    const auto bodyRadius = arcRadius - thickness * 0.5f - 3.0f;
-    juce::Path body;
-    body.addEllipse(centre.x - bodyRadius, centre.y - bodyRadius, bodyRadius * 2.0f, bodyRadius * 2.0f);
-    neu::drawRaised(g, body, palette::knobBody(), 0.3f);
+    // 本体：暗い丸と細い縁
+    const auto bodyRadius = arcRadius - thickness * 0.5f - 1.5f;
+    const auto body = juce::Rectangle<float>(bodyRadius * 2.0f, bodyRadius * 2.0f).withCentre(centre);
+    g.setGradientFill(juce::ColourGradient(palette::raised.brighter(0.12f), body.getTopLeft(), palette::background,
+                                           body.getBottomRight(), false));
+    g.fillEllipse(body);
+    g.setColour(palette::edge());
+    g.drawEllipse(body, 1.0f);
 
-    // 指し示す点
-    const auto tip = centre.getPointOnCircumference(bodyRadius * 0.62f, angle);
-    g.setColour(palette::text);
-    g.fillEllipse(tip.x - 2.0f, tip.y - 2.0f, 4.0f, 4.0f);
+    // 針
+    g.setColour(slider.isEnabled() ? palette::line : palette::textDim());
+    g.drawLine({ centre.getPointOnCircumference(bodyRadius * 0.3f, angle), centre.getPointOnCircumference(bodyRadius * 0.95f, angle) },
+               1.6f);
 }
 
 void MadizerLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
@@ -90,73 +92,69 @@ void MadizerLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int w
 {
     // ピッチ・モジュレーションのホイール用（縦）
     const auto area = juce::Rectangle<int>(x, y, width, height).toFloat();
-    neu::drawInset(g, area, 6.0f, palette::well(), 0.5f);
+    skin::drawInset(g, area, 2.0f, palette::well());
 
     if (style == juce::Slider::LinearVertical)
     {
-        const auto thumb = juce::Rectangle<float>(area.getX() + 3.0f, sliderPos - 6.0f, area.getWidth() - 6.0f, 12.0f);
-        neu::drawRaised(g, thumb, 3.0f, palette::raised, 0.25f);
-        g.setColour(palette::accent);
-        g.drawLine(thumb.getX() + 4.0f, thumb.getCentreY(), thumb.getRight() - 4.0f, thumb.getCentreY(), 1.5f);
+        // 銀色のつまみ（reference-4 のホイール）
+        const auto thumb = juce::Rectangle<float>(area.getX() + 2.0f, sliderPos - 5.0f, area.getWidth() - 4.0f, 10.0f);
+        g.setGradientFill(juce::ColourGradient(palette::whiteKey.brighter(0.2f), 0.0f, thumb.getY(), palette::whiteKey.darker(0.4f),
+                                               0.0f, thumb.getBottom(), false));
+        g.fillRect(thumb);
     }
 }
 
 void MadizerLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button, const juce::Colour&,
                                               bool highlighted, bool down)
 {
-    const auto area = button.getLocalBounds().toFloat().reduced(2.0f);
-    if (down || button.getToggleState())
-    {
-        neu::drawInset(g, area, 8.0f, palette::well(), 0.5f);
-        return;
-    }
-    neu::drawRaised(g, area, 8.0f, highlighted ? palette::raised.brighter(0.08f) : palette::raised, 0.3f);
+    // reference-4 の SYNC：暗い面に細い縁。オンのときは縁と文字を明るくする
+    const auto area = button.getLocalBounds().toFloat().reduced(1.0f);
+    const bool on = down || button.getToggleState();
+    g.setColour(on ? palette::selection : (highlighted ? palette::raised.brighter(0.15f) : palette::raised));
+    g.fillRect(area);
+    g.setColour(on ? palette::line.withAlpha(0.8f) : palette::edge());
+    g.drawRect(area, 1.0f);
 }
 
 juce::Font MadizerLookAndFeel::getTextButtonFont(juce::TextButton&, int buttonHeight)
 {
-    return uiFont(juce::jmin(13.0f, (float) buttonHeight * 0.45f), true).withExtraKerningFactor(0.04f);
+    return uiFont(juce::jmin(11.5f, (float) buttonHeight * 0.5f)).withExtraKerningFactor(0.12f);
 }
 
 void MadizerLookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown, int, int, int, int,
                                       juce::ComboBox& box)
 {
-    const auto area = juce::Rectangle<int>(0, 0, width, height).toFloat().reduced(2.0f);
-    if (isButtonDown || box.isPopupActive())
-        neu::drawInset(g, area, 8.0f, palette::well(), 0.5f);
-    else
-        neu::drawRaised(g, area, 8.0f, box.isMouseOver(true) ? palette::raised.brighter(0.08f) : palette::raised, 0.3f);
+    // reference-4 のドロップダウン：暗い面、細い縁、右に細い山形の矢印
+    const auto area = juce::Rectangle<int>(0, 0, width, height).toFloat().reduced(0.5f);
+    const bool active = isButtonDown || box.isPopupActive();
+    g.setColour(active ? palette::selection : (box.isMouseOver(true) ? palette::raised.brighter(0.12f) : palette::raised));
+    g.fillRect(area);
+    g.setColour(active ? palette::line.withAlpha(0.6f) : palette::edge());
+    g.drawRect(area, 1.0f);
 
-    // 右端のへこんだ丸の中に、下向きの矢印
-    const float d = area.getHeight() - 10.0f;
-    const auto socket = juce::Rectangle<float>(area.getRight() - d - 5.0f, area.getCentreY() - d * 0.5f, d, d);
-    juce::Path circle;
-    circle.addEllipse(socket);
-    neu::drawInset(g, circle, palette::well(), 0.3f);
-
-    const auto c = socket.getCentre();
+    const juce::Point<float> c(area.getRight() - 12.0f, area.getCentreY());
     juce::Path arrow;
-    arrow.startNewSubPath(c.x - 3.5f, c.y - 1.5f);
+    arrow.startNewSubPath(c.x - 4.0f, c.y - 2.0f);
     arrow.lineTo(c.x, c.y + 2.0f);
-    arrow.lineTo(c.x + 3.5f, c.y - 1.5f);
-    g.setColour(box.findColour(juce::ComboBox::arrowColourId));
-    g.strokePath(arrow, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    arrow.lineTo(c.x + 4.0f, c.y - 2.0f);
+    g.setColour(palette::text);
+    g.strokePath(arrow, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 juce::Font MadizerLookAndFeel::getComboBoxFont(juce::ComboBox& box)
 {
-    return uiFont(juce::jmin(13.5f, (float) box.getHeight() * 0.45f));
+    return uiFont(juce::jmin(12.0f, (float) box.getHeight() * 0.5f));
 }
 
 void MadizerLookAndFeel::positionComboBoxText(juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds(10, 2, box.getWidth() - box.getHeight() - 10, box.getHeight() - 4);
+    label.setBounds(6, 1, box.getWidth() - 26, box.getHeight() - 2);
     label.setFont(getComboBoxFont(box));
 }
 
 juce::Font MadizerLookAndFeel::getPopupMenuFont()
 {
-    return uiFont(13.5f);
+    return uiFont(12.5f);
 }
 
 void MadizerLookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int height)
@@ -164,7 +162,7 @@ void MadizerLookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, i
     const auto area = juce::Rectangle<int>(0, 0, width, height).toFloat();
     g.setColour(palette::panel);
     g.fillRect(area);
-    g.setColour(palette::accent.withAlpha(0.35f));
+    g.setColour(palette::edge());
     g.drawRect(area, 1.0f);
 }
 

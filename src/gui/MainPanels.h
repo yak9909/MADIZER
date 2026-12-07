@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui/EnvScale.h"
+#include "gui/LfoShape.h"
 #include "gui/SampleModel.h"
 #include "gui/Widgets.h"
 
@@ -177,18 +178,37 @@ private:
     bool loading = false;
 };
 
-// LFO のグラフ：2 周期ぶんの形と、フェードインのかかり方（09 §3.3）
-class LfoGraph : public juce::Component
+// LFO の形の編集（Vital と同じ操作。10 §3.5.2、D-070）
+//   点をドラッグ：動かす（格子に寄せる。Alt を押している間は寄せない）
+//   点と点の間の小さな丸を上下にドラッグ：カーブを曲げる。Shift ＋ダブルクリックで直線に戻す
+//   何もないところ・線をダブルクリック：点を足す。点をダブルクリック・右クリック：消す
+class LfoEditor : public juce::Component
 {
 public:
-    LfoGraph() { setComponentID("lfo-graph"); }
+    explicit LfoEditor(LfoShape& shape);
     void paint(juce::Graphics& g) override;
-    int shape = 0;        // 0:Sine 1:Triangle 2:Saw 3:Square
-    int mode = 0;         // 0:Trig 1:Free 2:Env（1 回だけ）
-    double fade = 0.0;    // フェードインの長さ（1 周期に対する割合）
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void setShape(LfoShape& newShape);
+    int gridX = 4, gridY = 4;
+    std::function<void()> onEdited;
+
+private:
+    juce::Rectangle<float> plot() const;
+    juce::Point<float> toScreen(double x, double y) const;
+    juce::Point<double> fromScreen(juce::Point<float> p) const;
+    int pointAt(juce::Point<float> p) const;
+    int handleAt(juce::Point<float> p) const;
+
+    LfoShape* shape;
+    int dragPoint = -1, dragHandle = -1, hoverPoint = -1, hoverHandle = -1;
+    double dragStartPower = 0.0;
 };
 
-// LFO 1〜6（D-045、09 §3.3）。ENV の窓を短くして、その右に置く（10 §3.5.1。2026-12-08 のユーザーの要望）
+// LFO 1〜6（D-045、09 §3.3）。Vital の LFO と同じく、形を点で描く（D-070）。ENV の右に置く（D-065）
 class LfoPanel : public Panel, public StateHolder
 {
 public:
@@ -198,14 +218,14 @@ public:
     void loadState(const juce::var& state) override;
 
     // 拍に合わせるときの長さの一覧（RATE の値は、この一覧の番号）
-    static juce::StringArray divisions() { return { "4 bar", "2 bar", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32" }; }
+    static juce::StringArray divisions() { return { "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32" }; }
 
 private:
     struct Lfo
     {
-        int shape = 0, mode = 0;
-        bool sync = false;
-        double hz = 2.0, division = 4.0, fade = 0.0;
+        LfoShape shape;
+        int mode = 0, timing = 0, gridX = 4, gridY = 4;
+        double hz = 2.0, division = 5.0, fade = 0.0, delay = 0.0;
     };
     void selectLfo(int index);
     void load();
@@ -213,11 +233,11 @@ private:
 
     Segmented lfoIndex { { "1", "2", "3", "4", "5", "6" } };
     ModSourceHandle handle { "LFO 1" };
-    LfoGraph graph;
-    juce::ComboBox shape, mode;
-    juce::TextButton sync { "SYNC" };
-    std::unique_ptr<Knob> rateHz, rateSync, fade;
     std::array<Lfo, 6> lfos;
+    LfoEditor editor { lfos[0].shape };
+    juce::ComboBox preset, mode, timing, gridX, gridY;
+    juce::Label gridLabel;
+    std::unique_ptr<Knob> rateHz, rateSync, fade, delay;
     int current = 0;
     bool loading = false;
 };

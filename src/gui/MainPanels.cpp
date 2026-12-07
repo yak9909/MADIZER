@@ -1,7 +1,7 @@
 #include "gui/MainPanels.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
-#include "gui/Neumorph.h"
+#include "gui/Skin.h"
 #include "gui/Palette.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -65,9 +65,9 @@ void LayerList::paint(juce::Graphics& g)
         const bool isSelected = i == selected;
         const auto& info = rows[(size_t) i];
         if (isSelected)
-            neu::drawInset(g, row.toFloat(), 8.0f, palette::well(), 0.5f);
+            skin::drawInset(g, row.toFloat(), 8.0f, palette::well(), 0.5f);
         else
-            neu::drawRaised(g, row.toFloat().reduced(2.0f), 8.0f, palette::raised, 0.25f);
+            skin::drawRaised(g, row.toFloat().reduced(2.0f), 8.0f, palette::raised, 0.25f);
 
         auto numberBox = row.removeFromLeft(layout::row);
         g.setColour(isSelected ? palette::accent.brighter(0.3f) : palette::textDim());
@@ -347,7 +347,7 @@ void WaveformView::paint(juce::Graphics& g)
                juce::Justification::centredLeft);
 
     const auto area = waveBounds();
-    neu::drawInset(g, area.toFloat(), 10.0f, palette::well(), 1.0f);
+    skin::drawInset(g, area.toFloat(), 10.0f, palette::well(), 1.0f);
 
     juce::Graphics::ScopedSaveState clip(g);
     g.reduceClipRegion(area.reduced(2));
@@ -829,7 +829,7 @@ void EnvGraph::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDet
 void EnvGraph::paint(juce::Graphics& g)
 {
     const auto plot = plotBounds();
-    neu::drawInset(g, plot, 10.0f, palette::well(), 1.0f);
+    skin::drawInset(g, plot, 10.0f, palette::well(), 1.0f);
 
     const double visible = getVisibleMs();
     const auto inner = plot.reduced(12.0f, 14.0f);
@@ -1006,8 +1006,8 @@ void EnvPanel::paint(juce::Graphics& g)
     // どのセットを表示しているか（選んでいるスライスのセット）。幅を詰めたので、セットの名前だけを出す
     auto info = getTitleRow().withTrimmedLeft(handle.getRight() - getTitleRow().getX() + layout::space)
                     .withTrimmedRight(layout::row + layout::space);
-    g.setFont(uiFont(12.0f, true).withExtraKerningFactor(0.06f));
-    g.setColour(palette::accent.brighter(0.3f));
+    g.setFont(uiFont(11.0f).withExtraKerningFactor(0.12f));
+    g.setColour(palette::text);
     g.drawText("SET " + juce::String::charToString((juce::juce_wchar) ('A' + currentSet)), info,
                juce::Justification::centredRight);
 }
@@ -1016,96 +1016,264 @@ void EnvPanel::resized()
 {
     using namespace layout;
     auto titleRow = getTitleRow();
-    envIndex.setBounds(titleRow.withTrimmedLeft(getTitleTextWidth()).withWidth(4 * 28));
-    handle.setBounds(envIndex.getRight() + space, titleRow.getY() + 4, 24, 24);
+    envIndex.setBounds(titleRow.withTrimmedLeft(getTitleTextWidth()).withWidth(4 * 24));
+    handle.setBounds(envIndex.getRight() + space, titleRow.getY(), row, row);
     lockButton.setBounds(titleRow.removeFromRight(row));
 
+    // reference-4・Serum と同じく、グラフの下に A・D・S・R を横に並べる
     auto area = getContentBounds();
-    auto knobs = area.removeFromRight(envKnobs);
-    area.removeFromRight(pad);
+    auto knobs = area.removeFromBottom(knobH);
+    area.removeFromBottom(space);
     graph.setBounds(area);
 
-    auto top = knobs.removeFromTop(knobH);
-    a->setBounds(top.removeFromLeft(knobW));
-    d->setBounds(top.removeFromRight(knobW));
-    knobs.removeFromTop(space);
-    auto bottomRow = knobs.removeFromTop(knobH);
-    s->setBounds(bottomRow.removeFromLeft(knobW));
-    r->setBounds(bottomRow.removeFromRight(knobW));
+    const int step = (knobs.getWidth() - knobW) / 3;
+    int i = 0;
+    for (auto* k : { a.get(), d.get(), s.get(), r.get() })
+        k->setBounds(knobs.getX() + step * i++, knobs.getY(), knobW, knobH);
 }
 
-// ---- LfoGraph ----
-void LfoGraph::paint(juce::Graphics& g)
+// ---- LfoEditor ----
+namespace
 {
-    const auto plot = getLocalBounds().toFloat();
-    neu::drawInset(g, plot, 10.0f, palette::well(), 1.0f);
-    const auto inner = plot.reduced(12.0f, 14.0f);
+constexpr float pointRadius = 4.5f, handleRadius = 3.5f, hitRadius = 8.0f;
+}
 
-    // 1 周期ごとの縦線と、真ん中の横線
-    g.setColour(palette::outline.withAlpha(0.45f));
-    g.drawHorizontalLine(juce::roundToInt(inner.getCentreY()), inner.getX(), inner.getRight());
-    g.drawVerticalLine(juce::roundToInt(inner.getCentreX()), plot.getY() + 4.0f, plot.getBottom() - 4.0f);
+LfoEditor::LfoEditor(LfoShape& s) : shape(&s)
+{
+    setComponentID("lfo-graph");
+}
 
-    // 2 周期ぶん。Env（1 回だけ）のときは 1 周期で止める。フェードインは振れ幅を 0 から大きくしていく
-    const auto valueAt = [this](double phase) {
-        const double p = phase - std::floor(phase);
-        switch (shape)
-        {
-            case 1:  return p < 0.5 ? 4.0 * p - 1.0 : 3.0 - 4.0 * p;   // 三角
-            case 2:  return 1.0 - 2.0 * p;                            // ノコギリ（下がる）
-            case 3:  return p < 0.5 ? 1.0 : -1.0;                      // 矩形
-            default: return std::sin(juce::MathConstants<double>::twoPi * p);
-        }
-    };
+void LfoEditor::setShape(LfoShape& newShape)
+{
+    shape = &newShape;
+    dragPoint = dragHandle = hoverPoint = hoverHandle = -1;
+    repaint();
+}
+
+juce::Rectangle<float> LfoEditor::plot() const
+{
+    return getLocalBounds().toFloat().reduced(8.0f, 8.0f);
+}
+
+juce::Point<float> LfoEditor::toScreen(double x, double y) const
+{
+    const auto p = plot();
+    return { p.getX() + (float) x * p.getWidth(), p.getBottom() - (float) y * p.getHeight() };
+}
+
+juce::Point<double> LfoEditor::fromScreen(juce::Point<float> s) const
+{
+    const auto p = plot();
+    return { juce::jlimit(0.0, 1.0, (double) ((s.x - p.getX()) / p.getWidth())),
+             juce::jlimit(0.0, 1.0, (double) ((p.getBottom() - s.y) / p.getHeight())) };
+}
+
+int LfoEditor::pointAt(juce::Point<float> s) const
+{
+    for (int i = shape->numPoints() - 1; i >= 0; --i)
+        if (toScreen(shape->point(i).x, shape->point(i).y).getDistanceFrom(s) <= hitRadius)
+            return i;
+    return -1;
+}
+
+int LfoEditor::handleAt(juce::Point<float> s) const
+{
+    for (int i = 0; i + 1 < shape->numPoints(); ++i)
+    {
+        const auto h = shape->segmentHandle(i);
+        if (shape->point(i + 1).x - shape->point(i).x > 1e-6 && toScreen(h.x, h.y).getDistanceFrom(s) <= hitRadius)
+            return i;
+    }
+    return -1;
+}
+
+void LfoEditor::paint(juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    skin::drawInset(g, area, 2.0f, palette::well());
+    const auto p = plot();
+
+    // 格子
+    g.setColour(palette::outline.brighter(0.15f));
+    for (int i = 1; i < gridX; ++i)
+        g.drawVerticalLine(juce::roundToInt(p.getX() + p.getWidth() * (float) i / (float) gridX), p.getY(), p.getBottom());
+    for (int i = 1; i < gridY; ++i)
+        g.drawHorizontalLine(juce::roundToInt(p.getY() + p.getHeight() * (float) i / (float) gridY), p.getX(), p.getRight());
+
+    // 形：1 px ごとに値を読む。下を薄く塗り、線を光らせる
     juce::Path curve;
-    const int steps = juce::jmax(2, (int) inner.getWidth());
+    const int steps = juce::jmax(2, (int) p.getWidth());
     for (int i = 0; i <= steps; ++i)
     {
-        const double phase = 2.0 * i / steps;
-        double v = (mode == 2 && phase > 1.0) ? valueAt(1.0 - 1e-9) : valueAt(phase);
-        if (fade > 0.0)
-            v *= juce::jmin(1.0, phase / fade);
-        const juce::Point<float> p(inner.getX() + inner.getWidth() * (float) i / (float) steps,
-                                   inner.getCentreY() - (float) v * inner.getHeight() * 0.5f);
+        const double x = (double) i / steps;
+        const auto s = toScreen(x, shape->valueAt(juce::jmin(x, 1.0 - 1e-9)));
         if (i == 0)
-            curve.startNewSubPath(p);
+            curve.startNewSubPath(s);
         else
-            curve.lineTo(p);
+            curve.lineTo(s);
     }
-    g.setColour(palette::line.withAlpha(0.25f));
-    g.strokePath(curve, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour(palette::line);
-    g.strokePath(curve, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    juce::Path fill = curve;
+    fill.lineTo(p.getRight(), p.getBottom());
+    fill.lineTo(p.getX(), p.getBottom());
+    fill.closeSubPath();
+    g.setGradientFill(juce::ColourGradient(palette::line.withAlpha(0.14f), 0.0f, p.getY(), palette::line.withAlpha(0.0f), 0.0f,
+                                           p.getBottom(), false));
+    g.fillPath(fill);
+    skin::strokeGlow(g, curve, palette::line, 1.6f);
+
+    // カーブを曲げる丸（区間の真ん中）と、点
+    for (int i = 0; i + 1 < shape->numPoints(); ++i)
+    {
+        if (shape->point(i + 1).x - shape->point(i).x <= 1e-6)
+            continue;
+        const auto h = shape->segmentHandle(i);
+        const auto s = toScreen(h.x, h.y);
+        g.setColour(i == hoverHandle || i == dragHandle ? palette::line : palette::textDim());
+        g.drawEllipse(s.x - handleRadius, s.y - handleRadius, handleRadius * 2.0f, handleRadius * 2.0f, 1.2f);
+    }
+    for (int i = 0; i < shape->numPoints(); ++i)
+    {
+        const auto s = toScreen(shape->point(i).x, shape->point(i).y);
+        const bool hot = i == hoverPoint || i == dragPoint;
+        g.setColour(palette::well());
+        g.fillEllipse(s.x - pointRadius, s.y - pointRadius, pointRadius * 2.0f, pointRadius * 2.0f);
+        g.setColour(hot ? juce::Colours::white : palette::line);
+        g.drawEllipse(s.x - pointRadius, s.y - pointRadius, pointRadius * 2.0f, pointRadius * 2.0f, hot ? 2.0f : 1.5f);
+    }
+}
+
+void LfoEditor::mouseDown(const juce::MouseEvent& e)
+{
+    dragPoint = pointAt(e.position);
+    dragHandle = dragPoint < 0 ? handleAt(e.position) : -1;
+
+    // 右クリックで点を消す
+    if (e.mods.isPopupMenu() && dragPoint >= 0)
+    {
+        if (shape->removePoint(dragPoint) && onEdited)
+            onEdited();
+        dragPoint = -1;
+        repaint();
+        return;
+    }
+    if (dragHandle >= 0)
+        dragStartPower = shape->power(dragHandle);
+}
+
+void LfoEditor::mouseDrag(const juce::MouseEvent& e)
+{
+    if (dragPoint >= 0)
+    {
+        auto v = fromScreen(e.position);
+        if (!e.mods.isAltDown())
+            v = { LfoShape::snap(v.x, gridX), LfoShape::snap(v.y, gridY) };
+        shape->movePoint(dragPoint, v.x, v.y);
+    }
+    else if (dragHandle >= 0)
+    {
+        // 上へドラッグで、区間の真ん中の丸が上へ動く向きに曲げる
+        const bool rising = shape->point(dragHandle + 1).y >= shape->point(dragHandle).y;
+        const double amount = e.getDistanceFromDragStartY() / 12.0;
+        shape->setPower(dragHandle, dragStartPower + (rising ? amount : -amount));
+    }
+    else
+        return;
+    if (onEdited)
+        onEdited();
+    repaint();
+}
+
+void LfoEditor::mouseUp(const juce::MouseEvent&)
+{
+    dragPoint = dragHandle = -1;
+    repaint();
+}
+
+void LfoEditor::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (const int h = handleAt(e.position); h >= 0 && pointAt(e.position) < 0)
+    {
+        if (e.mods.isShiftDown())
+            shape->setPower(h, 0.0);   // Shift ＋ダブルクリック：直線に戻す
+    }
+    else if (const int i = pointAt(e.position); i >= 0)
+        shape->removePoint(i);
+    else
+    {
+        auto v = fromScreen(e.position);
+        if (!e.mods.isAltDown())
+            v = { LfoShape::snap(v.x, gridX), LfoShape::snap(v.y, gridY) };
+        shape->addPoint(v.x, v.y);
+    }
+    if (onEdited)
+        onEdited();
+    repaint();
+}
+
+void LfoEditor::mouseMove(const juce::MouseEvent& e)
+{
+    const int p = pointAt(e.position);
+    const int h = p < 0 ? handleAt(e.position) : -1;
+    if (p != hoverPoint || h != hoverHandle)
+    {
+        hoverPoint = p;
+        hoverHandle = h;
+        repaint();
+    }
+    setMouseCursor(p >= 0 ? juce::MouseCursor::DraggingHandCursor
+                          : (h >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor));
 }
 
 // ---- LfoPanel ----
 LfoPanel::LfoPanel() : Panel("lfo", "LFO")
 {
-    setupCombo(shape, { "Sine", "Triangle", "Saw", "Square" }, 0);
-    setupCombo(mode, { "Trig", "Free", "Env" }, 0);
-    shape.setTooltip("Shape");
-    mode.setTooltip("Trig: restart on each note / Free: keep running / Env: play once");
-    sync.setClickingTogglesState(true);
-    sync.setTooltip("Sync the rate to the tempo");
+    // 見出しの行の右：形の見本（Vital の形の一覧と同じ考え方。選ぶと今の形を置き換える）
+    preset.addItemList(LfoShape::presetNames(), 1);
+    preset.setTextWhenNothingSelected("Custom");
+    preset.setTooltip("Load a basic shape");
+    // 動き方（09 §3.3。名前は Vital に合わせる）：Trigger＝ノートごとに最初から、Sync＝全ボイスで同じ位置、Envelope＝1 回だけ
+    setupCombo(mode, { "Trigger", "Sync", "Envelope" }, 0);
+    mode.setTooltip("Trigger: restart on each note / Sync: shared by all voices / Envelope: play once");
+    // 速さの決め方（Vital の Seconds / Tempo / Dotted / Triplets と同じ）
+    setupCombo(timing, { "Hz", "Tempo", "Dotted", "Triplet" }, 0);
+    timing.setTooltip("Rate in Hz or synced to the tempo");
+    juce::StringArray cells;
+    for (int n : { 1, 2, 3, 4, 6, 8, 12, 16 })
+        cells.add(juce::String(n));
+    setupCombo(gridX, cells, 3);
+    setupCombo(gridY, cells, 3);
+    gridX.setTooltip("Grid: horizontal divisions");
+    gridY.setTooltip("Grid: vertical divisions");
+    setupCaption(gridLabel, "GRID");
 
     rateHz = std::make_unique<Knob>("RATE", 0.01, 40.0, 2.0, " Hz", 2);
     rateHz->getSlider().setSkewFactorFromMidPoint(2.0);
-    rateSync = std::make_unique<Knob>("RATE", 0.0, (double) (divisions().size() - 1), 4.0);
+    rateSync = std::make_unique<Knob>("RATE", 0.0, (double) (divisions().size() - 1), 5.0);
     rateSync->textFromValue = [](double v) { return divisions()[juce::roundToInt(v)]; };
     rateSync->updateValueText();
-    fade = std::make_unique<Knob>("FADE", 0.0, 4000.0, 0.0, " ms");
+    fade = std::make_unique<Knob>("FADE IN", 0.0, 4000.0, 0.0, " ms");
     fade->getSlider().setSkewFactorFromMidPoint(500.0);
+    delay = std::make_unique<Knob>("DELAY", 0.0, 4000.0, 0.0, " ms");
+    delay->getSlider().setSkewFactorFromMidPoint(500.0);
 
-    for (juce::Component* c : { (juce::Component*) &lfoIndex, (juce::Component*) &handle, (juce::Component*) &graph,
-                                (juce::Component*) &shape, (juce::Component*) &mode, (juce::Component*) &sync,
-                                (juce::Component*) rateHz.get(), (juce::Component*) rateSync.get(), (juce::Component*) fade.get() })
+    for (juce::Component* c : { (juce::Component*) &lfoIndex, (juce::Component*) &handle, (juce::Component*) &preset,
+                                (juce::Component*) &editor, (juce::Component*) &mode, (juce::Component*) &timing,
+                                (juce::Component*) &gridLabel, (juce::Component*) &gridX, (juce::Component*) &gridY,
+                                (juce::Component*) rateHz.get(), (juce::Component*) rateSync.get(), (juce::Component*) fade.get(),
+                                (juce::Component*) delay.get() })
         addAndMakeVisible(c);
 
     lfoIndex.onChange = [this](int index) { selectLfo(index); };
-    shape.onChange = [this] { store(); };
-    mode.onChange = [this] { store(); };
-    sync.onClick = [this] { store(); };
-    for (auto* k : { rateHz.get(), rateSync.get(), fade.get() })
+    preset.onChange = [this] {
+        if (loading || preset.getSelectedItemIndex() < 0)
+            return;
+        lfos[(size_t) current].shape = LfoShape::preset(preset.getSelectedItemIndex());
+        editor.repaint();
+    };
+    editor.onEdited = [this] { preset.setSelectedItemIndex(-1, juce::dontSendNotification); };
+    for (auto* box : { &mode, &timing, &gridX, &gridY })
+        box->onChange = [this] { store(); };
+    for (auto* k : { rateHz.get(), rateSync.get(), fade.get(), delay.get() })
         k->onChange = [this] { store(); };
     selectLfo(0);
 }
@@ -1118,6 +1286,8 @@ void LfoPanel::selectLfo(int index)
     rateHz->setModTarget("lfo" + number + ".rate");
     rateSync->setModTarget("lfo" + number + ".rate");
     fade->setModTarget("lfo" + number + ".fade");
+    delay->setModTarget("lfo" + number + ".delay");
+    editor.setShape(lfos[(size_t) current].shape);
     load();
 }
 
@@ -1125,12 +1295,21 @@ void LfoPanel::load()
 {
     loading = true;
     const auto& l = lfos[(size_t) current];
-    shape.setSelectedItemIndex(l.shape, juce::dontSendNotification);
     mode.setSelectedItemIndex(l.mode, juce::dontSendNotification);
-    sync.setToggleState(l.sync, juce::dontSendNotification);
+    timing.setSelectedItemIndex(l.timing, juce::dontSendNotification);
+    const auto cellIndex = [](int n) { return juce::jmax(0, juce::StringArray { "1", "2", "3", "4", "6", "8", "12", "16" }.indexOf(juce::String(n))); };
+    gridX.setSelectedItemIndex(cellIndex(l.gridX), juce::dontSendNotification);
+    gridY.setSelectedItemIndex(cellIndex(l.gridY), juce::dontSendNotification);
     rateHz->getSlider().setValue(l.hz, juce::sendNotificationSync);
     rateSync->getSlider().setValue(l.division, juce::sendNotificationSync);
     fade->getSlider().setValue(l.fade, juce::sendNotificationSync);
+    delay->getSlider().setValue(l.delay, juce::sendNotificationSync);
+    // 見本の形と同じなら、その名前を出す
+    int match = -1;
+    for (int k = 0; k < LfoShape::presetNames().size(); ++k)
+        if (LfoShape::preset(k) == l.shape)
+            match = k;
+    preset.setSelectedItemIndex(match, juce::dontSendNotification);
     loading = false;
     store();
 }
@@ -1140,33 +1319,28 @@ void LfoPanel::store()
     if (loading)
         return;
     auto& l = lfos[(size_t) current];
-    l.shape = shape.getSelectedItemIndex();
     l.mode = mode.getSelectedItemIndex();
-    l.sync = sync.getToggleState();
+    l.timing = timing.getSelectedItemIndex();
+    l.gridX = gridX.getText().getIntValue();
+    l.gridY = gridY.getText().getIntValue();
     l.hz = rateHz->getSlider().getValue();
     l.division = rateSync->getSlider().getValue();
     l.fade = fade->getSlider().getValue();
+    l.delay = delay->getSlider().getValue();
 
     // 拍に合わせるときは、RATE のつまみを拍の長さのものに差し替える
-    rateHz->setVisible(!l.sync);
-    rateSync->setVisible(l.sync);
-
-    // グラフ：フェードインの長さを 1 周期に対する割合にする（拍に合わせるときは 120 BPM とみなす）
-    const double msPerBeat = 500.0;
-    const double divisionBeats[] = { 16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125 };   // divisions() と同じ順
-    const double cycleMs = l.sync ? divisionBeats[juce::jlimit(0, 7, juce::roundToInt(l.division))] * msPerBeat
-                                  : 1000.0 / juce::jmax(0.01, l.hz);
-    graph.shape = l.shape;
-    graph.mode = l.mode;
-    graph.fade = l.fade / cycleMs;
-    graph.repaint();
+    rateHz->setVisible(l.timing == 0);
+    rateSync->setVisible(l.timing != 0);
+    editor.gridX = l.gridX;
+    editor.gridY = l.gridY;
+    editor.repaint();
 }
 
 juce::var LfoPanel::saveState() const
 {
     juce::Array<juce::var> list;
     for (auto& l : lfos)
-        list.add(juce::Array<juce::var> { l.shape, l.mode, l.sync, l.hz, l.division, l.fade });
+        list.add(juce::Array<juce::var> { l.shape.toVar(), l.mode, l.timing, l.gridX, l.gridY, l.hz, l.division, l.fade, l.delay });
     return list;
 }
 
@@ -1176,8 +1350,18 @@ void LfoPanel::loadState(const juce::var& state)
         for (int i = 0; i < juce::jmin(list->size(), (int) lfos.size()); ++i)
         {
             const auto& v = (*list)[i];
-            lfos[(size_t) i] = { (int) v[0], (int) v[1], (bool) v[2], (double) v[3], (double) v[4], (double) v[5] };
+            auto& l = lfos[(size_t) i];
+            l.shape.fromVar(v[0]);
+            l.mode = v[1];
+            l.timing = v[2];
+            l.gridX = v[3];
+            l.gridY = v[4];
+            l.hz = v[5];
+            l.division = v[6];
+            l.fade = v[7];
+            l.delay = v[8];
         }
+    editor.setShape(lfos[(size_t) current].shape);
     load();
 }
 
@@ -1186,22 +1370,32 @@ void LfoPanel::resized()
     using namespace layout;
     auto titleRow = getTitleRow();
     lfoIndex.setBounds(titleRow.withTrimmedLeft(getTitleTextWidth()).withWidth(6 * 24));
-    handle.setBounds(lfoIndex.getRight() + space, titleRow.getY() + 4, 24, 24);
+    handle.setBounds(lfoIndex.getRight() + space, titleRow.getY(), row, row);
+    preset.setBounds(titleRow.removeFromRight(112));
 
+    // 下の行：RATE・FADE IN・DELAY と、動き方・速さの決め方・格子（Vital の LFO と同じ並び）
     auto area = getContentBounds();
     auto controls = area.removeFromBottom(knobH);
     area.removeFromBottom(space);
-    graph.setBounds(area);
-    sync.setBounds(area.getRight() - 64 - space, area.getY() + space, 64, 24);
+    editor.setBounds(area);
 
     rateHz->setBounds(controls.removeFromLeft(knobW));
     rateSync->setBounds(rateHz->getBounds());
     controls.removeFromLeft(space);
     fade->setBounds(controls.removeFromLeft(knobW));
     controls.removeFromLeft(space);
-    shape.setBounds(controls.removeFromTop(row));
+    delay->setBounds(controls.removeFromLeft(knobW));
+    controls.removeFromLeft(space);
+
+    auto top = controls.removeFromTop(row);
+    const int half = (top.getWidth() - space) / 2;
+    mode.setBounds(top.removeFromLeft(half));
+    timing.setBounds(top.removeFromRight(half));
     controls.removeFromTop(space);
-    mode.setBounds(controls.removeFromTop(row));
+    auto grid = controls.removeFromTop(row);
+    gridLabel.setBounds(grid.removeFromLeft(40));
+    gridX.setBounds(grid.removeFromLeft((grid.getWidth() - space) / 2));
+    gridY.setBounds(grid.removeFromRight(gridX.getWidth()));
 }
 
 // ---- SequencePanel ----
@@ -1237,7 +1431,7 @@ void SequencePanel::paint(juce::Graphics& g)
     if (mode.getSelectedItemIndex() != 1)
     {
         const bool keyMap = mode.getSelectedItemIndex() == 0;
-        neu::drawInset(g, getContentBounds().toFloat(), 8.0f, palette::well(), 0.6f);
+        skin::drawInset(g, getContentBounds().toFloat(), 8.0f, palette::well(), 0.6f);
         g.setColour(palette::textDim());
         g.setFont(uiFont(12.5f));
         g.drawFittedText(keyMap ? "Each slice plays on its own key.\nSlices start at C3. Keyswitches: C0 - B0."
@@ -1246,7 +1440,7 @@ void SequencePanel::paint(juce::Graphics& g)
         return;
     }
 
-    neu::drawInset(g, list.toFloat().expanded(4.0f, 4.0f), 8.0f, palette::well(), 0.6f);
+    skin::drawInset(g, list.toFloat().expanded(4.0f, 4.0f), 8.0f, palette::well(), 0.6f);
     g.setFont(uiFont(12.5f));
     for (int i = 0; i < steps.size(); ++i)
     {

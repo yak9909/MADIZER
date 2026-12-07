@@ -1,7 +1,7 @@
 #include "gui/Chrome.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
-#include "gui/Neumorph.h"
+#include "gui/Skin.h"
 #include "gui/Palette.h"
 
 namespace madizer::gui
@@ -10,14 +10,14 @@ namespace madizer::gui
 PageTabs::PageTabs(const juce::StringArray& pageNames) : Segmented(pageNames, 0)
 {
     setComponentID("tabs");
-    fontHeight = 13.5f;
+    fontHeight = 12.0f;
 }
 
 // ---- HeaderBar ----
 namespace
 {
-constexpr int headerControl = 40;  // 見出しの部品の高さ
-constexpr int tabsX = 176, tabWidth = 64;
+constexpr int headerControl = 32;  // 見出しの部品の高さ
+constexpr int tabsX = 192, tabWidth = 64;
 constexpr int presetWidth = 272;
 constexpr int abWidth = 64, copyWidth = 64;
 } // namespace
@@ -53,10 +53,9 @@ HeaderBar::HeaderBar(const juce::StringArray& pageNames) : tabs(pageNames)
 void HeaderBar::paint(juce::Graphics& g)
 {
     const auto area = getLocalBounds().toFloat();
-    g.setGradientFill(juce::ColourGradient(palette::panel.brighter(0.04f), 0.0f, 0.0f, palette::panel.darker(0.1f), 0.0f,
-                                           area.getBottom(), false));
+    g.setColour(palette::background);
     g.fillRect(area);
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.setColour(palette::outline.brighter(0.2f));
     g.drawHorizontalLine(getHeight() - 1, 0.0f, area.getWidth());
 
     // ロゴ：小さな波形の印と名前
@@ -70,13 +69,12 @@ void HeaderBar::paint(juce::Graphics& g)
         const float h = heights[i] * mark.getHeight();
         wave.addRoundedRectangle(x, mark.getCentreY() - h * 0.5f, 2.2f, h, 1.0f);
     }
-    g.setColour(palette::accent.withAlpha(0.3f));
-    g.strokePath(wave, juce::PathStrokeType(3.0f));
-    g.setColour(palette::accent);
+    g.setColour(palette::line);
     g.fillPath(wave);
 
+    // reference-4 のロゴ：細い字を大きく字間を空けて書く
     g.setColour(palette::text);
-    g.setFont(uiFont(20.0f, true).withExtraKerningFactor(0.06f));
+    g.setFont(uiFont(17.0f).withExtraKerningFactor(0.32f));
     g.drawText("MADIZER", logo.withTrimmedLeft(layout::space), juce::Justification::centredLeft);
 }
 
@@ -122,8 +120,8 @@ MadizerKeyboard::MadizerKeyboard(juce::MidiKeyboardState& state)
     setAvailableRange(24, 83); // C0〜B4（真ん中の C＝C3 の表記）
     setScrollButtonsVisible(false);
     setColour(juce::MidiKeyboardComponent::keySeparatorLineColourId, palette::well());
-    setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, palette::accent.withAlpha(0.7f));
-    setColour(juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, palette::accent.withAlpha(0.25f));
+    setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, palette::background.withAlpha(0.45f));
+    setColour(juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, juce::Colours::white.withAlpha(0.15f));
     setColour(juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
     setColour(juce::MidiKeyboardComponent::whiteNoteColourId, palette::text);
 }
@@ -132,8 +130,9 @@ void MadizerKeyboard::drawWhiteNote(int note, juce::Graphics& g, juce::Rectangle
                                     juce::Colour lineColour, juce::Colour textColour)
 {
     const auto key = area.reduced(0.5f, 0.0f);
-    const auto top = isKeyswitch(note) ? palette::accent.withSaturation(0.3f).brighter(0.9f) : palette::text.brighter(0.3f);
-    g.setGradientFill(juce::ColourGradient(top, 0.0f, key.getY(), top.darker(0.25f), 0.0f, key.getBottom(), false));
+    // reference-4 の白鍵：上が明るく下が暗い銀色。キースイッチの鍵盤は青を混ぜる
+    const auto base = isKeyswitch(note) ? palette::whiteKey.interpolatedWith(palette::modulation, 0.35f) : palette::whiteKey;
+    g.setGradientFill(juce::ColourGradient(base.brighter(0.35f), 0.0f, key.getY(), base.darker(0.2f), 0.0f, key.getBottom(), false));
     g.fillRoundedRectangle(key.withTrimmedTop(-4.0f), 3.0f);
     if (isDown || isOver)
     {
@@ -145,7 +144,7 @@ void MadizerKeyboard::drawWhiteNote(int note, juce::Graphics& g, juce::Rectangle
     if (note % 12 == 0)
     {
         g.setColour(textColour.withAlpha(0.6f));
-        g.setFont(uiFont(9.5f, true));
+        g.setFont(uiFont(9.5f));
         g.drawText(getWhiteNoteText(note), area.removeFromBottom(14.0f), juce::Justification::centred);
     }
 }
@@ -153,9 +152,9 @@ void MadizerKeyboard::drawWhiteNote(int note, juce::Graphics& g, juce::Rectangle
 void MadizerKeyboard::drawBlackNote(int note, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver,
                                     juce::Colour)
 {
-    auto colour = isKeyswitch(note) ? palette::tabSelected : palette::raised;
+    auto colour = isKeyswitch(note) ? palette::modulation.darker(1.2f) : palette::background;
     if (isDown)
-        colour = palette::accent;
+        colour = palette::accent.darker(0.5f);
     else if (isOver)
         colour = colour.brighter(0.25f);
     g.setGradientFill(juce::ColourGradient(colour.brighter(0.15f), 0.0f, area.getY(), colour.darker(0.3f), 0.0f,
@@ -208,15 +207,10 @@ BottomBar::BottomBar(juce::MidiKeyboardState& state) : keyboard(state)
 void BottomBar::paint(juce::Graphics& g)
 {
     const auto area = getLocalBounds().toFloat();
-    g.setGradientFill(juce::ColourGradient(palette::panel.darker(0.05f), 0.0f, 0.0f, palette::window().darker(0.2f), 0.0f,
-                                           area.getBottom(), false));
+    g.setColour(palette::background);
     g.fillRect(area);
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.setColour(palette::outline.brighter(0.2f));
     g.drawHorizontalLine(0, 0.0f, area.getWidth());
-    g.setColour(juce::Colours::white.withAlpha(0.04f));
-    g.drawHorizontalLine(1, 0.0f, area.getWidth());
-
-    neu::drawInset(g, keyboard.getBounds().toFloat().expanded(4.0f), 8.0f, palette::well(), 0.6f);
 }
 
 void BottomBar::resized()
@@ -226,10 +220,10 @@ void BottomBar::resized()
 
     // 上に見出しの行を取らず、名前はホイールの下・MACRO の左に置く（10 §3.5.1）
     auto wheelColumn = [&](juce::Label& caption, juce::Slider& wheel) {
-        auto column = area.removeFromLeft(40);
+        auto column = area.removeFromLeft(32);
         caption.setBounds(column.removeFromBottom(label));
         column.removeFromBottom(space);
-        wheel.setBounds(column.withSizeKeepingCentre(24, column.getHeight()));
+        wheel.setBounds(column.withSizeKeepingCentre(16, column.getHeight()));
     };
     wheelColumn(pitchLabel, pitchWheel);
     area.removeFromLeft(space);
@@ -261,14 +255,12 @@ PlaceholderPage::PlaceholderPage(const juce::String& componentId, const juce::St
 void PlaceholderPage::paint(juce::Graphics& g)
 {
     const auto area = getLocalBounds().reduced(layout::margin).toFloat();
-    neu::drawRaised(g, area, 12.0f, palette::panel, 1.0f);
-    g.setColour(palette::accent);
-    g.fillRoundedRectangle(area.getX() + layout::pad, area.getY() + 17.0f, 3.0f, 14.0f, 1.5f);
+    skin::drawPanel(g, area);
     g.setColour(palette::text);
-    g.setFont(uiFont(14.0f, true).withExtraKerningFactor(0.08f));
-    g.drawText(title, area.reduced(layout::pad + 12, layout::space).removeFromTop(layout::row), juce::Justification::centredLeft);
+    g.setFont(Panel::titleFont());
+    g.drawText(title, area.reduced(layout::pad + 4, layout::space).removeFromTop(layout::row), juce::Justification::centredLeft);
     g.setColour(palette::textDim());
-    g.setFont(uiFont(14.0f));
+    g.setFont(uiFont(13.0f));
     g.drawText(note, area, juce::Justification::centred);
 }
 

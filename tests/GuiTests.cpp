@@ -167,23 +167,22 @@ TEST_CASE("macros sit in two rows of four and the keyboard gets the freed width"
 
     const auto macros = boundsInEditor(editor, *findById(editor, "macros"));
     const auto bottom = boundsInEditor(editor, *findById(editor, "bottom"));
-    REQUIRE(macros.getY() - bottom.getY() == 16);    // 上に見出しの行を置かない
+    REQUIRE(macros.getY() - bottom.getY() == 8);     // 上に見出しの行を置かない
     REQUIRE(macros.getHeight() == 96);
     REQUIRE(findById(editor, "keyboard")->getWidth() >= 720);
 }
 
-TEST_CASE("palette matches the values taken from reference image 1 (D-060)")
+TEST_CASE("palette matches the values taken from reference image 4 (D-068)")
 {
     using namespace madizer::gui;
-    REQUIRE(palette::background == juce::Colour(0xff0d0e11));
-    REQUIRE(palette::panel == juce::Colour(0xff1d1e21));
-    REQUIRE(palette::raised == juce::Colour(0xff222329));
-    REQUIRE(palette::outline == juce::Colour(0xff35353b));
-    REQUIRE(palette::text == juce::Colour(0xffd0d0d0));
-    REQUIRE(palette::selection == juce::Colour(0xff3b2f5f));
-    REQUIRE(palette::tabSelected == juce::Colour(0xff382372));
-    REQUIRE(palette::accent == juce::Colour(0xff9170ee));
-    REQUIRE(palette::line == juce::Colour(0xffa17ffb));
+    REQUIRE(palette::background == juce::Colour(0xff0b0c0f));
+    REQUIRE(palette::panel == juce::Colour(0xff0f1013));
+    REQUIRE(palette::raised == juce::Colour(0xff131519));
+    REQUIRE(palette::outline == juce::Colour(0xff1e1f23));
+    REQUIRE(palette::selection == juce::Colour(0xff393c4c));
+    REQUIRE(palette::tabSelected == juce::Colour(0xff999db4));
+    REQUIRE(palette::knobRing == juce::Colour(0xff818399));
+    REQUIRE(palette::whiteKey == juce::Colour(0xff898aa1));
 }
 
 TEST_CASE("editor contains every panel of layout 1 (10 section 3.5)")
@@ -292,18 +291,18 @@ TEST_CASE("panel edges and gaps are multiples of 8 (D-063)")
         REQUIRE(r.getHeight() % 8 == 0);
     }
 
-    // パネルどうしの間は 16
+    // パネルどうしの間は 8（2026-12-08 に詰めた。D-069）
     const auto waveform = boundsInEditor(editor, *findById(editor, "waveform"));
     const auto slice = boundsInEditor(editor, *findById(editor, "slice"));
     const auto env = boundsInEditor(editor, *findById(editor, "env"));
     const auto layers = boundsInEditor(editor, *findById(editor, "layers"));
-    REQUIRE(slice.getX() - waveform.getRight() == 16);
-    REQUIRE(env.getY() - waveform.getBottom() == 16);
-    REQUIRE(waveform.getX() - layers.getRight() == 16);
+    REQUIRE(slice.getX() - waveform.getRight() == 8);
+    REQUIRE(env.getY() - waveform.getBottom() == 8);
+    REQUIRE(waveform.getX() - layers.getRight() == 8);
 
-    // ENV と LFO は横に並び、間は 16（LFO は ENV の窓を短くして詰め込む）
+    // ENV と LFO は横に並び、間は 8（LFO は ENV の窓を短くして詰め込む）
     const auto lfo = boundsInEditor(editor, *findById(editor, "lfo"));
-    REQUIRE(lfo.getX() - env.getRight() == 16);
+    REQUIRE(lfo.getX() - env.getRight() == 8);
     REQUIRE(lfo.getY() == env.getY());
     REQUIRE(lfo.getRight() == waveform.getRight());
 }
