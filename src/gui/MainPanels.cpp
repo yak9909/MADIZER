@@ -343,7 +343,7 @@ void WaveformView::paint(juce::Graphics& g)
     // 操作のヒント（見出しの行。以前は下の行に置いていた）
     g.setColour(palette::textDim().withAlpha(0.45f));
     g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
-    g.drawText("TOP STRIP: START   CTRL + DRAG: LOOP", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
+    g.drawText("TOP STRIP: START   CTRL + DRAG: WHERE TO FIND A LOOP", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
                juce::Justification::centredLeft);
 
     const auto area = waveBounds();
@@ -368,6 +368,34 @@ void WaveformView::paint(juce::Graphics& g)
         g.setGradientFill(juce::ColourGradient(palette::accent.withAlpha(0.18f), selArea.getTopLeft(),
                                                palette::accent.withAlpha(0.04f), selArea.getBottomLeft(), false));
         g.fillRect(selArea);
+    }
+
+    // ループを探す範囲（D-067）：青く薄く塗り、両端に点線。リージョン全体のとき（まだ引いていない）は描かない
+    float searchLabelX = -1.0f;   // 「SEARCH」の文字は、波形に隠れないよう最後に描く
+    {
+        const bool dragging = drag == Drag::searchNew;
+        const float a = dragging ? juce::jmin(dragAnchor, dragCurrent) : s.searchStart;
+        const float b = dragging ? juce::jmax(dragAnchor, dragCurrent) : s.searchEnd;
+        const bool whole = a <= region.start + 1e-5f && b >= region.end - 1e-5f;
+        if (dragging || (!whole && s.loop != SliceSettings::loopOff))
+        {
+            const float x1 = toX(juce::jlimit(region.start, region.end, a));
+            const float x2 = toX(juce::jlimit(region.start, region.end, b));
+            const auto band = juce::Rectangle<float>(x1, waveTop, x2 - x1, (float) area.getBottom() - waveTop);
+            g.setColour(palette::modulation.withAlpha(0.07f));
+            g.fillRect(band);
+            const float dashes[] = { 3.0f, 3.0f };
+            g.setColour(palette::modulation.withAlpha(0.7f));
+            for (float x : { x1, x2 })
+            {
+                juce::Path edge, dashed;
+                edge.startNewSubPath(x, waveTop);
+                edge.lineTo(x, (float) area.getBottom());
+                juce::PathStrokeType(1.0f).createDashedStroke(dashed, edge, dashes, 2);
+                g.fillPath(dashed);
+            }
+            searchLabelX = x1;
+        }
     }
 
     // ループの範囲：全体を薄く塗り、両端に線と、下に動かすための印
@@ -429,6 +457,16 @@ void WaveformView::paint(juce::Graphics& g)
         const bool inSelection = model.isWhole() || (t >= region.start && t < region.end);
         g.setColour(inSelection ? palette::line.brighter(0.15f) : palette::line.withAlpha(0.55f));
         g.drawVerticalLine(juce::roundToInt(toX(t)), midY - peaks[i] * half, midY + peaks[i] * half);
+    }
+
+    if (searchLabelX >= 0.0f)
+    {
+        const auto tag = juce::Rectangle<float>(searchLabelX + 3.0f, waveTop + 24.0f, 50.0f, 14.0f);
+        g.setColour(palette::well().withAlpha(0.85f));
+        g.fillRoundedRectangle(tag, 3.0f);
+        g.setColour(palette::modulation);
+        g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.08f));
+        g.drawText("SEARCH", tag, juce::Justification::centred);
     }
 
     // 区切りと番号の札
@@ -532,9 +570,10 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     else if (drag == Drag::none && e.mods.isCtrlDown())
     {
         model.select(model.regionAt(t));
+        // 探す範囲を引く（D-067）。手を離したときに候補を探す
         dragAnchor = t;
-        drag = Drag::loopNew;
-        model.setLoop(model.getSelected(), t, t);
+        dragCurrent = t;
+        drag = Drag::searchNew;
     }
     else if (drag == Drag::none)
     {
@@ -557,7 +596,7 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
     switch (drag)
     {
         case Drag::playStart: model.setPlayStart(i, t); break;
-        case Drag::loopNew:   model.setLoop(i, dragAnchor, t); break;
+        case Drag::searchNew: dragCurrent = t; repaint(); return;
         case Drag::loopStart: model.setLoop(i, t, s.loopEnd); break;
         case Drag::loopEnd:   model.setLoop(i, s.loopStart, t); break;
         case Drag::none:      return;
@@ -570,7 +609,21 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
 
 void WaveformView::mouseUp(const juce::MouseEvent&)
 {
+    if (drag == Drag::searchNew)
+    {
+        drag = Drag::none;
+        setSearchRange(dragAnchor, dragCurrent);
+        return;
+    }
     drag = Drag::none;
+}
+
+void WaveformView::setSearchRange(float a, float b)
+{
+    model.setSearchRange(model.getSelected(), a, b);
+    refresh();
+    if (onRegionEdited)
+        onRegionEdited();
 }
 
 void WaveformView::mouseMove(const juce::MouseEvent& e)

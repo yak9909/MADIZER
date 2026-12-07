@@ -19,7 +19,9 @@ struct SliceSettings
     int noteOff = 0;       // 0:ループを抜けない 1:離したら抜ける
     int key = 0;           // C3 からの半音
     float loopStart = 0.0f, loopEnd = 0.0f;
-    int candidate = 0;     // 使っているループ候補の番号（0 が一番よいもの）。-1 は手で引いたループ
+    int candidate = 0;     // 使っているループ候補の番号（0 が一番よいもの）。-1 は両端を手で動かしたループ
+    // ループを探す範囲（D-067）。人が Ctrl ＋ドラッグで引く。引くまではリージョン全体
+    float searchStart = 0.0f, searchEnd = 0.0f;
 };
 
 // ループ候補（02 §3.1、04 §3.2.5.1）：周期の区切りに合わせた開始と終了。長さは周期の整数倍
@@ -71,6 +73,8 @@ public:
             r.playStart = r.start;
             r.settings.key = (int) i;
             r.settings.envSet = (i % 3 == 2) ? 1 : 0;
+            r.settings.searchStart = r.start;
+            r.settings.searchEnd = r.end;
             regions.push_back(r);
             useCandidate((int) i, 0, SliceSettings::loopAuto);
         }
@@ -80,24 +84,45 @@ public:
     // 見本の素材の 1 周期の長さ（素材の長さに対する割合）：220 Hz の声が 2.4 秒続く想定
     static constexpr float period = 1.0f / (220.0f * 2.4f);
 
-    // リージョンのループ候補を、よい順に返す。本番では解析（02）が計算する。見本では決まった式で作る
+    // 探す範囲の中のループ候補を、よい順に返す。本番では解析（02）が計算する。見本では決まった式で作る
     std::vector<LoopCandidate> loopCandidates(int i) const
     {
-        const auto& r = region(i);
-        const float length = r.end - r.start;
+        const auto& s = region(i).settings;
+        const float from = s.searchStart, to = s.searchEnd;
+        const float length = to - from;
         const int cycles[] = { 8, 16, 4, 32, 2, 12, 24, 1, 6, 48, 3, 64 };
         const float place[] = { 0.45f, 0.20f, 0.70f, 0.35f, 0.55f, 0.10f, 0.85f, 0.60f, 0.25f, 0.40f, 0.75f, 0.05f };
         std::vector<LoopCandidate> out;
         for (int k = 0; k < 12; ++k)
         {
             const float loopLength = (float) cycles[k] * period;
-            float start = r.start + length * (0.25f + 0.6f * place[k]);
-            start = juce::jmin(start, r.end - 0.004f - loopLength);
-            if (start < r.start + 0.004f)
-                continue; // リージョンに収まらない長さ
-            out.push_back({ start, start + loopLength, cycles[k], 0.97f - 0.03f * (float) out.size() });
+            float start = from + length * place[k];
+            start = juce::jmin(start, to - loopLength);
+            if (start < from)
+                continue; // 探す範囲に収まらない長さ
+            // 終わりは丸めの誤差で範囲を越えないよう、範囲の端で押さえる
+            out.push_back({ start, juce::jmin(start + loopLength, to), cycles[k], 0.97f - 0.03f * (float) out.size() });
         }
         return out;
+    }
+
+    // ループを探す範囲を決める（Ctrl ＋ドラッグ。D-067）。範囲の中の候補を並べ直し、一番よい候補を使う
+    void setSearchRange(int i, float a, float b)
+    {
+        auto& r = region(i);
+        auto& s = r.settings;
+        s.searchStart = juce::jlimit(r.start, r.end, juce::jmin(a, b));
+        s.searchEnd = juce::jlimit(r.start, r.end, juce::jmax(a, b));
+        if (loopCandidates(i).empty())
+        {
+            // 1 周期も入らない短い範囲：候補がないので、範囲をそのままループにする
+            s.loopStart = s.searchStart;
+            s.loopEnd = s.searchEnd;
+            s.loop = SliceSettings::loopManual;
+            s.candidate = -1;
+            return;
+        }
+        useCandidate(i, 0, SliceSettings::loopAuto);
     }
 
     // 候補の番号 k を使う。0（一番よいもの）は自動、それ以外は「手で決める」（04 §3.2.5）
@@ -136,7 +161,7 @@ public:
         r.playStart = juce::jlimit(r.start, r.end - 0.001f, t);
     }
 
-    // ループの範囲を決める（Ctrl ＋ドラッグ、両端の印のドラッグ）。手で決めたループになる
+    // ループの両端を手で動かす（下の帯の印のドラッグ）。手で決めたループになる
     void setLoop(int i, float a, float b)
     {
         auto& r = region(i);
@@ -154,7 +179,8 @@ public:
         {
             const auto& s = r.settings;
             list.add(juce::Array<juce::var> { r.start, r.end, r.playStart, s.envSet, s.end, s.loop, s.loopDir,
-                                              s.noteOff, s.key, s.loopStart, s.loopEnd, s.candidate });
+                                              s.noteOff, s.key, s.loopStart, s.loopEnd, s.candidate,
+                                              s.searchStart, s.searchEnd });
         }
         auto* o = new juce::DynamicObject();
         o->setProperty("method", method);
@@ -186,6 +212,8 @@ public:
             s.loopStart = (float) item[9];
             s.loopEnd = (float) item[10];
             s.candidate = item[11];
+            s.searchStart = (float) item[12];
+            s.searchEnd = (float) item[13];
             regions.push_back(r);
         }
         selected = juce::jlimit(0, size() - 1, (int) v["selected"]);

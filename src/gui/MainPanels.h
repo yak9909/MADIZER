@@ -66,9 +66,11 @@ public:
 
     // ループ候補を送る（04 §3.2.5.1）。delta は +1（次）か -1（前）
     void stepCandidate(int delta);
+    // 選んでいるリージョンの、ループを探す範囲を決める（Ctrl ＋ドラッグを離したとき。D-067）
+    void setSearchRange(float a, float b);
 
 private:
-    enum class Drag { none, playStart, loopNew, loopStart, loopEnd };
+    enum class Drag { none, playStart, searchNew, loopStart, loopEnd };
     juce::Rectangle<int> waveBounds() const;
     juce::Rectangle<int> cursorLane() const;   // 開始位置のカーソルを置く帯
     float toTime(int x) const;
@@ -81,7 +83,7 @@ private:
     juce::String layerName { "Voice" };
     std::vector<float> peaks;                 // 見本用の波形（決まった式で作る）
     Drag drag = Drag::none;
-    float dragAnchor = 0.0f;
+    float dragAnchor = 0.0f, dragCurrent = 0.0f;   // 探す範囲を引いている間の両端
     juce::ComboBox sliceMethod;
     std::unique_ptr<Knob> sensitivity;
     juce::TextButton resliceButton { "RE-SLICE" }, autoLoopButton { "AUTO LOOP ALL" };

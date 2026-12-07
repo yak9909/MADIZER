@@ -93,12 +93,48 @@ TEST_CASE("slicing picks the best candidate, stepping makes the loop manual, dra
     REQUIRE(s.candidate == -1);
 }
 
+TEST_CASE("candidates come only from the search range the user draws (D-067)")
+{
+    SampleModel model;
+    const auto& r = model.region(2);
+    const float a = r.start + (r.end - r.start) * 0.3f, b = r.start + (r.end - r.start) * 0.6f;
+    model.setSearchRange(2, b, a);   // 右から左へ引いても順に並べる
+
+    const auto& s = model.region(2).settings;
+    REQUIRE_THAT(s.searchStart, WithinAbs(a, 1e-6));
+    REQUIRE_THAT(s.searchEnd, WithinAbs(b, 1e-6));
+    const auto list = model.loopCandidates(2);
+    REQUIRE_FALSE(list.empty());
+    for (auto& c : list)
+    {
+        REQUIRE(c.start >= a - 1e-6f);
+        REQUIRE(c.end <= b + 1e-6f);
+    }
+    // 引き直すと一番よい候補を使う
+    REQUIRE(s.loop == SliceSettings::loopAuto);
+    REQUIRE(s.candidate == 0);
+    REQUIRE_THAT(s.loopStart, WithinAbs(list[0].start, 1e-6));
+}
+
+TEST_CASE("a search range shorter than one cycle becomes the loop itself")
+{
+    SampleModel model;
+    const float a = model.region(2).start + 0.01f;
+    model.setSearchRange(2, a, a + SampleModel::period * 0.5f);
+    const auto& s = model.region(2).settings;
+    REQUIRE(model.loopCandidates(2).empty());
+    REQUIRE(s.loop == SliceSettings::loopManual);
+    REQUIRE(s.candidate == -1);
+    REQUIRE_THAT(s.loopStart, WithinAbs(a, 1e-6));
+}
+
 TEST_CASE("the model survives a round trip through var (A/B)")
 {
     SampleModel model;
     model.reslice(SampleModel::equal);
     model.select(5);
     model.setPlayStart(5, model.region(5).start + 0.01f);
+    model.setSearchRange(5, model.region(5).start + 0.02f, model.region(5).end - 0.02f);
     model.useCandidate(5, 2, SliceSettings::loopManual);
 
     SampleModel copy;
@@ -107,6 +143,7 @@ TEST_CASE("the model survives a round trip through var (A/B)")
     REQUIRE(copy.getMethod() == SampleModel::equal);
     REQUIRE(copy.getSelected() == 5);
     REQUIRE(copy.region(5).settings.candidate == 2);
+    REQUIRE_THAT(copy.region(5).settings.searchStart, WithinAbs(model.region(5).start + 0.02f, 1e-6));
     REQUIRE_THAT(copy.region(5).playStart, WithinAbs(model.region(5).playStart, 1e-6));
 }
 

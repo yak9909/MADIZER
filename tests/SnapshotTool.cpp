@@ -42,4 +42,22 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
 
     hub.dragging = "LFO 2";
     write("page-0-dragging");
+    hub.dragging = {};
+
+    // ループを探す範囲を引いて、3 番目の候補を選んだ状態（D-067）
+    std::function<juce::Component*(juce::Component&)> findWaveform = [&](juce::Component& c) -> juce::Component* {
+        if (c.getComponentID() == "waveform")
+            return &c;
+        for (auto* child : c.getChildren())
+            if (auto* found = findWaveform(*child))
+                return found;
+        return nullptr;
+    };
+    if (auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findWaveform(editor)))
+    {
+        waveform->setSearchRange(0.36f, 0.42f);
+        waveform->stepCandidate(+1);
+        waveform->stepCandidate(+1);
+    }
+    write("page-0-search");
 }
