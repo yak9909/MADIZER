@@ -31,6 +31,28 @@ juce::Rectangle<int> boundsInEditor(juce::Component& editor, juce::Component& c)
 }
 } // namespace
 
+TEST_CASE("macros sit in two rows of four and the keyboard gets the freed width")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    juce::Array<int> rows;
+    for (int i = 1; i <= 8; ++i)
+    {
+        auto* knob = findById(editor, "macro-" + juce::String(i));
+        REQUIRE(knob != nullptr);
+        rows.addIfNotAlreadyThere(boundsInEditor(editor, *knob).getY());
+    }
+    REQUIRE(rows.size() == 2);
+
+    const auto macros = boundsInEditor(editor, *findById(editor, "macros"));
+    const auto bottom = boundsInEditor(editor, *findById(editor, "bottom"));
+    REQUIRE(macros.getY() - bottom.getY() == 16);    // 上に見出しの行を置かない
+    REQUIRE(macros.getHeight() == 96);
+    REQUIRE(findById(editor, "keyboard")->getWidth() >= 720);
+}
+
 TEST_CASE("palette matches the values taken from reference image 1 (D-060)")
 {
     using namespace madizer::gui;

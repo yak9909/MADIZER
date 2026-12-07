@@ -66,6 +66,7 @@ add_executable(madizer_tests
     tests/SmokeTests.cpp
     tests/GuiTests.cpp
     tests/EnvScaleTests.cpp
+    tests/SampleModelTests.cpp
     tests/SnapshotTool.cpp)
 
 target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain)

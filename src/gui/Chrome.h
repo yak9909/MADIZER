@@ -56,7 +56,7 @@ public:
 
 private:
     juce::Slider pitchWheel, modWheel;
-    juce::Label pitchLabel, modLabel, voicesLabel;
+    juce::Label pitchLabel, modLabel;
     MacroStrip macros;
     std::unique_ptr<Knob> glide;
     juce::ComboBox voices, voiceMode;
@@ -85,12 +85,12 @@ public:
 private:
     void selectSlice(int index);
 
+    SampleModel model;   // 部品より先に作る
     LayerList layers;
     LayerPanel layer;
-    WaveformView waveform;
+    WaveformView waveform { model };
     SlicePanel slice;
     EnvPanel env;
     SequencePanel sequence;
-    std::vector<SliceSettings> sliceSettings;
 };
 } // namespace madizer::gui

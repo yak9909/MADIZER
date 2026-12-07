@@ -93,7 +93,8 @@ void HeaderBar::resized()
 MadizerKeyboard::MadizerKeyboard(juce::MidiKeyboardState& state)
     : juce::MidiKeyboardComponent(state, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
-    setAvailableRange(24, 71); // C0〜B3（真ん中の C＝C3 の表記）
+    setComponentID("keyboard");
+    setAvailableRange(24, 83); // C0〜B4（真ん中の C＝C3 の表記）
     setScrollButtonsVisible(false);
     setColour(juce::MidiKeyboardComponent::keySeparatorLineColourId, palette::well());
     setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, palette::accent.withAlpha(0.7f));
@@ -152,17 +153,17 @@ BottomBar::BottomBar(juce::MidiKeyboardState& state) : keyboard(state)
     pitchWheel.onDragEnd = [this] { pitchWheel.setValue(0.0); }; // 手を離すと真ん中に戻る
     modWheel.setRange(0.0, 1.0);
 
-    for (auto [label, text] : { std::pair { &pitchLabel, "PITCH" }, { &modLabel, "MOD" }, { &voicesLabel, "VOICES" } })
+    for (auto [label, text] : { std::pair { &pitchLabel, "PITCH" }, { &modLabel, "MOD" } })
     {
         setupCaption(*label, text);
         label->setJustificationType(juce::Justification::centred);
         addAndMakeVisible(label);
     }
-    voicesLabel.setJustificationType(juce::Justification::centredLeft);
 
     glide = std::make_unique<Knob>("GLIDE", 0.0, 2000.0, 0.0, " ms");
     for (int n : { 1, 2, 4, 8, 16, 32, 64 })
-        voices.addItem(juce::String(n), n);
+        voices.addItem(juce::String(n) + " V", n); // 同時発音数
+    voices.setTooltip("Voices");
     voices.setSelectedId(16, juce::dontSendNotification);
     voiceMode.addItemList({ "Poly", "Mono", "Legato" }, 1);
     voiceMode.setSelectedItemIndex(0, juce::dontSendNotification);
@@ -193,29 +194,28 @@ void BottomBar::resized()
     using namespace layout;
     auto area = getLocalBounds().reduced(margin);
 
+    // 上に見出しの行を取らず、名前はホイールの下・MACRO の左に置く（10 §3.5.1）
     auto wheelColumn = [&](juce::Label& caption, juce::Slider& wheel) {
         auto column = area.removeFromLeft(40);
-        caption.setBounds(column.removeFromTop(label));
-        column.removeFromTop(space);
+        caption.setBounds(column.removeFromBottom(label));
+        column.removeFromBottom(space);
         wheel.setBounds(column.withSizeKeepingCentre(24, column.getHeight()));
-        area.removeFromLeft(space);
     };
     wheelColumn(pitchLabel, pitchWheel);
-    wheelColumn(modLabel, modWheel);
     area.removeFromLeft(space);
+    wheelColumn(modLabel, modWheel);
+    area.removeFromLeft(pad);
 
-    macros.setBounds(area.removeFromLeft(8 * smallKnobW + 7 * space));
+    macros.setBounds(area.removeFromLeft(label + space + 4 * smallKnobW + 3 * space));
     area.removeFromLeft(pad);
 
     auto voice = area.removeFromRight(88 + space + knobW);
     area.removeFromRight(pad);
     keyboard.setBounds(area);
-    keyboard.setKeyWidth((float) area.getWidth() / 28.0f); // 白鍵 28 本（C0〜B3）
+    keyboard.setKeyWidth((float) area.getWidth() / 35.0f); // 白鍵 35 本（C0〜B4）
 
-    glide->setBounds(voice.removeFromRight(knobW).withTrimmedTop(label + space));
+    glide->setBounds(voice.removeFromRight(knobW).withHeight(knobH));
     voice.removeFromRight(space);
-    voicesLabel.setBounds(voice.removeFromTop(label));
-    voice.removeFromTop(space);
     voices.setBounds(voice.removeFromTop(row));
     voice.removeFromTop(space);
     voiceMode.setBounds(voice.removeFromTop(row));
@@ -246,8 +246,6 @@ void PlaceholderPage::paint(juce::Graphics& g)
 MainPage::MainPage()
 {
     setComponentID("page-main");
-    sliceSettings = { { 0, 0, 1, 0, 0 }, { 0, 0, 1, 0, 1 }, { 1, 1, 1, 1, 2 },
-                      { 0, 0, 0, 0, 3 }, { 1, 1, 2, 1, 4 }, { 0, 0, 1, 0, 5 } };
 
     for (juce::Component* c : { (juce::Component*) &layers, (juce::Component*) &layer, (juce::Component*) &waveform,
                                 (juce::Component*) &slice, (juce::Component*) &env, (juce::Component*) &sequence })
@@ -258,20 +256,27 @@ MainPage::MainPage()
         waveform.setLayerName(layers.getName(index));
     };
     waveform.onSliceSelected = [this](int index) { selectSlice(index); };
+    // 波形の上で開始位置・ループを動かしたら、SLICE の欄の値（START、LOOP）を合わせる
+    waveform.onRegionEdited = [this] {
+        const int index = model.getSelected();
+        slice.showRegion(index, &model.region(index), model.isWhole());
+    };
+    // SLICE の欄で開始位置・ループの設定を変えたら、波形を描き直す
+    slice.onRegionEdited = [this] { waveform.repaint(); };
     slice.onEnvSetChanged = [this] {
-        const int index = waveform.getSelectedSlice();
-        env.showSet(sliceSettings[(size_t) index].envSet, index);
+        const int index = model.getSelected();
+        env.showSet(model.region(index).settings.envSet, index);
     };
 
     layer.showLayer(0, layers.getName(0));
-    selectSlice(waveform.getSelectedSlice());
+    selectSlice(model.getSelected());
 }
 
 void MainPage::selectSlice(int index)
 {
-    auto& settings = sliceSettings[(size_t) index];
-    slice.showSlice(index, &settings);
-    env.showSet(settings.envSet, index);
+    auto& region = model.region(index);
+    slice.showRegion(index, &region, model.isWhole());
+    env.showSet(region.settings.envSet, index);
 }
 
 void MainPage::paint(juce::Graphics& g)

@@ -59,8 +59,8 @@ void paintPanelSurfaces(juce::Graphics& g, juce::Component& parent)
 }
 
 // ---- Knob ----
-Knob::Knob(const juce::String& name, double min, double max, double initial, const juce::String& s, int d)
-    : suffix(s), decimals(d)
+Knob::Knob(const juce::String& n, double min, double max, double initial, const juce::String& s, int d)
+    : name(n), suffix(s), decimals(d)
 {
     slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -90,12 +90,46 @@ Knob::Knob(const juce::String& name, double min, double max, double initial, con
     };
     addAndMakeVisible(valueLabel);
     updateValueText();
+
+    // 小さな形のとき、触っている間だけ名前の位置に値を出す
+    slider.addMouseListener(this, false);
+    slider.onDragStart = [this] { showValueInName(true); };
+    slider.onDragEnd = [this] {
+        if (!slider.isMouseOver())
+            showValueInName(false);
+    };
+}
+
+void Knob::setCompact(bool shouldBeCompact)
+{
+    compact = shouldBeCompact;
+    valueLabel.setVisible(!compact);
+    resized();
+}
+
+void Knob::mouseEnter(const juce::MouseEvent&)
+{
+    showValueInName(true);
+}
+
+void Knob::mouseExit(const juce::MouseEvent&)
+{
+    if (!slider.isMouseButtonDown())
+        showValueInName(false);
+}
+
+void Knob::showValueInName(bool show)
+{
+    showingValue = compact && show;
+    nameLabel.setText(showingValue ? valueLabel.getText() : name, juce::dontSendNotification);
+    nameLabel.setColour(juce::Label::textColourId, showingValue ? palette::accent.brighter(0.4f) : palette::text);
 }
 
 void Knob::resized()
 {
     auto area = getLocalBounds();
-    valueLabel.setBounds(area.removeFromBottom(layout::label));
+    if (!compact)
+        valueLabel.setBounds(area.removeFromBottom(layout::label));
     nameLabel.setBounds(area.removeFromBottom(layout::label));
     slider.setBounds(area);
 }
@@ -107,6 +141,8 @@ void Knob::updateValueText()
     if (slider.getMinimum() < 0.0 && v > 0.0)
         text = "+" + text;
     valueLabel.setText(text + suffix, juce::dontSendNotification);
+    if (showingValue)
+        nameLabel.setText(valueLabel.getText(), juce::dontSendNotification);
 }
 
 // ---- Segmented ----

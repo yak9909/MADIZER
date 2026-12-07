@@ -26,22 +26,28 @@ private:
 void paintPanelSurfaces(juce::Graphics& g, juce::Component& parent);
 
 // つまみ：上に本体、下に名前と値。値はダブルクリックで数値を入力できる。
+// 小さな形（setCompact）では値の行を持たず、触っている間だけ名前の位置に値を出す（MACRO。10 §3.6）。
 class Knob : public juce::Component
 {
 public:
     Knob(const juce::String& name, double min, double max, double initial, const juce::String& suffix = {},
          int decimals = 0);
     void resized() override;
+    void mouseEnter(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override;
     juce::Slider& getSlider() { return slider; }
+    void setCompact(bool shouldBeCompact);
     std::function<void()> onChange;   // 値の表示を更新したあとに呼ぶ
 
 private:
     void updateValueText();
+    void showValueInName(bool show);
 
     juce::Slider slider;
     juce::Label nameLabel, valueLabel;
-    juce::String suffix;
+    juce::String name, suffix;
     int decimals;
+    bool compact = false, showingValue = false;
 };
 
 // 切り替えボタン：へこんだ溝の中で、選んでいるものだけを浮かせる（10 §3.7）

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui/EnvScale.h"
+#include "gui/SampleModel.h"
 #include "gui/Widgets.h"
 
 #include <array>
@@ -45,57 +46,62 @@ private:
 };
 
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
+// ふつうのサンプラーとしても使う（10 §3.5.1）：
+//   波形の上の細い帯をクリック・ドラッグ → 再生の開始位置（Q-419）
+//   Ctrl ＋ドラッグ → ループの範囲。ループの両端の印をドラッグして動かす（Harmor と同じ）
 class WaveformView : public Panel
 {
 public:
-    WaveformView();
+    explicit WaveformView(SampleModel& model);
     void paint(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
     void setLayerName(const juce::String& name);
-    std::function<void(int)> onSliceSelected;
-    int getSelectedSlice() const { return selectedSlice; }
-    int getNumSlices() const { return (int) sliceStarts.size(); }
+    void refresh();
+    std::function<void(int)> onSliceSelected;   // スライスを選んだ・分け直した
+    std::function<void()> onRegionEdited;       // 開始位置・ループを動かした
 
 private:
+    enum class Drag { none, playStart, loopNew, loopStart, loopEnd };
     juce::Rectangle<int> waveBounds() const;
+    juce::Rectangle<int> cursorLane() const;   // 開始位置のカーソルを置く帯
+    float toTime(int x) const;
+    float toX(float t) const;
+    Drag hitTest(juce::Point<int> p) const;
 
+    SampleModel& model;
+    juce::String layerName { "Voice" };
     std::vector<float> peaks;                 // 見本用の波形（決まった式で作る）
-    std::vector<float> sliceStarts;           // 0〜1
-    int selectedSlice = 2;
+    Drag drag = Drag::none;
+    float dragAnchor = 0.0f;
     juce::ComboBox sliceMethod;
     std::unique_ptr<Knob> sensitivity;
     juce::TextButton resliceButton { "RE-SLICE" }, autoLoopButton { "AUTO LOOP ALL" };
-    juce::Label sourceLabel, sliceByLabel;
+    juce::Label sourceLabel, sliceByLabel, hintLabel;
 };
 
-// 1 つのスライスの設定（04 §3.4.1、§3.4.2、§3.2.5）
-struct SliceSettings
-{
-    int envSet = 0;       // 0:A 1:B
-    int end = 0;          // 0:Gate 1:Trigger
-    int loop = 1;         // 0:Off 1:Auto 2:Manual
-    int noteOff = 0;      // 0:ループを抜けない 1:離したら抜ける
-    int key = 0;          // C3 からの半音
-};
-
-// SLICE：選んだスライスの設定（Slicex と同じく、選ぶと中身が切り替わる）
+// SLICE：選んだスライスの設定（Slicex と同じく、選ぶと中身が切り替わる）。分けないときは REGION
 class SlicePanel : public Panel
 {
 public:
     SlicePanel();
     void resized() override;
-    void showSlice(int index, SliceSettings* settings);
+    void showRegion(int index, Region* region, bool whole);
     std::function<void()> onEnvSetChanged;
+    std::function<void()> onRegionEdited;   // 開始位置・ループの設定を変えた（波形を描き直す）
 
 private:
     void store();
 
-    SliceSettings* current = nullptr;
+    Region* current = nullptr;
     juce::ComboBox envSet, loop, key;
-    Segmented end { { "GATE", "TRIGGER" } }, noteOff { { "STAY", "EXIT" } };
+    Segmented end { { "GATE", "TRIGGER" } }, loopDir { { "FWD", "PING" } }, noteOff { { "STAY", "EXIT" } };
     juce::Label envSetLabel, endLabel, loopLabel, noteOffLabel, keyLabel;
-    std::unique_ptr<Knob> vol, pan, tune, fade;
+    std::unique_ptr<Knob> start, tune, vol, pan;
+    bool loading = false;
 };
 
 // ENV のグラフ：時間の目盛り、縮尺の固定と自動（10 §3.8、D-062）
@@ -168,15 +174,15 @@ private:
     juce::TextButton addButton { "+ STEP" }, autoButton { "AUTO" };
 };
 
-// MACRO 1〜8（D-045）。下段に置き、どのページでも触れる
+// MACRO 1〜8（D-045）。下段に 4 個 × 2 段で置き、どのページでも触れる（10 §3.5.1）
 class MacroStrip : public juce::Component
 {
 public:
     MacroStrip();
+    void paint(juce::Graphics& g) override;
     void resized() override;
 
 private:
-    juce::Label caption;
     std::array<std::unique_ptr<Knob>, 8> macros;
 };
 } // namespace madizer::gui
