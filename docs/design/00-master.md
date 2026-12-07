@@ -137,6 +137,7 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 参考資料（設計書ではない）：
 - [../research/samplers.md](../research/samplers.md)：既存のサンプラー・シンセの構成の調査（§7 にフォルマント処理の比較）
 - [../research/frameworks.md](../research/frameworks.md)：プラグイン形式・フレームワーク・ライブラリの調査（D-050〜D-053 の根拠）
+- [../research/gui-layouts.md](../research/gui-layouts.md)：既存の VST 9 製品の画面の分け方と、Serum 2 の ENV の表示の調査（Q-1003 の判断材料）
 - [../prototype.md](../prototype.md)：最初の構想メモ。各項目がどの部品になったかは §10 の表にある
 - [gui-references/](gui-references/)：GUI の参考画像（AI で生成したもの。配色の値はここから取った。10 §3.4）
 - [../superpowers/plans/2026-12-07-roadmap.md](../superpowers/plans/2026-12-07-roadmap.md)：実装のロードマップ（段階 1〜8）と、各段階の詳細な計画への入口
