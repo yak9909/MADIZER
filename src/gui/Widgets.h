@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gui/Modulation.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace madizer::gui
@@ -27,27 +29,55 @@ void paintPanelSurfaces(juce::Graphics& g, juce::Component& parent);
 
 // つまみ：上に本体、下に名前と値。値はダブルクリックで数値を入力できる。
 // 小さな形（setCompact）では値の行を持たず、触っている間だけ名前の位置に値を出す（MACRO。10 §3.6）。
-class Knob : public juce::Component
+// setModTarget で名前を付けたつまみは、モジュレーションのソースを落としてつなげる（10 §3.10）。
+class Knob : public juce::Component, public juce::DragAndDropTarget, private juce::ChangeListener
 {
 public:
     Knob(const juce::String& name, double min, double max, double initial, const juce::String& suffix = {},
          int decimals = 0);
+    ~Knob() override;
     void resized() override;
+    void paintOverChildren(juce::Graphics& g) override;
+    void parentHierarchyChanged() override;
     void mouseEnter(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
+    void mouseDown(const juce::MouseEvent& e) override;
     juce::Slider& getSlider() { return slider; }
     void setCompact(bool shouldBeCompact);
-    std::function<void()> onChange;   // 値の表示を更新したあとに呼ぶ
+    std::function<void()> onChange;                     // 値の表示を更新したあとに呼ぶ
+    std::function<juce::String(double)> textFromValue;  // 値の表示を変えるとき（拍の長さなど）
+
+    // モジュレーションのつなぐ先の名前（空ならつなげない。オフラインのパラメータなど。マスター R-1）
+    void setModTarget(const juce::String& targetId);
+    const juce::String& getModTarget() const { return modTarget; }
+    void updateValueText();
+
+    bool isInterestedInDragSource(const SourceDetails& details) override;
+    void itemDragEnter(const SourceDetails&) override;
+    void itemDragExit(const SourceDetails&) override;
+    void itemDropped(const SourceDetails& details) override;
 
 private:
-    void updateValueText();
+    class ModRing;
+    friend class ModRing;
+
     void showValueInName(bool show);
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    juce::String sourceOf(const SourceDetails& details) const;
+    juce::String ringSource() const;   // 輪に出す・輪で量を変える接続のソース
+    void showModMenu();
+    bool reservesRing() const { return !compact || modTarget.isNotEmpty(); }
 
     juce::Slider slider;
     juce::Label nameLabel, valueLabel;
     juce::String name, suffix;
     int decimals;
     bool compact = false, showingValue = false;
+
+    juce::String modTarget;
+    ModulationHub* hub = nullptr;
+    bool dropHover = false;
+    std::unique_ptr<ModRing> ring;
 };
 
 // 切り替えボタン：へこんだ溝の中で、選んでいるものだけを浮かせる（10 §3.7）

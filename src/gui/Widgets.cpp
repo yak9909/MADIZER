@@ -58,6 +58,97 @@ void paintPanelSurfaces(juce::Graphics& g, juce::Component& parent)
             neu::drawRaised(g, child->getBounds().toFloat(), 12.0f, palette::panel, 1.0f);
 }
 
+// ---- Knob のモジュレーションの輪 ----
+namespace
+{
+constexpr int ringRoom = 4;   // 輪を描くために、本体のまわりに空けておく幅
+
+// LookAndFeel の drawRotarySlider と同じ寸法（溝の半径と太さ）
+struct DialGeometry
+{
+    juce::Point<float> centre;
+    float size, thickness, trackRadius, ringRadius;
+
+    explicit DialGeometry(juce::Rectangle<int> sliderBounds)
+    {
+        const auto b = sliderBounds.toFloat();
+        centre = b.getCentre();
+        size = juce::jmin(b.getWidth(), b.getHeight());
+        thickness = juce::jmax(4.0f, size * 0.13f);
+        trackRadius = size * 0.5f - thickness * 0.5f - 1.0f;
+        ringRadius = size * 0.5f + 1.5f;
+    }
+};
+
+juce::String percent(double amount)
+{
+    return (amount > 0.0 ? "+" : "") + juce::String(juce::roundToInt(amount * 100.0)) + "%";
+}
+} // namespace
+
+// 外周の輪の上だけでマウスを受け取る部品。輪を上下にドラッグして、量を変える（Serum と同じ）
+class Knob::ModRing : public juce::Component
+{
+public:
+    explicit ModRing(Knob& k) : knob(k)
+    {
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+        setRepaintsOnMouseActivity(false);
+    }
+
+    bool hitTest(int x, int y) override
+    {
+        if (knob.hub == nullptr || knob.ringSource().isEmpty())
+            return false;
+        const DialGeometry geo(knob.slider.getBounds());
+        const auto p = juce::Point<float>((float) x, (float) y) + getPosition().toFloat();
+        const float d = p.getDistanceFrom(geo.centre);
+        return d >= geo.trackRadius - geo.thickness * 0.5f && d <= geo.ringRadius + 3.0f;
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+        {
+            knob.showModMenu();
+            return;
+        }
+        source = knob.ringSource();
+        if (auto* link = knob.hub->matrix.find(source, knob.modTarget))
+            startAmount = link->amount;
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (source.isEmpty() || e.mods.isPopupMenu())
+            return;
+        const double perPixel = e.mods.isShiftDown() ? 1.0 / 600.0 : 1.0 / 120.0;   // Shift で細かく
+        knob.hub->matrix.setAmount(source, knob.modTarget, startAmount - perPixel * e.getDistanceFromDragStartY());
+        if (auto* link = knob.hub->matrix.find(source, knob.modTarget))
+            knob.valueLabel.setText(source + " " + percent(link->amount), juce::dontSendNotification);
+        knob.hub->changed();
+    }
+
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        source = {};
+        knob.updateValueText();
+    }
+
+    // ダブルクリックで量を 0 に戻す（Ctrl ＋クリックで初期値に戻す、と同じ考え方）
+    void mouseDoubleClick(const juce::MouseEvent&) override
+    {
+        const auto s = knob.ringSource();
+        knob.hub->matrix.setAmount(s, knob.modTarget, 0.0);
+        knob.hub->changed();
+    }
+
+private:
+    Knob& knob;
+    juce::String source;
+    double startAmount = 0.0;
+};
+
 // ---- Knob ----
 Knob::Knob(const juce::String& n, double min, double max, double initial, const juce::String& s, int d)
     : name(n), suffix(s), decimals(d)
@@ -98,6 +189,15 @@ Knob::Knob(const juce::String& n, double min, double max, double initial, const 
         if (!slider.isMouseOver())
             showValueInName(false);
     };
+
+    ring = std::make_unique<ModRing>(*this);
+    addAndMakeVisible(*ring);
+}
+
+Knob::~Knob()
+{
+    if (hub != nullptr)
+        hub->removeChangeListener(this);
 }
 
 void Knob::setCompact(bool shouldBeCompact)
@@ -105,6 +205,189 @@ void Knob::setCompact(bool shouldBeCompact)
     compact = shouldBeCompact;
     valueLabel.setVisible(!compact);
     resized();
+}
+
+void Knob::setModTarget(const juce::String& targetId)
+{
+    modTarget = targetId;
+    resized();
+    repaint();
+}
+
+void Knob::parentHierarchyChanged()
+{
+    auto* found = findModulationHub(*this);
+    if (found == hub)
+        return;
+    if (hub != nullptr)
+        hub->removeChangeListener(this);
+    hub = found;
+    if (hub != nullptr)
+        hub->addChangeListener(this);
+}
+
+void Knob::changeListenerCallback(juce::ChangeBroadcaster*)
+{
+    repaint();
+}
+
+juce::String Knob::sourceOf(const SourceDetails& details) const
+{
+    const auto text = details.description.toString();
+    return text.startsWith(modDragPrefix) ? text.substring(modDragPrefix.length()) : juce::String();
+}
+
+juce::String Knob::ringSource() const
+{
+    if (hub == nullptr || modTarget.isEmpty())
+        return {};
+    const auto links = hub->matrix.linksTo(modTarget);
+    if (links.empty())
+        return {};
+    // 取っ手にマウスを乗せているソースがつながっていれば、それを出す。なければ最後につないだもの
+    for (auto& l : links)
+        if (l.source == hub->focused)
+            return l.source;
+    return links.back().source;
+}
+
+bool Knob::isInterestedInDragSource(const SourceDetails& details)
+{
+    return isEnabled() && ModMatrix::canConnect(sourceOf(details), modTarget);
+}
+
+void Knob::itemDragEnter(const SourceDetails&)
+{
+    dropHover = true;
+    repaint();
+}
+
+void Knob::itemDragExit(const SourceDetails&)
+{
+    dropHover = false;
+    repaint();
+}
+
+void Knob::itemDropped(const SourceDetails& details)
+{
+    dropHover = false;
+    if (hub != nullptr && hub->matrix.connect(sourceOf(details), modTarget))
+        hub->changed();
+    repaint();
+}
+
+void Knob::mouseDown(const juce::MouseEvent& e)
+{
+    // つまみ（本体）を右クリック：つないだソースの一覧
+    if (e.mods.isPopupMenu() && hub != nullptr && !hub->matrix.linksTo(modTarget).empty())
+        showModMenu();
+}
+
+void Knob::showModMenu()
+{
+    if (hub == nullptr)
+        return;
+    const auto links = hub->matrix.linksTo(modTarget);
+    juce::PopupMenu menu;
+    for (int i = 0; i < (int) links.size(); ++i)
+    {
+        const auto& l = links[(size_t) i];
+        juce::PopupMenu sub;
+        sub.addItem(i * 10 + 1, "Bipolar", true, l.bipolar);
+        sub.addItem(i * 10 + 2, "Bypass", true, l.bypass);
+        sub.addSeparator();
+        sub.addItem(i * 10 + 3, "Remove");
+        menu.addSubMenu(l.source + "   " + percent(l.amount), sub);
+    }
+    menu.addSeparator();
+    menu.addItem(1000, "Remove all modulation");
+
+    juce::Component::SafePointer<Knob> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [safe, links](int result) {
+        if (safe == nullptr || safe->hub == nullptr || result == 0)
+            return;
+        auto& matrix = safe->hub->matrix;
+        if (result == 1000)
+            matrix.removeAllTo(safe->modTarget);
+        else if (const auto index = (size_t) (result / 10); index < links.size())
+        {
+            const auto& l = links[index];
+            if (auto* link = matrix.find(l.source, l.target))
+                switch (result % 10)
+                {
+                    case 1: link->bipolar = !link->bipolar; break;
+                    case 2: link->bypass = !link->bypass; break;
+                    case 3: matrix.remove(l.source, l.target); break;
+                    default: break;
+                }
+        }
+        safe->hub->changed();
+    });
+}
+
+void Knob::paintOverChildren(juce::Graphics& g)
+{
+    if (hub == nullptr || modTarget.isEmpty())
+        return;
+    const DialGeometry geo(slider.getBounds());
+    const auto c = geo.centre;
+    const auto params = slider.getRotaryParameters();
+
+    // ドラッグ中：つなげるつまみを光らせ、指している先をもっと明るくする（Vital と同じ）
+    if (hub->dragging.isNotEmpty() && ModMatrix::canConnect(hub->dragging, modTarget) && isEnabled())
+    {
+        g.setColour(palette::modulation.withAlpha(dropHover ? 0.22f : 0.08f));
+        g.fillEllipse(juce::Rectangle<float>(geo.ringRadius * 2.0f, geo.ringRadius * 2.0f).withCentre(c));
+        g.setColour(palette::modulation.withAlpha(dropHover ? 1.0f : 0.45f));
+        g.drawEllipse(juce::Rectangle<float>(geo.ringRadius * 2.0f, geo.ringRadius * 2.0f).withCentre(c), dropHover ? 2.0f : 1.2f);
+    }
+
+    const auto links = hub->matrix.linksTo(modTarget);
+    if (links.empty())
+        return;
+    const auto shown = ringSource();
+    const ModLink* link = nullptr;
+    for (auto& l : links)
+        if (l.source == shown)
+            link = &l;
+    if (link == nullptr)
+        return;
+
+    // 輪：値が動く範囲。ほかのソースに注目しているときは薄くする
+    const bool dim = hub->focused.isNotEmpty() && hub->focused != link->source;
+    const auto value = slider.valueToProportionOfLength(slider.getValue());
+    const auto range = ModMatrix::sweep(value, *link);
+    const auto angleOf = [&](double p) { return params.startAngleRadians + (float) p * (params.endAngleRadians - params.startAngleRadians); };
+
+    juce::Path track;
+    track.addCentredArc(c.x, c.y, geo.ringRadius, geo.ringRadius, 0.0f, params.startAngleRadians, params.endAngleRadians, true);
+    g.setColour(palette::modulation.withAlpha(0.12f));
+    g.strokePath(track, juce::PathStrokeType(2.0f));
+
+    const auto colour = link->bypass ? palette::textDim() : palette::modulation.withAlpha(dim ? 0.35f : 1.0f);
+    if (range.getLength() > 0.0005)
+    {
+        juce::Path arc;
+        arc.addCentredArc(c.x, c.y, geo.ringRadius, geo.ringRadius, 0.0f, angleOf(range.getStart()), angleOf(range.getEnd()), true);
+        g.setColour(colour);
+        g.strokePath(arc, juce::PathStrokeType(2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    // 量の向きの印：値の位置から、動く先の端に小さな点
+    const auto tipAngle = angleOf(link->bipolar ? range.getEnd() : juce::jlimit(0.0, 1.0, value + link->amount));
+    const auto tip = c.getPointOnCircumference(geo.ringRadius, tipAngle);
+    g.setColour(colour);
+    g.fillEllipse(tip.x - 2.5f, tip.y - 2.5f, 5.0f, 5.0f);
+
+    // 2 つ以上つないでいるときは数を右上に出す
+    if (links.size() > 1)
+    {
+        const auto badge = juce::Rectangle<float>(14.0f, 12.0f).withCentre({ c.x + geo.ringRadius, c.y - geo.ringRadius + 2.0f });
+        g.setColour(palette::modulation);
+        g.fillRoundedRectangle(badge, 6.0f);
+        g.setColour(palette::well());
+        g.setFont(uiFont(9.5f, true));
+        g.drawText(juce::String((int) links.size()), badge, juce::Justification::centred);
+    }
 }
 
 void Knob::mouseEnter(const juce::MouseEvent&)
@@ -131,16 +414,24 @@ void Knob::resized()
     if (!compact)
         valueLabel.setBounds(area.removeFromBottom(layout::label));
     nameLabel.setBounds(area.removeFromBottom(layout::label));
-    slider.setBounds(area);
+    slider.setBounds(reservesRing() ? area.reduced(ringRoom) : area);
+    ring->setBounds(getLocalBounds());
 }
 
 void Knob::updateValueText()
 {
     const auto v = slider.getValue();
-    auto text = juce::String(v, decimals);
-    if (slider.getMinimum() < 0.0 && v > 0.0)
-        text = "+" + text;
-    valueLabel.setText(text + suffix, juce::dontSendNotification);
+    juce::String text;
+    if (textFromValue)
+        text = textFromValue(v);
+    else
+    {
+        text = juce::String(v, decimals);
+        if (slider.getMinimum() < 0.0 && v > 0.0)
+            text = "+" + text;
+        text += suffix;
+    }
+    valueLabel.setText(text, juce::dontSendNotification);
     if (showingValue)
         nameLabel.setText(valueLabel.getText(), juce::dontSendNotification);
 }

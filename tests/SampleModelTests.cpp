@@ -56,6 +56,60 @@ TEST_CASE("dragging a loop orders and clamps it and makes the loop manual (04 se
     REQUIRE_THAT(model.region(1).settings.loopEnd, WithinAbs(model.region(1).end, 1e-6));
 }
 
+TEST_CASE("loop candidates are whole numbers of cycles inside the region, best first (04 section 3.2.5.1)")
+{
+    SampleModel model;
+    for (int i = 0; i < model.size(); ++i)
+    {
+        const auto list = model.loopCandidates(i);
+        REQUIRE(list.size() >= 4);
+        for (size_t k = 0; k < list.size(); ++k)
+        {
+            const auto& c = list[k];
+            INFO(i << " " << k);
+            REQUIRE(c.start >= model.region(i).start);
+            REQUIRE(c.end <= model.region(i).end);
+            REQUIRE_THAT(c.end - c.start, WithinAbs((float) c.cycles * SampleModel::period, 1e-5));
+            if (k > 0)
+                REQUIRE(c.score < list[k - 1].score);
+        }
+    }
+}
+
+TEST_CASE("slicing picks the best candidate, stepping makes the loop manual, drawing by hand clears it")
+{
+    SampleModel model;
+    auto& s = model.region(2).settings;
+    REQUIRE(s.loop == SliceSettings::loopAuto);
+    REQUIRE(s.candidate == 0);
+    REQUIRE_THAT(s.loopStart, WithinAbs(model.loopCandidates(2)[0].start, 1e-6));
+
+    model.useCandidate(2, 3, SliceSettings::loopManual);
+    REQUIRE(s.candidate == 3);
+    REQUIRE(s.loop == SliceSettings::loopManual);
+    REQUIRE_THAT(s.loopEnd, WithinAbs(model.loopCandidates(2)[3].end, 1e-6));
+
+    model.setLoop(2, model.region(2).start, model.region(2).end);
+    REQUIRE(s.candidate == -1);
+}
+
+TEST_CASE("the model survives a round trip through var (A/B)")
+{
+    SampleModel model;
+    model.reslice(SampleModel::equal);
+    model.select(5);
+    model.setPlayStart(5, model.region(5).start + 0.01f);
+    model.useCandidate(5, 2, SliceSettings::loopManual);
+
+    SampleModel copy;
+    copy.fromVar(model.toVar());
+    REQUIRE(copy.size() == 8);
+    REQUIRE(copy.getMethod() == SampleModel::equal);
+    REQUIRE(copy.getSelected() == 5);
+    REQUIRE(copy.region(5).settings.candidate == 2);
+    REQUIRE_THAT(copy.region(5).playStart, WithinAbs(model.region(5).playStart, 1e-6));
+}
+
 TEST_CASE("re-slicing drops manual edits (D-024)")
 {
     SampleModel model;

@@ -29,7 +29,126 @@ juce::Rectangle<int> boundsInEditor(juce::Component& editor, juce::Component& c)
 {
     return editor.getLocalArea(c.getParentComponent(), c.getBounds());
 }
+
+madizer::gui::Knob* findKnob(juce::Component& root, const juce::String& target)
+{
+    juce::Array<juce::Component*> all;
+    collectAll(root, all);
+    for (auto* c : all)
+        if (auto* k = dynamic_cast<madizer::gui::Knob*>(c); k != nullptr && k->getModTarget() == target)
+            return k;
+    return nullptr;
+}
+
+void dropSource(madizer::gui::Knob& knob, const juce::String& source)
+{
+    const juce::DragAndDropTarget::SourceDetails details(juce::var("mod:" + source), nullptr, {});
+    REQUIRE(knob.isInterestedInDragSource(details));
+    knob.itemDropped(details);
+}
 } // namespace
+
+TEST_CASE("every source has a drag handle (10 section 3.10)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    for (auto id : { "mod-handle-macro1", "mod-handle-macro8", "mod-handle-env1", "mod-handle-lfo1" })
+    {
+        INFO(id);
+        REQUIRE(findById(editor, id) != nullptr);
+    }
+}
+
+TEST_CASE("dropping a source on a knob connects them, and own knobs refuse their source")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& matrix = editor.getModulationHub().matrix;
+
+    auto* shift = findKnob(editor, "layer1.shift");
+    REQUIRE(shift != nullptr);
+    dropSource(*shift, "ENV 2");
+    dropSource(*shift, "MACRO 3");
+    REQUIRE(matrix.linksTo("layer1.shift").size() == 2);
+
+    auto* master = findKnob(editor, "master.volume");
+    REQUIRE(master != nullptr);
+    dropSource(*master, "LFO 1");
+    REQUIRE(matrix.find("LFO 1", "master.volume") != nullptr);
+
+    auto* lfoRate = findKnob(editor, "lfo1.rate");
+    REQUIRE(lfoRate != nullptr);
+    REQUIRE_FALSE(lfoRate->isInterestedInDragSource({ juce::var("mod:LFO 1"), nullptr, {} }));
+
+    // オフラインのつまみ（SENS など）はつなげない（マスター R-1）
+    juce::Array<juce::Component*> all;
+    collectAll(editor, all);
+    int targets = 0;
+    for (auto* c : all)
+        if (auto* k = dynamic_cast<madizer::gui::Knob*>(c); k != nullptr && k->getModTarget().isNotEmpty())
+            ++targets;
+    REQUIRE(targets >= 15);
+}
+
+TEST_CASE("A/B keeps two sets of settings, including modulation (10 section 3.9)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& matrix = editor.getModulationHub().matrix;
+    auto* master = findKnob(editor, "master.volume");
+    REQUIRE(master != nullptr);
+
+    master->getSlider().setValue(-12.0, juce::sendNotificationSync);
+    dropSource(*master, "MACRO 1");
+
+    editor.switchAb(1);                       // B は A の写しから始まる
+    REQUIRE(master->getSlider().getValue() == -12.0);
+    REQUIRE(matrix.all().size() == 1);
+
+    master->getSlider().setValue(-3.0, juce::sendNotificationSync);
+    matrix.clear();
+
+    editor.switchAb(0);
+    REQUIRE(master->getSlider().getValue() == -12.0);
+    REQUIRE(matrix.all().size() == 1);
+
+    editor.switchAb(1);
+    REQUIRE(master->getSlider().getValue() == -3.0);
+    REQUIRE(matrix.all().empty());
+
+    // B で COPY、A で PASTE：A が B と同じになる
+    editor.copySettings();
+    editor.switchAb(0);
+    editor.pasteSettings();
+    REQUIRE(master->getSlider().getValue() == -3.0);
+    REQUIRE(matrix.all().empty());
+}
+
+TEST_CASE("A/B restores the slices and their loops")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findById(editor, "waveform"));
+    REQUIRE(waveform != nullptr);
+    const auto a = editor.captureState();
+
+    editor.switchAb(1);
+    waveform->stepCandidate(+1);
+    waveform->stepCandidate(+1);
+    const auto b = editor.captureState();
+    REQUIRE_FALSE(juce::JSON::toString(a) == juce::JSON::toString(b));
+
+    editor.switchAb(0);
+    REQUIRE(juce::JSON::toString(editor.captureState()) == juce::JSON::toString(a));
+    editor.switchAb(1);
+    REQUIRE(juce::JSON::toString(editor.captureState()) == juce::JSON::toString(b));
+}
 
 TEST_CASE("macros sit in two rows of four and the keyboard gets the freed width")
 {
@@ -74,7 +193,8 @@ TEST_CASE("editor contains every panel of layout 1 (10 section 3.5)")
     MadizerAudioProcessorEditor editor(processor);
 
     for (auto id : { "header", "tabs", "page-main", "page-pre", "page-mod", "page-fx",
-                     "layers", "layer", "waveform", "slice", "env", "env-graph", "sequence", "macros", "bottom" })
+                     "layers", "layer", "waveform", "slice", "env", "env-graph", "lfo", "lfo-graph", "sequence", "macros",
+                     "bottom", "master", "ab" })
     {
         INFO(id);
         REQUIRE(findById(editor, id) != nullptr);
@@ -124,7 +244,7 @@ TEST_CASE("main page panels fit in the window and do not overlap")
     MadizerAudioProcessor processor;
     MadizerAudioProcessorEditor editor(processor);
 
-    const juce::StringArray ids { "header", "layers", "layer", "waveform", "slice", "env", "sequence", "bottom" };
+    const juce::StringArray ids { "header", "layers", "layer", "waveform", "slice", "env", "lfo", "sequence", "bottom" };
     juce::Array<juce::Rectangle<int>> rects;
 
     for (auto& id : ids)
@@ -161,7 +281,8 @@ TEST_CASE("panel edges and gaps are multiples of 8 (D-063)")
     MadizerAudioProcessor processor;
     MadizerAudioProcessorEditor editor(processor);
 
-    for (auto id : { "header", "tabs", "layers", "layer", "waveform", "slice", "env", "env-graph", "sequence", "macros", "bottom" })
+    for (auto id : { "header", "tabs", "layers", "layer", "waveform", "slice", "env", "env-graph", "lfo", "sequence", "macros",
+                     "bottom", "ab" })
     {
         const auto r = boundsInEditor(editor, *findById(editor, id));
         INFO(id << " " << r.toString());
@@ -179,4 +300,10 @@ TEST_CASE("panel edges and gaps are multiples of 8 (D-063)")
     REQUIRE(slice.getX() - waveform.getRight() == 16);
     REQUIRE(env.getY() - waveform.getBottom() == 16);
     REQUIRE(waveform.getX() - layers.getRight() == 16);
+
+    // ENV と LFO は横に並び、間は 16（LFO は ENV の窓を短くして詰め込む）
+    const auto lfo = boundsInEditor(editor, *findById(editor, "lfo"));
+    REQUIRE(lfo.getX() - env.getRight() == 16);
+    REQUIRE(lfo.getY() == env.getY());
+    REQUIRE(lfo.getRight() == waveform.getRight());
 }

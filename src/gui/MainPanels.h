@@ -64,6 +64,9 @@ public:
     std::function<void(int)> onSliceSelected;   // スライスを選んだ・分け直した
     std::function<void()> onRegionEdited;       // 開始位置・ループを動かした
 
+    // ループ候補を送る（04 §3.2.5.1）。delta は +1（次）か -1（前）
+    void stepCandidate(int delta);
+
 private:
     enum class Drag { none, playStart, loopNew, loopStart, loopEnd };
     juce::Rectangle<int> waveBounds() const;
@@ -71,6 +74,8 @@ private:
     float toTime(int x) const;
     float toX(float t) const;
     Drag hitTest(juce::Point<int> p) const;
+    int candidateAt(juce::Point<int> p) const; // 候補の印の上なら番号、なければ -1
+    void updateCandidateLabel();
 
     SampleModel& model;
     juce::String layerName { "Voice" };
@@ -80,7 +85,8 @@ private:
     juce::ComboBox sliceMethod;
     std::unique_ptr<Knob> sensitivity;
     juce::TextButton resliceButton { "RE-SLICE" }, autoLoopButton { "AUTO LOOP ALL" };
-    juce::Label sourceLabel, sliceByLabel, hintLabel;
+    IconButton prevLoop { "previous loop", IconButton::Icon::chevronLeft }, nextLoop { "next loop", IconButton::Icon::chevronRight };
+    juce::Label sourceLabel, sliceByLabel, loopLabel, candidateLabel;
 };
 
 // SLICE：選んだスライスの設定（Slicex と同じく、選ぶと中身が切り替わる）。分けないときは REGION
@@ -134,25 +140,83 @@ private:
     double dragStartMs = 1000.0;
 };
 
-// ENV：ENV 1〜4 とスライスの ENV のセット（D-027、D-057）
-class EnvPanel : public Panel
+// 中身を A/B で入れ替える部品（10 §3.9）。つまみなどの値とは別に、部品の中だけにある状態を出し入れする
+class StateHolder
+{
+public:
+    virtual ~StateHolder() = default;
+    virtual juce::var saveState() const = 0;
+    virtual void loadState(const juce::var& state) = 0;
+};
+
+// ENV：ENV 1〜4 とスライスの ENV のセット（D-027、D-057）。LFO を隣に置くため、幅を詰めてある（10 §3.5.1）
+class EnvPanel : public Panel, public StateHolder
 {
 public:
     EnvPanel();
     void paint(juce::Graphics& g) override;
     void resized() override;
     void showSet(int setIndex, int sliceIndex);
+    juce::var saveState() const override;
+    void loadState(const juce::var& state) override;
 
 private:
     void loadKnobs();
     void storeKnobs();
+    void selectEnv(int index);
 
     Segmented envIndex { { "1", "2", "3", "4" } };
+    ModSourceHandle handle { "ENV 1" };
     IconButton lockButton { "lock", IconButton::Icon::lock };
     EnvGraph graph;
     std::unique_ptr<Knob> a, d, s, r;
     std::array<envscale::Adsr, 2> sets {{ { 12.0, 320.0, 0.72, 180.0 }, { 4.0, 90.0, 0.0, 60.0 } }};
     int currentSet = 0, currentSlice = 2;
+    bool loading = false;
+};
+
+// LFO のグラフ：2 周期ぶんの形と、フェードインのかかり方（09 §3.3）
+class LfoGraph : public juce::Component
+{
+public:
+    LfoGraph() { setComponentID("lfo-graph"); }
+    void paint(juce::Graphics& g) override;
+    int shape = 0;        // 0:Sine 1:Triangle 2:Saw 3:Square
+    int mode = 0;         // 0:Trig 1:Free 2:Env（1 回だけ）
+    double fade = 0.0;    // フェードインの長さ（1 周期に対する割合）
+};
+
+// LFO 1〜6（D-045、09 §3.3）。ENV の窓を短くして、その右に置く（10 §3.5.1。2026-12-08 のユーザーの要望）
+class LfoPanel : public Panel, public StateHolder
+{
+public:
+    LfoPanel();
+    void resized() override;
+    juce::var saveState() const override;
+    void loadState(const juce::var& state) override;
+
+    // 拍に合わせるときの長さの一覧（RATE の値は、この一覧の番号）
+    static juce::StringArray divisions() { return { "4 bar", "2 bar", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32" }; }
+
+private:
+    struct Lfo
+    {
+        int shape = 0, mode = 0;
+        bool sync = false;
+        double hz = 2.0, division = 4.0, fade = 0.0;
+    };
+    void selectLfo(int index);
+    void load();
+    void store();
+
+    Segmented lfoIndex { { "1", "2", "3", "4", "5", "6" } };
+    ModSourceHandle handle { "LFO 1" };
+    LfoGraph graph;
+    juce::ComboBox shape, mode;
+    juce::TextButton sync { "SYNC" };
+    std::unique_ptr<Knob> rateHz, rateSync, fade;
+    std::array<Lfo, 6> lfos;
+    int current = 0;
     bool loading = false;
 };
 
@@ -184,5 +248,6 @@ public:
 
 private:
     std::array<std::unique_ptr<Knob>, 8> macros;
+    std::array<std::unique_ptr<ModSourceHandle>, 8> handles;   // 名前の右の取っ手（Vital と同じ）
 };
 } // namespace madizer::gui

@@ -138,6 +138,7 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 - [../research/samplers.md](../research/samplers.md)：既存のサンプラー・シンセの構成の調査（§7 にフォルマント処理の比較）
 - [../research/frameworks.md](../research/frameworks.md)：プラグイン形式・フレームワーク・ライブラリの調査（D-050〜D-053 の根拠）
 - [../research/gui-layouts.md](../research/gui-layouts.md)：既存の VST 9 製品の画面の分け方と、Serum 2 の ENV の表示の調査（Q-1003 の判断材料）
+- [../research/loop-finding.md](../research/loop-finding.md)：ループ位置を自動で探す既存のやり方と、範囲を設定し直さずに済む探し方の案（Q-204、Q-421 の判断材料）
 - [../prototype.md](../prototype.md)：最初の構想メモ。各項目がどの部品になったかは §10 の表にある
 - [gui-references/](gui-references/)：GUI の参考画像（AI で生成したもの。配色の値はここから取った。10 §3.4）
 - [../superpowers/plans/2026-12-07-roadmap.md](../superpowers/plans/2026-12-07-roadmap.md)：実装のロードマップ（段階 1〜8）と、各段階の詳細な計画への入口
@@ -210,6 +211,9 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 | D-061 | 見た目はニューモーフィズムにする（黒基調・紫のアクセントの D-059・D-060 は保つ） | 10 |
 | D-062 | ENV の表示は Serum 2 と同じく、時間の目盛りを常に出し、縮尺の固定と自動を Lock で切り替える | 10 |
 | D-063 | 画面の余白と部品の大きさは 8 の倍数にそろえる | 10 |
+| D-064 | モジュレーションは、ソースの取っ手をつまみにドラッグ＆ドロップしてつなぐ。操作は Vital と Serum に合わせる（つなげる先が光る、外周の輪で範囲を見せ、輪のドラッグで量を変える、右クリックで両側・バイパス・外す） | 09, 10 |
+| D-065 | LFO は MAIN ページの ENV の右に置く（ENV の欄を詰める）。マスターボリュームは見出しの右に置く | 10 |
+| D-066 | 見出しに A/B（設定一式を 2 つ持って切り替える）と COPY・PASTE を置く。参考画像 1 の右上と同じ形 | 10 |
 | D-053 | フレームワークは JUCE 8（C++）を AGPLv3 で使う。CLAP は clap-juce-extensions で出す（JUCE が公式に CLAP に対応したら切り替えを検討する）。MADIZER も AGPLv3 で公開する | research/frameworks.md |
 
 ---
@@ -220,7 +224,7 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 
 | 番号 | 内容 | 推奨（あれば） | 詳細 |
 |---|---|---|---|
-| Q-008 | prototype.md の Spinal がどの製品のことか（保留）。Soloist は REAPER などで使われている zplane の élastique SOLOIST と判明（research §9） | ― | research |
+| Q-008 | prototype.md の Spinal がどの製品のことか（保留）。Soloist は REAPER などで使われている zplane の élastique SOLOIST と判明（research §9）。2026-12-08 にも探したが見つからなかった（research/loop-finding.md §1） | ― | research |
 
 詳細設計書の中だけにかかわる未決事項（Q-1xx 〜 Q-9xx）は、各詳細設計書の §5 にある。
 

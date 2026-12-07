@@ -22,6 +22,16 @@ TEST_CASE("tick step is 1, 2 or 5 times a power of ten and gives 4 to 10 ticks (
     }
 }
 
+TEST_CASE("a narrow graph asks for fewer ticks so the labels do not overlap")
+{
+    for (double visible : { 50.0, 73.0, 999.0, 1234.0, 20000.0 })
+    {
+        INFO(visible);
+        REQUIRE(visible / tickStep(visible, 4) <= 4.0 + 1e-9);
+        REQUIRE(visible / tickStep(visible, 4) >= 1.6);
+    }
+}
+
 TEST_CASE("time labels use ms below one second and s from one second")
 {
     REQUIRE(formatTime(0.0) == "0");

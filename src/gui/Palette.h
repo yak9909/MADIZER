@@ -15,6 +15,9 @@ inline const juce::Colour tabSelected { 0xff382372 }; // 選択中のタブ
 inline const juce::Colour accent      { 0xff9170ee }; // アクセント
 inline const juce::Colour line        { 0xffa17ffb }; // 線（波形・エンベロープ）
 
+// モジュレーションの輪と、ソースの取っ手の色（10 §3.4。紫の値の弧と見分けるため、紫から離した青にする）
+inline const juce::Colour modulation  { 0xff62c6f2 };
+
 // 上の色から作る補助の色
 inline juce::Colour textDim()   { return text.withAlpha(0.55f); }
 inline juce::Colour knobBody()  { return raised; }

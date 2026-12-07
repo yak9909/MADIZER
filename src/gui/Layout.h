@@ -25,5 +25,6 @@ inline constexpr int rightColumn = 288;
 inline constexpr int layersPanel = titleBar + space + 4 * row + 3 * space + pad; // 216
 inline constexpr int lowerRow = 232;
 inline constexpr int envKnobs = 2 * knobW + space;                       // A・D・S・R を 2 行 2 列
+inline constexpr int envPanel = 368;   // ENV の欄の幅。残りの幅に LFO を置く（10 §3.5.1）
 inline constexpr int ruler = 24;
 } // namespace madizer::gui::layout

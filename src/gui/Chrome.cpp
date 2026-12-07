@@ -17,8 +17,9 @@ PageTabs::PageTabs(const juce::StringArray& pageNames) : Segmented(pageNames, 0)
 namespace
 {
 constexpr int headerControl = 40;  // 見出しの部品の高さ
-constexpr int tabsX = 176, tabWidth = 72;
+constexpr int tabsX = 176, tabWidth = 64;
 constexpr int presetWidth = 272;
+constexpr int abWidth = 64, copyWidth = 64;
 } // namespace
 
 HeaderBar::HeaderBar(const juce::StringArray& pageNames) : tabs(pageNames)
@@ -28,10 +29,25 @@ HeaderBar::HeaderBar(const juce::StringArray& pageNames) : tabs(pageNames)
     preset.setSelectedItemIndex(1, juce::dontSendNotification);
     for (auto* b : { &prevPreset, &nextPreset, &undo, &redo, &settings })
         b->raisedStyle = true;
+
+    ab.setComponentID("ab");
+    copy.setTooltip("Copy the current settings");
+    paste.setTooltip("Paste the copied settings into this slot (copy on A, paste on B to copy A to B)");
+    paste.setEnabled(false);
+    master = std::make_unique<Knob>("VOL", -60.0, 6.0, 0.0, " dB", 1);
+    master->setCompact(true);
+    master->setComponentID("master");
+    master->setModTarget("master.volume");   // グローバルのパラメータ（マスター R-1）
+
     for (juce::Component* c : { (juce::Component*) &tabs, (juce::Component*) &prevPreset, (juce::Component*) &nextPreset,
-                                (juce::Component*) &preset, (juce::Component*) &undo, (juce::Component*) &redo,
-                                (juce::Component*) &settings })
+                                (juce::Component*) &preset, (juce::Component*) master.get(), (juce::Component*) &ab,
+                                (juce::Component*) &copy, (juce::Component*) &paste, (juce::Component*) &undo,
+                                (juce::Component*) &redo, (juce::Component*) &settings })
         addAndMakeVisible(c);
+
+    // A/B の対象にしないもの（ページ、プリセットの選択、A/B そのもの）
+    for (juce::Component* c : { (juce::Component*) &tabs, (juce::Component*) &preset, (juce::Component*) &ab })
+        c->getProperties().set("ab-skip", true);
 }
 
 void HeaderBar::paint(juce::Graphics& g)
@@ -77,9 +93,18 @@ void HeaderBar::resized()
     right.removeFromRight(space);
     undo.setBounds(right.removeFromRight(headerControl));
 
-    // プリセットは、タブと右のボタンの間の空きの真ん中に置く
+    // A/B と COPY・PASTE（参考画像 1 の右上と同じ並び）。その左にマスターボリューム
+    right.removeFromRight(pad);
+    paste.setBounds(right.removeFromRight(copyWidth));
+    copy.setBounds(right.removeFromRight(copyWidth));
+    right.removeFromRight(space);
+    ab.setBounds(right.removeFromRight(abWidth));
+    right.removeFromRight(pad);
+    master->setBounds(right.removeFromRight(smallKnobW).withY((getHeight() - smallKnobW) / 2).withHeight(smallKnobW));
+
+    // プリセットは、タブとマスターボリュームの間の空きの真ん中に置く
     const int groupWidth = headerControl + space + presetWidth + space + headerControl;
-    const int freeLeft = tabs.getRight(), freeRight = undo.getX();
+    const int freeLeft = tabs.getRight(), freeRight = master->getX();
     const int groupX = ((freeLeft + freeRight - groupWidth) / 2) / space * space;
     auto group = juce::Rectangle<int>(groupX, y, groupWidth, headerControl);
     prevPreset.setBounds(group.removeFromLeft(headerControl));
@@ -160,7 +185,12 @@ BottomBar::BottomBar(juce::MidiKeyboardState& state) : keyboard(state)
         addAndMakeVisible(label);
     }
 
+    // 演奏中に動かすホイールは A/B の対象にしない
+    pitchWheel.getProperties().set("ab-skip", true);
+    modWheel.getProperties().set("ab-skip", true);
+
     glide = std::make_unique<Knob>("GLIDE", 0.0, 2000.0, 0.0, " ms");
+    glide->setModTarget("glide");
     for (int n : { 1, 2, 4, 8, 16, 32, 64 })
         voices.addItem(juce::String(n) + " V", n); // 同時発音数
     voices.setTooltip("Voices");
@@ -248,7 +278,8 @@ MainPage::MainPage()
     setComponentID("page-main");
 
     for (juce::Component* c : { (juce::Component*) &layers, (juce::Component*) &layer, (juce::Component*) &waveform,
-                                (juce::Component*) &slice, (juce::Component*) &env, (juce::Component*) &sequence })
+                                (juce::Component*) &slice, (juce::Component*) &env, (juce::Component*) &lfo,
+                                (juce::Component*) &sequence })
         addAndMakeVisible(c);
 
     layers.onSelect = [this](int index) {
@@ -261,8 +292,14 @@ MainPage::MainPage()
         const int index = model.getSelected();
         slice.showRegion(index, &model.region(index), model.isWhole());
     };
-    // SLICE の欄で開始位置・ループの設定を変えたら、波形を描き直す
-    slice.onRegionEdited = [this] { waveform.repaint(); };
+    // SLICE の欄で開始位置・ループの設定を変えたら、波形を描き直す。ループを Auto にしたら一番よい候補に戻す
+    slice.onRegionEdited = [this] {
+        const int index = model.getSelected();
+        const auto& s = model.region(index).settings;
+        if (s.loop == SliceSettings::loopAuto && s.candidate != 0)
+            model.useCandidate(index, 0, SliceSettings::loopAuto);
+        waveform.refresh();
+    };
     slice.onEnvSetChanged = [this] {
         const int index = model.getSelected();
         env.showSet(model.region(index).settings.envSet, index);
@@ -277,6 +314,18 @@ void MainPage::selectSlice(int index)
     auto& region = model.region(index);
     slice.showRegion(index, &region, model.isWhole());
     env.showSet(region.settings.envSet, index);
+}
+
+juce::var MainPage::saveState() const
+{
+    return model.toVar();
+}
+
+void MainPage::loadState(const juce::var& state)
+{
+    model.fromVar(state);
+    waveform.refresh();
+    selectSlice(model.getSelected());
 }
 
 void MainPage::paint(juce::Graphics& g)
@@ -302,7 +351,9 @@ void MainPage::resized()
     auto lowerCentre = centre.removeFromBottom(lowerRow);
     centre.removeFromBottom(gap);
     waveform.setBounds(centre);
-    env.setBounds(lowerCentre);
+    env.setBounds(lowerCentre.removeFromLeft(envPanel));
+    lowerCentre.removeFromLeft(gap);
+    lfo.setBounds(lowerCentre);
 
     auto lowerRight = right.removeFromBottom(lowerRow);
     right.removeFromBottom(gap);

@@ -13,12 +13,14 @@ struct Adsr
 inline constexpr double minVisible = 50.0;
 inline constexpr double maxVisible = 20000.0;
 
-// 目盛りの間隔：1・2・5 × 10 のべき乗のうち、目盛りが 10 本以下になる一番細かいもの（4 本以上になる）
-inline double tickStep(double visibleMs)
+// 目盛りの間隔：1・2・5 × 10 のべき乗のうち、目盛りが maxTicks 本以下になる一番細かいもの。
+// maxTicks が 10 なら 4〜10 本になる。グラフが狭いときは maxTicks を減らし、数字が重ならないようにする
+inline double tickStep(double visibleMs, int maxTicks = 10)
 {
+    const double limit = (double) juce::jmax(2, maxTicks);
     for (double power = 0.1;; power *= 10.0)
         for (double m : { 1.0, 2.0, 5.0 })
-            if (visibleMs / (m * power) <= 10.0 + 1e-9)
+            if (visibleMs / (m * power) <= limit + 1e-9)
                 return m * power;
 }
 

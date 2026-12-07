@@ -32,6 +32,7 @@ target_sources(MADIZER PRIVATE
     src/gui/Neumorph.cpp
     src/gui/Widgets.cpp
     src/gui/MainPanels.cpp
+    src/gui/Modulation.cpp
     src/gui/Chrome.cpp)
 
 target_include_directories(MADIZER PUBLIC src)
@@ -67,6 +68,7 @@ add_executable(madizer_tests
     tests/GuiTests.cpp
     tests/EnvScaleTests.cpp
     tests/SampleModelTests.cpp
+    tests/ModulationTests.cpp
     tests/SnapshotTool.cpp)
 
 target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain)

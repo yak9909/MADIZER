@@ -131,6 +131,13 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
 void LayerPanel::showLayer(int index, const juce::String& name)
 {
     setTitle("LAYER " + juce::String(index + 1) + "  " + name.toUpperCase());
+
+    // モジュレーションでつなげるつまみ（ボイスのパラメータ）。OCT・SEM・UNI は段で切り替わる値なので、
+    // 連続的に動かす CRS を使う（マスター §5 の用語集）。つなぐ先はレイヤーごとに別
+    const auto prefix = "layer" + juce::String(index + 1) + ".";
+    for (auto [knob, id] : { std::pair { fin.get(), "fin" }, { crs.get(), "crs" }, { keep.get(), "keep" },
+                             { shift.get(), "shift" }, { vol.get(), "vol" }, { pan.get(), "pan" }, { detune.get(), "detune" } })
+        knob->setModTarget(prefix + id);
 }
 
 void LayerPanel::resized()
@@ -176,8 +183,16 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     sourceLabel.setFont(uiFont(12.5f));
     sourceLabel.setColour(juce::Label::textColourId, palette::textDim());
     sourceLabel.setJustificationType(juce::Justification::centredRight);
-    setupCaption(hintLabel, "CLICK TOP STRIP: START\nCTRL + DRAG: LOOP");
-    hintLabel.setJustificationType(juce::Justification::centredRight);
+    setupCaption(loopLabel, "LOOP CANDIDATE");
+    candidateLabel.setFont(uiFont(12.0f, true));
+    candidateLabel.setJustificationType(juce::Justification::centred);
+    candidateLabel.setColour(juce::Label::textColourId, palette::modulation.interpolatedWith(palette::text, 0.6f));
+    for (auto* b : { &prevLoop, &nextLoop })
+        b->raisedStyle = true;
+    prevLoop.setTooltip("Previous loop candidate");
+    nextLoop.setTooltip("Next loop candidate");
+    prevLoop.onClick = [this] { stepCandidate(-1); };
+    nextLoop.onClick = [this] { stepCandidate(+1); };
 
     const auto reslice = [this] {
         model.reslice(sliceMethod.getSelectedItemIndex());
@@ -188,15 +203,10 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     sliceMethod.onChange = reslice;
     resliceButton.onClick = reslice;
     autoLoopButton.onClick = [this] {
-        // 全リージョンのループを自動に戻す（04 §3.2.5。見本では範囲の 45〜75% を候補とする）
+        // 全リージョンのループを自動（一番よい候補）に戻す（04 §3.2.5）
         for (int i = 0; i < model.size(); ++i)
-        {
-            auto& r = model.region(i);
-            r.settings.loop = SliceSettings::loopAuto;
-            r.settings.loopStart = r.start + (r.end - r.start) * 0.45f;
-            r.settings.loopEnd = r.start + (r.end - r.start) * 0.75f;
-        }
-        repaint();
+            model.useCandidate(i, 0, SliceSettings::loopAuto);
+        refresh();
         if (onRegionEdited)
             onRegionEdited();
     };
@@ -204,9 +214,44 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     for (juce::Component* c : { (juce::Component*) &sliceByLabel, (juce::Component*) &sliceMethod,
                                 (juce::Component*) sensitivity.get(), (juce::Component*) &resliceButton,
                                 (juce::Component*) &autoLoopButton, (juce::Component*) &sourceLabel,
-                                (juce::Component*) &hintLabel })
+                                (juce::Component*) &loopLabel, (juce::Component*) &prevLoop, (juce::Component*) &nextLoop,
+                                (juce::Component*) &candidateLabel })
         addAndMakeVisible(c);
     refresh();
+}
+
+void WaveformView::stepCandidate(int delta)
+{
+    const int i = model.getSelected();
+    const auto count = (int) model.loopCandidates(i).size();
+    if (count == 0)
+        return;
+    const auto& s = model.region(i).settings;
+    // 手で引いたループ（-1）からは、一番よい候補に戻る
+    const int next = s.candidate < 0 ? 0 : (s.candidate + delta + count) % count;
+    model.useCandidate(i, next, next == 0 ? SliceSettings::loopAuto : SliceSettings::loopManual);
+    refresh();
+    if (onRegionEdited)
+        onRegionEdited();
+}
+
+void WaveformView::updateCandidateLabel()
+{
+    const int i = model.getSelected();
+    const auto& s = model.region(i).settings;
+    const auto list = model.loopCandidates(i);
+    juce::String text;
+    if (s.loop == SliceSettings::loopOff)
+        text = "OFF";
+    else if (s.candidate < 0 || s.candidate >= (int) list.size())
+        text = "HAND";
+    else
+        text = juce::String(s.candidate + 1) + " / " + juce::String((int) list.size()) + "   "
+               + juce::String(list[(size_t) s.candidate].cycles) + " CYC";
+    candidateLabel.setText(text, juce::dontSendNotification);
+    const bool usable = s.loop != SliceSettings::loopOff && !list.empty();
+    prevLoop.setEnabled(usable);
+    nextLoop.setEnabled(usable);
 }
 
 void WaveformView::setLayerName(const juce::String& name)
@@ -221,7 +266,9 @@ void WaveformView::refresh()
     // 分け方ごとのつまみ：見本では SENS（トランジェント）だけを置き、ほかの分け方では使えない形にする
     sensitivity->setEnabled(model.getMethod() == SampleModel::transient);
     resliceButton.setEnabled(model.getMethod() != SampleModel::none);
+    sliceMethod.setSelectedItemIndex(model.getMethod(), juce::dontSendNotification);
     setLayerName(layerName);
+    updateCandidateLabel();
     repaint();
 }
 
@@ -252,7 +299,7 @@ WaveformView::Drag WaveformView::hitTest(juce::Point<int> p) const
     if (cursorLane().contains(p))
         return Drag::playStart;
     const auto& s = model.region(model.getSelected()).settings;
-    if (s.loop != SliceSettings::loopOff && p.y >= waveBounds().getBottom() - 32)
+    if (s.loop != SliceSettings::loopOff && p.y >= waveBounds().getBottom() - 26)
     {
         if (std::abs((float) p.x - toX(s.loopStart)) <= 6.0f)
             return Drag::loopStart;
@@ -262,9 +309,43 @@ WaveformView::Drag WaveformView::hitTest(juce::Point<int> p) const
     return Drag::none;
 }
 
+namespace
+{
+constexpr float candidateRowFromBottom = 34.0f;   // 候補の印の列（ループの帯のすぐ上）
+}
+
+int WaveformView::candidateAt(juce::Point<int> p) const
+{
+    const int i = model.getSelected();
+    if (model.region(i).settings.loop == SliceSettings::loopOff)
+        return -1;
+    const float y = (float) waveBounds().getBottom() - candidateRowFromBottom;
+    const auto list = model.loopCandidates(i);
+    int best = -1;
+    float bestDistance = 7.0f;
+    for (int k = 0; k < (int) list.size(); ++k)
+    {
+        const auto& c = list[(size_t) k];
+        const float d = p.toFloat().getDistanceFrom({ toX((c.start + c.end) * 0.5f), y });
+        if (d < bestDistance)
+        {
+            best = k;
+            bestDistance = d;
+        }
+    }
+    return best;
+}
+
 void WaveformView::paint(juce::Graphics& g)
 {
     Panel::paint(g);
+
+    // 操作のヒント（見出しの行。以前は下の行に置いていた）
+    g.setColour(palette::textDim().withAlpha(0.45f));
+    g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
+    g.drawText("TOP STRIP: START   CTRL + DRAG: LOOP", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
+               juce::Justification::centredLeft);
+
     const auto area = waveBounds();
     neu::drawInset(g, area.toFloat(), 10.0f, palette::well(), 1.0f);
 
@@ -312,7 +393,31 @@ void WaveformView::paint(juce::Graphics& g)
         juce::String text = s.loopDir == 1 ? "PING-PONG" : "LOOP";
         if (s.loop == SliceSettings::loopAuto)
             text << "  AUTO";
-        g.drawText(text, bar.reduced(6.0f, 0.0f), juce::Justification::centred);
+        else if (s.candidate > 0)
+            text << "  #" << (s.candidate + 1);
+        // ピッチ同期のループは短いことが多いので、帯に入らないときは帯の右に書く
+        const float textWidth = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text);
+        if (bar.getWidth() >= textWidth + 12.0f)
+            g.drawText(text, bar.reduced(6.0f, 0.0f), juce::Justification::centred);
+        else
+        {
+            g.setColour(palette::accent.brighter(0.4f));
+            g.drawText(text, bar.withX(x2 + 6.0f).withWidth(textWidth + 4.0f), juce::Justification::centredLeft);
+        }
+
+        // ループ候補の印（04 §3.2.5.1）：候補の真ん中の位置に点。よい候補ほど濃い。使っている候補は輪で囲む
+        const auto list = model.loopCandidates(sel);
+        const float y = (float) area.getBottom() - candidateRowFromBottom;
+        for (int k = (int) list.size() - 1; k >= 0; --k)
+        {
+            const auto& c = list[(size_t) k];
+            const float cx = toX((c.start + c.end) * 0.5f);
+            const bool inUse = k == s.candidate;
+            g.setColour(palette::modulation.withAlpha(inUse ? 1.0f : 0.25f + 0.6f * (c.score - 0.6f) / 0.4f));
+            g.fillEllipse(cx - 3.0f, y - 3.0f, 6.0f, 6.0f);
+            if (inUse)
+                g.drawEllipse(cx - 6.0f, y - 6.0f, 12.0f, 12.0f, 1.5f);
+        }
     }
 
     // 中心線と波形（選んでいるスライスの中は明るく）
@@ -388,9 +493,16 @@ void WaveformView::resized()
     bar.removeFromLeft(space);
     const int buttonY = bar.getY() + label + space;
     resliceButton.setBounds(bar.removeFromLeft(112).withY(buttonY).withHeight(row));
-    autoLoopButton.setBounds(bar.removeFromRight(144).withY(buttonY).withHeight(row));
+
+    // 右端：ループ候補を送る ◀ 番号 ▶（04 §3.2.5.1）と、全スライスを自動に戻すボタン
+    auto stepper = bar.removeFromRight(row + 96 + row);
+    loopLabel.setBounds(stepper.withHeight(label));
+    stepper = stepper.withY(buttonY).withHeight(row);
+    prevLoop.setBounds(stepper.removeFromLeft(row));
+    nextLoop.setBounds(stepper.removeFromRight(row));
+    candidateLabel.setBounds(stepper);
     bar.removeFromRight(space);
-    hintLabel.setBounds(bar.withY(buttonY).withHeight(row));
+    autoLoopButton.setBounds(bar.removeFromRight(144).withY(buttonY).withHeight(row));
 }
 
 void WaveformView::mouseDown(const juce::MouseEvent& e)
@@ -399,6 +511,17 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
         return;
     const float t = toTime(e.x);
     const int before = model.getSelected();
+
+    // ループ候補の印をクリック：その候補を使う
+    if (const int k = candidateAt(e.getPosition()); k >= 0)
+    {
+        model.useCandidate(before, k, k == 0 ? SliceSettings::loopAuto : SliceSettings::loopManual);
+        refresh();
+        if (onRegionEdited)
+            onRegionEdited();
+        return;
+    }
+
     drag = hitTest(e.getPosition());
 
     if (drag == Drag::playStart)
@@ -422,6 +545,7 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
         onSliceSelected(model.getSelected());
     if (drag != Drag::none && onRegionEdited)
         onRegionEdited();
+    updateCandidateLabel();
     repaint();
 }
 
@@ -440,6 +564,7 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
     }
     if (onRegionEdited)
         onRegionEdited();
+    updateCandidateLabel();
     repaint();
 }
 
@@ -450,6 +575,11 @@ void WaveformView::mouseUp(const juce::MouseEvent&)
 
 void WaveformView::mouseMove(const juce::MouseEvent& e)
 {
+    if (candidateAt(e.getPosition()) >= 0)
+    {
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        return;
+    }
     switch (hitTest(e.getPosition()))
     {
         case Drag::playStart: setMouseCursor(juce::MouseCursor::PointingHandCursor); break;
@@ -654,7 +784,8 @@ void EnvGraph::paint(juce::Graphics& g)
     const auto yFor = [&](double level) { return inner.getBottom() - (float) level * inner.getHeight(); };
 
     // 背景の縦線と、時間の目盛り
-    const double step = envscale::tickStep(visible);
+    // 数字が重ならないよう、目盛りの数はグラフの幅から決める（1 本あたり 48 px 以上）
+    const double step = envscale::tickStep(visible, juce::jlimit(2, 10, (int) (inner.getWidth() / 48.0f)));
     const auto rulerArea = getLocalBounds().toFloat().withTop(plot.getBottom());
     g.setFont(uiFont(10.5f));
     for (int i = 0;; ++i)
@@ -667,7 +798,7 @@ void EnvGraph::paint(juce::Graphics& g)
         g.drawVerticalLine(juce::roundToInt(x), plot.getY() + 4.0f, plot.getBottom() - 4.0f);
         g.setColour(palette::textDim());
         g.drawVerticalLine(juce::roundToInt(x), rulerArea.getY() + 2.0f, rulerArea.getY() + 6.0f);
-        const auto label = juce::Rectangle<float>(x - 32.0f, rulerArea.getY() + 6.0f, 64.0f, 16.0f);
+        const auto label = juce::Rectangle<float>(x - 24.0f, rulerArea.getY() + 6.0f, 48.0f, 16.0f);
         g.drawText(envscale::formatTime(t), i == 0 ? label.withX(x - 2.0f) : label,
                    i == 0 ? juce::Justification::centredLeft : juce::Justification::centred);
     }
@@ -719,7 +850,7 @@ void EnvGraph::paint(juce::Graphics& g)
     // 縮尺の状態（右上）
     g.setColour(locked ? palette::accent.brighter(0.2f) : palette::textDim());
     g.setFont(uiFont(10.5f, true).withExtraKerningFactor(0.06f));
-    g.drawText(locked ? "FIT" : "VIEW " + envscale::formatTime(visible),
+    g.drawText(locked ? "FIT" : envscale::formatTime(visible),
                plot.reduced(10.0f, 6.0f).removeFromTop(14.0f), juce::Justification::centredRight);
 }
 
@@ -739,7 +870,8 @@ EnvPanel::EnvPanel() : Panel("env", "ENV")
     lockButton.onClick = [this] { graph.setLocked(lockButton.getToggleState()); };
     graph.onLockChanged = [this](bool isLocked) { lockButton.setToggleState(isLocked, juce::dontSendNotification); };
 
-    for (juce::Component* c : { (juce::Component*) &envIndex, (juce::Component*) &lockButton, (juce::Component*) &graph })
+    for (juce::Component* c : { (juce::Component*) &envIndex, (juce::Component*) &handle, (juce::Component*) &lockButton,
+                                (juce::Component*) &graph })
         addAndMakeVisible(c);
     for (auto* k : { a.get(), d.get(), s.get(), r.get() })
     {
@@ -748,6 +880,41 @@ EnvPanel::EnvPanel() : Panel("env", "ENV")
         k->getSlider().onDragStart = [this] { graph.beginEdit(); };
         k->getSlider().onDragEnd = [this] { graph.endEdit(); };
     }
+    envIndex.onChange = [this](int index) { selectEnv(index); };
+    selectEnv(0);
+    loadKnobs();
+}
+
+void EnvPanel::selectEnv(int index)
+{
+    // 取っ手は選んでいる ENV のもの。ENV の時間のつまみも、ほかのソースでつなげる（09 §3.4）
+    const auto number = juce::String(index + 1);
+    handle.setSource("ENV " + number);
+    for (auto [knob, id] : { std::pair { a.get(), "attack" }, { d.get(), "decay" }, { s.get(), "sustain" }, { r.get(), "release" } })
+        knob->setModTarget("env" + number + "." + id);
+}
+
+juce::var EnvPanel::saveState() const
+{
+    juce::Array<juce::var> list;
+    for (auto& e : sets)
+        list.add(juce::Array<juce::var> { e.attack, e.decay, e.sustain, e.release });
+    auto* o = new juce::DynamicObject();
+    o->setProperty("sets", list);
+    o->setProperty("locked", graph.isLocked());
+    return juce::var(o);
+}
+
+void EnvPanel::loadState(const juce::var& state)
+{
+    if (auto* list = state["sets"].getArray())
+        for (int i = 0; i < juce::jmin(list->size(), (int) sets.size()); ++i)
+        {
+            const auto& e = (*list)[i];
+            sets[(size_t) i] = { (double) e[0], (double) e[1], (double) e[2], (double) e[3] };
+        }
+    graph.setLocked((bool) state["locked"]);
+    lockButton.setToggleState(graph.isLocked(), juce::dontSendNotification);
     loadKnobs();
 }
 
@@ -783,26 +950,21 @@ void EnvPanel::showSet(int setIndex, int sliceIndex)
 void EnvPanel::paint(juce::Graphics& g)
 {
     Panel::paint(g);
-    // どのセットを表示しているか（選んでいるスライスのセット）
-    auto info = getTitleRow().withTrimmedLeft(envIndex.getRight() - getTitleRow().getX() + layout::pad)
+    // どのセットを表示しているか（選んでいるスライスのセット）。幅を詰めたので、セットの名前だけを出す
+    auto info = getTitleRow().withTrimmedLeft(handle.getRight() - getTitleRow().getX() + layout::space)
                     .withTrimmedRight(layout::row + layout::space);
     g.setFont(uiFont(12.0f, true).withExtraKerningFactor(0.06f));
     g.setColour(palette::accent.brighter(0.3f));
-    const juce::String setName = "SET " + juce::String::charToString((juce::juce_wchar) ('A' + currentSet));
-    g.drawText(setName, info, juce::Justification::centredLeft);
-    g.setColour(palette::textDim());
-    g.setFont(uiFont(12.0f));
-    g.drawText("used by slice " + juce::String(currentSlice + 1),
-               info.withTrimmedLeft(juce::roundToInt(juce::GlyphArrangement::getStringWidth(uiFont(12.0f, true), setName)) + 16),
-               juce::Justification::centredLeft);
-    g.drawText("drag the time ruler or use the wheel to zoom", info, juce::Justification::centredRight);
+    g.drawText("SET " + juce::String::charToString((juce::juce_wchar) ('A' + currentSet)), info,
+               juce::Justification::centredRight);
 }
 
 void EnvPanel::resized()
 {
     using namespace layout;
     auto titleRow = getTitleRow();
-    envIndex.setBounds(titleRow.withTrimmedLeft(getTitleTextWidth()).withWidth(4 * 32));
+    envIndex.setBounds(titleRow.withTrimmedLeft(getTitleTextWidth()).withWidth(4 * 28));
+    handle.setBounds(envIndex.getRight() + space, titleRow.getY() + 4, 24, 24);
     lockButton.setBounds(titleRow.removeFromRight(row));
 
     auto area = getContentBounds();
@@ -817,6 +979,176 @@ void EnvPanel::resized()
     auto bottomRow = knobs.removeFromTop(knobH);
     s->setBounds(bottomRow.removeFromLeft(knobW));
     r->setBounds(bottomRow.removeFromRight(knobW));
+}
+
+// ---- LfoGraph ----
+void LfoGraph::paint(juce::Graphics& g)
+{
+    const auto plot = getLocalBounds().toFloat();
+    neu::drawInset(g, plot, 10.0f, palette::well(), 1.0f);
+    const auto inner = plot.reduced(12.0f, 14.0f);
+
+    // 1 周期ごとの縦線と、真ん中の横線
+    g.setColour(palette::outline.withAlpha(0.45f));
+    g.drawHorizontalLine(juce::roundToInt(inner.getCentreY()), inner.getX(), inner.getRight());
+    g.drawVerticalLine(juce::roundToInt(inner.getCentreX()), plot.getY() + 4.0f, plot.getBottom() - 4.0f);
+
+    // 2 周期ぶん。Env（1 回だけ）のときは 1 周期で止める。フェードインは振れ幅を 0 から大きくしていく
+    const auto valueAt = [this](double phase) {
+        const double p = phase - std::floor(phase);
+        switch (shape)
+        {
+            case 1:  return p < 0.5 ? 4.0 * p - 1.0 : 3.0 - 4.0 * p;   // 三角
+            case 2:  return 1.0 - 2.0 * p;                            // ノコギリ（下がる）
+            case 3:  return p < 0.5 ? 1.0 : -1.0;                      // 矩形
+            default: return std::sin(juce::MathConstants<double>::twoPi * p);
+        }
+    };
+    juce::Path curve;
+    const int steps = juce::jmax(2, (int) inner.getWidth());
+    for (int i = 0; i <= steps; ++i)
+    {
+        const double phase = 2.0 * i / steps;
+        double v = (mode == 2 && phase > 1.0) ? valueAt(1.0 - 1e-9) : valueAt(phase);
+        if (fade > 0.0)
+            v *= juce::jmin(1.0, phase / fade);
+        const juce::Point<float> p(inner.getX() + inner.getWidth() * (float) i / (float) steps,
+                                   inner.getCentreY() - (float) v * inner.getHeight() * 0.5f);
+        if (i == 0)
+            curve.startNewSubPath(p);
+        else
+            curve.lineTo(p);
+    }
+    g.setColour(palette::line.withAlpha(0.25f));
+    g.strokePath(curve, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(palette::line);
+    g.strokePath(curve, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+// ---- LfoPanel ----
+LfoPanel::LfoPanel() : Panel("lfo", "LFO")
+{
+    setupCombo(shape, { "Sine", "Triangle", "Saw", "Square" }, 0);
+    setupCombo(mode, { "Trig", "Free", "Env" }, 0);
+    shape.setTooltip("Shape");
+    mode.setTooltip("Trig: restart on each note / Free: keep running / Env: play once");
+    sync.setClickingTogglesState(true);
+    sync.setTooltip("Sync the rate to the tempo");
+
+    rateHz = std::make_unique<Knob>("RATE", 0.01, 40.0, 2.0, " Hz", 2);
+    rateHz->getSlider().setSkewFactorFromMidPoint(2.0);
+    rateSync = std::make_unique<Knob>("RATE", 0.0, (double) (divisions().size() - 1), 4.0);
+    rateSync->textFromValue = [](double v) { return divisions()[juce::roundToInt(v)]; };
+    rateSync->updateValueText();
+    fade = std::make_unique<Knob>("FADE", 0.0, 4000.0, 0.0, " ms");
+    fade->getSlider().setSkewFactorFromMidPoint(500.0);
+
+    for (juce::Component* c : { (juce::Component*) &lfoIndex, (juce::Component*) &handle, (juce::Component*) &graph,
+                                (juce::Component*) &shape, (juce::Component*) &mode, (juce::Component*) &sync,
+                                (juce::Component*) rateHz.get(), (juce::Component*) rateSync.get(), (juce::Component*) fade.get() })
+        addAndMakeVisible(c);
+
+    lfoIndex.onChange = [this](int index) { selectLfo(index); };
+    shape.onChange = [this] { store(); };
+    mode.onChange = [this] { store(); };
+    sync.onClick = [this] { store(); };
+    for (auto* k : { rateHz.get(), rateSync.get(), fade.get() })
+        k->onChange = [this] { store(); };
+    selectLfo(0);
+}
+
+void LfoPanel::selectLfo(int index)
+{
+    current = juce::jlimit(0, (int) lfos.size() - 1, index);
+    const auto number = juce::String(current + 1);
+    handle.setSource("LFO " + number);
+    rateHz->setModTarget("lfo" + number + ".rate");
+    rateSync->setModTarget("lfo" + number + ".rate");
+    fade->setModTarget("lfo" + number + ".fade");
+    load();
+}
+
+void LfoPanel::load()
+{
+    loading = true;
+    const auto& l = lfos[(size_t) current];
+    shape.setSelectedItemIndex(l.shape, juce::dontSendNotification);
+    mode.setSelectedItemIndex(l.mode, juce::dontSendNotification);
+    sync.setToggleState(l.sync, juce::dontSendNotification);
+    rateHz->getSlider().setValue(l.hz, juce::sendNotificationSync);
+    rateSync->getSlider().setValue(l.division, juce::sendNotificationSync);
+    fade->getSlider().setValue(l.fade, juce::sendNotificationSync);
+    loading = false;
+    store();
+}
+
+void LfoPanel::store()
+{
+    if (loading)
+        return;
+    auto& l = lfos[(size_t) current];
+    l.shape = shape.getSelectedItemIndex();
+    l.mode = mode.getSelectedItemIndex();
+    l.sync = sync.getToggleState();
+    l.hz = rateHz->getSlider().getValue();
+    l.division = rateSync->getSlider().getValue();
+    l.fade = fade->getSlider().getValue();
+
+    // 拍に合わせるときは、RATE のつまみを拍の長さのものに差し替える
+    rateHz->setVisible(!l.sync);
+    rateSync->setVisible(l.sync);
+
+    // グラフ：フェードインの長さを 1 周期に対する割合にする（拍に合わせるときは 120 BPM とみなす）
+    const double msPerBeat = 500.0;
+    const double divisionBeats[] = { 16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125 };   // divisions() と同じ順
+    const double cycleMs = l.sync ? divisionBeats[juce::jlimit(0, 7, juce::roundToInt(l.division))] * msPerBeat
+                                  : 1000.0 / juce::jmax(0.01, l.hz);
+    graph.shape = l.shape;
+    graph.mode = l.mode;
+    graph.fade = l.fade / cycleMs;
+    graph.repaint();
+}
+
+juce::var LfoPanel::saveState() const
+{
+    juce::Array<juce::var> list;
+    for (auto& l : lfos)
+        list.add(juce::Array<juce::var> { l.shape, l.mode, l.sync, l.hz, l.division, l.fade });
+    return list;
+}
+
+void LfoPanel::loadState(const juce::var& state)
+{
+    if (auto* list = state.getArray())
+        for (int i = 0; i < juce::jmin(list->size(), (int) lfos.size()); ++i)
+        {
+            const auto& v = (*list)[i];
+            lfos[(size_t) i] = { (int) v[0], (int) v[1], (bool) v[2], (double) v[3], (double) v[4], (double) v[5] };
+        }
+    load();
+}
+
+void LfoPanel::resized()
+{
+    using namespace layout;
+    auto titleRow = getTitleRow();
+    lfoIndex.setBounds(titleRow.withTrimmedLeft(getTitleTextWidth()).withWidth(6 * 24));
+    handle.setBounds(lfoIndex.getRight() + space, titleRow.getY() + 4, 24, 24);
+
+    auto area = getContentBounds();
+    auto controls = area.removeFromBottom(knobH);
+    area.removeFromBottom(space);
+    graph.setBounds(area);
+    sync.setBounds(area.getRight() - 64 - space, area.getY() + space, 64, 24);
+
+    rateHz->setBounds(controls.removeFromLeft(knobW));
+    rateSync->setBounds(rateHz->getBounds());
+    controls.removeFromLeft(space);
+    fade->setBounds(controls.removeFromLeft(knobW));
+    controls.removeFromLeft(space);
+    shape.setBounds(controls.removeFromTop(row));
+    controls.removeFromTop(space);
+    mode.setBounds(controls.removeFromTop(row));
 }
 
 // ---- SequencePanel ----
@@ -912,6 +1244,8 @@ MacroStrip::MacroStrip()
         macros[i]->setCompact(true);
         macros[i]->setComponentID("macro-" + juce::String((int) i + 1));
         addAndMakeVisible(*macros[i]);
+        handles[i] = std::make_unique<ModSourceHandle>("MACRO " + juce::String((int) i + 1));
+        addAndMakeVisible(*handles[i]);
     }
 }
 
@@ -935,7 +1269,10 @@ void MacroStrip::resized()
     for (int i = 0; i < (int) macros.size(); ++i)
     {
         const int column = i % 4, rowIndex = i / 4;
-        macros[(size_t) i]->setBounds(area.getX() + column * (cell + space), area.getY() + rowIndex * cell, cell, cell);
+        const auto bounds = juce::Rectangle<int>(area.getX() + column * (cell + space), area.getY() + rowIndex * cell, cell, cell);
+        macros[(size_t) i]->setBounds(bounds);
+        // 取っ手はつまみの右上の角（丸い本体の外。触っている間に名前の位置に出す値とも重ならない）
+        handles[(size_t) i]->setBounds(bounds.getRight() - 14, bounds.getY(), 14, 14);
     }
 }
 } // namespace madizer::gui
