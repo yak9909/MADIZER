@@ -211,9 +211,9 @@ UNISON ────────────────────────
 | 素材単位のチェーン | 左の SOURCE CHAIN。置ける処理：Normalize、Reverse、DC Remove、Fade、Harmonic EQ、Harmonic Morph、Breath（見本） | 03 §3.2 |
 | リージョン単位のチェーン | 右の SLICE CHAIN。置ける処理：Pitch Flatten、Normalize、Reverse、Fade、Harmonic EQ、Harmonic Morph、Breath（見本）。見出しの行の「◀ SLICE n ▶」は MAIN で選んでいるスライスと同じで、送ると MAIN の選択も変わる。分けないときは REGION。分け直したら（D-024）スライスのチェーンは消える | 03 §3.2 |
 | チェーンの操作 | 1 行は LAYERS と同じ箱（高さ 32）。左の ≡ をドラッグして並べ替え（差し込む位置に横線。一覧の外で離すと端へ）、右の ⏻ でオンオフ、右クリックで Remove・Move up・Move down、「+ ADD」でその段に置ける処理のメニュー。足した処理を選んだ状態にする。どちらかのチェーンで選ぶと、もう片方の選択は外れる | ― |
-| 選んだ処理の設定 | 中央上の EDIT。見本は 2 つ：Pitch Flatten は CENTER・DRIFT（0〜100 %、初期値 80 %。Melodyne と同じ考え方）、Harmonic EQ は倍音 1〜32 の棒（-24〜+12 dB。なぞって描く、右クリック・ダブルクリックで 0 dB、見出しの右に RESET）。ほかの処理は「Settings for … come later」 | 03 §3.3、06 §3.3 |
-| 解析データ | 中央下の ANALYSIS。上 2/3 に波形（処理前を薄く、処理後を重ねる。見本は Normalize がオンのときだけ処理後を大きく描く）、下 1/3 にピッチ曲線（細い線＝元。Pitch Flatten を選んでいるときは、選んでいるスライスの範囲に寄せたあとの曲線を太い線で重ねる）。拡大縮小とスクロールは SAMPLE と同じ | 02 |
-| 「ピッチと一緒にずれる」ことの表示（マスター R-3） | EDIT の見出しの右に「MOVES WITH PITCH」 | マスター R-3 |
+| 処理の設定 | 中央上の PROCESS：SOURCE の処理、続けて選んでいるスライスの処理（見出しは SLICE n か REGION）の設定を上から順に全部並べる（Vital・Serum の形。2026-12-08 の指摘「EDIT 窓の余白がもったいない」）。帯の高さは中身に合わせ、オフの処理は見出しの行だけ。入りきらないときは縦にスクロールし、一覧で選んだ処理の帯が見える位置まで送る。帯の見出しの行をクリックすると一覧の行も選ぶ。帯の右に電源（一覧と同じオンオフ）。見本は 2 つ：Pitch Flatten は CENTER・DRIFT（0〜100 %、初期値 80 %。Melodyne と同じ考え方）、Harmonic EQ は倍音 1〜32 の棒（-24〜+12 dB。なぞって描く、右クリック・ダブルクリックで 0 dB、見出しの右に RESET）。ほかの処理は「no settings yet」。処理がないときは「Add a process with + ADD」。設計書 `../superpowers/specs/2026-12-08-pre-stack-design.md` | 03 §3.3、06 §3.3 |
+| 解析データ | 中央下の ANALYSIS。上 2/3 に波形（処理前を薄く、処理後を重ねる。見本は Normalize がオンのときだけ処理後を大きく描く）、下 1/3 にピッチ曲線（細い線＝元。選んでいるスライスのチェーンにオンの Pitch Flatten があれば、選択にかかわらず、その範囲に寄せたあとの曲線を太い線で重ねる）。拡大縮小とスクロールは SAMPLE と同じ | 02 |
+| 「ピッチと一緒にずれる」ことの表示（マスター R-3） | PROCESS の見出しの右に「MOVES WITH PITCH」 | マスター R-3 |
 | A/B | チェーン（SOURCE とスライスごと）も A/B の設定一式に入る。分け直しの回数は MAIN の区切りと一緒に出し入れするので、片方で分け直しても、もう片方のスライスのチェーンは消えない | §3.9 |
 
 **MOD ページ**
