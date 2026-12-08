@@ -66,7 +66,9 @@ void MadizerLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
         juce::Path value;
         value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f,
                             juce::jmin(fromAngle, angle), juce::jmax(fromAngle, angle), true);
-        skin::strokeGlow(g, value, palette::line, 1.8f);
+        // 光は Knob::paint が本体の外まで描く（ここで描くと本体の枠で切れる）
+        g.setColour(palette::line);
+        g.strokePath(value, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     // 本体：暗い丸と細い縁
@@ -82,13 +84,8 @@ void MadizerLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
     juce::Path needle;
     needle.startNewSubPath(centre.getPointOnCircumference(bodyRadius * 0.3f, angle));
     needle.lineTo(centre.getPointOnCircumference(bodyRadius * 0.95f, angle));
-    if (slider.isEnabled())
-        skin::strokeGlow(g, needle, palette::line, 1.6f);
-    else
-    {
-        g.setColour(palette::textDim());
-        g.strokePath(needle, juce::PathStrokeType(1.6f));
-    }
+    g.setColour(slider.isEnabled() ? palette::line : palette::textDim());
+    g.strokePath(needle, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void MadizerLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float sliderPos,

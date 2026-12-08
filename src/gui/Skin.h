@@ -23,9 +23,10 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area);
 // 選んだ行は明るい面と縁、左端に光る銀色の帯
 void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected);
 
-// 光（グロー）：ぼかしの代わりに、太く薄い線を 3 回重ねる。部品ごとの画像を作らないので軽い
-// strokeGlow は線を光らせて描く。fillGlow は形を塗り、周りに光を付ける
-void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width = 1.6f);
+// 光（グロー）：ぼかしの代わりに、太く薄い線を 4 回重ねる。部品ごとの画像を作らないので軽い
+// strokeGlow は線を光らせて描く。fillGlow は形を塗り、周りに光を付ける。
+// radius は光の広がりの目安（実際の広がりはその約 1.8 倍）。光は部品の枠で切れるので、小さな部品では小さくする
+void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width = 1.6f, float radius = 6.0f);
 void fillGlow(juce::Graphics& g, const juce::Path& shape, juce::Colour colour, float radius = 6.0f);
 // 光だけ（本体は描かない）。本体を別の描き方で描くときに使う
 void glowOnly(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width, float radius = 6.0f);

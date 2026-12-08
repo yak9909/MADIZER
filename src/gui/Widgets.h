@@ -38,6 +38,7 @@ public:
          int decimals = 0);
     ~Knob() override;
     void resized() override;
+    void paint(juce::Graphics& g) override;   // 値の弧と針の光（本体の部品の枠で切れないよう、ここで描く）
     void paintOverChildren(juce::Graphics& g) override;
     void parentHierarchyChanged() override;
     void mouseEnter(const juce::MouseEvent&) override;

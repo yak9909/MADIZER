@@ -88,8 +88,10 @@ void glowOnly(juce::Graphics& g, const juce::Path& path, juce::Colour colour, fl
 {
     // 外から内へ、太く薄い線から細く濃い線へ重ねる。重ねた所ほど明るくなり、ぼかしに近い見え方になる
     // （2026-12-08：ユーザーの要望「光っている部分にグローを」。計測は bench の画面全体の描画で確かめる）
+    // 2026-12-08 の 2 回目の指摘「範囲が狭すぎる。もっと広く、主張は弱めてうっすら」で、広げて薄くし、4 段にして境目をなだらかにした
     const float base = colour.getFloatAlpha();
-    const std::pair<float, float> layers[] = { { 2.0f * radius, 0.07f }, { 1.2f * radius, 0.12f }, { 0.5f * radius, 0.20f } };
+    const float r = radius * 1.8f;
+    const std::pair<float, float> layers[] = { { 2.0f * r, 0.022f }, { 1.4f * r, 0.03f }, { 0.9f * r, 0.04f }, { 0.4f * r, 0.055f } };
     for (auto [extra, alpha] : layers)
     {
         g.setColour(colour.withAlpha(base * alpha));
@@ -97,9 +99,9 @@ void glowOnly(juce::Graphics& g, const juce::Path& path, juce::Colour colour, fl
     }
 }
 
-void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width)
+void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width, float radius)
 {
-    glowOnly(g, path, colour, width, 5.0f);
+    glowOnly(g, path, colour, width, radius);
     g.setColour(colour);
     g.strokePath(path, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }

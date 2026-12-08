@@ -78,7 +78,7 @@ void ModSourceHandle::paint(juce::Graphics& g)
         p.lineTo(tip - dir * head - side * head);
     }
     if (active || linked)
-        skin::strokeGlow(g, p, colour, 1.4f);   // つないでいる取っ手は光らせる
+        skin::strokeGlow(g, p, colour, 1.4f, 2.0f);   // つないでいる取っ手は光らせる（小さな部品なので光も小さく）
     else
         g.strokePath(p, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }

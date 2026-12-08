@@ -160,8 +160,7 @@ Knob::Knob(const juce::String& n, double min, double max, double initial, const 
     slider.setDoubleClickReturnValue(true, initial);
     slider.onValueChange = [this] {
         updateValueText();
-        if (lastRingSignature.containsChar(':'))   // つないでいれば、つまみの外にはみ出す輪も描き直す
-            repaintRing();
+        repaintRing();   // 値の弧の光と、つないでいるときの輪は本体の外にはみ出すので、まわりも描き直す
         if (onChange)
             onChange();
     };
@@ -247,7 +246,7 @@ juce::String Knob::ringSignature() const
 
 void Knob::repaintRing()
 {
-    repaint(slider.getBounds().expanded(ringRoom + 4));
+    repaint(slider.getBounds().expanded(ringRoom + 8));   // 輪と光の広がりまで
 }
 
 void Knob::changeListenerCallback(juce::ChangeBroadcaster*)
@@ -353,6 +352,27 @@ void Knob::showModMenu()
     });
 }
 
+void Knob::paint(juce::Graphics& g)
+{
+    // 値の弧と針の光（D-071）。本体（juce::Slider）は 24 px 四方ほどしかなく、そこで描くと光が枠で切れる。
+    // 一回り大きいこの部品で、本体の下に描く。寸法は LookAndFeel の drawRotarySlider と同じ
+    if (!slider.isEnabled())
+        return;
+    const DialGeometry geo(slider.getBounds());
+    const auto params = slider.getRotaryParameters();
+    const auto angleOf = [&](double p) { return params.startAngleRadians + (float) p * (params.endAngleRadians - params.startAngleRadians); };
+    const auto c = geo.centre;
+    const float angle = angleOf(slider.valueToProportionOfLength(slider.getValue()));
+    const bool bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0;
+    const float from = bipolar ? (params.startAngleRadians + params.endAngleRadians) * 0.5f : params.startAngleRadians;
+
+    if (std::abs(angle - from) <= 0.001f)
+        return;
+    juce::Path lit;   // 針は本体の暗い丸に隠れるので、弧だけを光らせる
+    lit.addCentredArc(c.x, c.y, geo.trackRadius, geo.trackRadius, 0.0f, juce::jmin(from, angle), juce::jmax(from, angle), true);
+    skin::glowOnly(g, lit, palette::line, 1.8f, 4.5f);   // 広がり約 8 px：描き直す範囲（repaintRing）に収まる
+}
+
 void Knob::paintOverChildren(juce::Graphics& g)
 {
     if (hub == nullptr || modTarget.isEmpty())
@@ -397,7 +417,7 @@ void Knob::paintOverChildren(juce::Graphics& g)
     {
         juce::Path arc;
         arc.addCentredArc(c.x, c.y, geo.ringRadius, geo.ringRadius, 0.0f, angleOf(range.getStart()), angleOf(range.getEnd()), true);
-        skin::strokeGlow(g, arc, colour, 2.5f);
+        skin::strokeGlow(g, arc, colour, 2.5f, 4.5f);
     }
     // 量の向きの印：値の位置から、動く先の端に小さな点
     const auto tipAngle = angleOf(link->bipolar ? range.getEnd() : juce::jlimit(0.0, 1.0, value + link->amount));
@@ -638,7 +658,7 @@ void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
             p.startNewSubPath(c.x, c.y - r * 0.95f);
             p.lineTo(c.x, c.y - r * 0.15f);
             if (getToggleState())
-                skin::strokeGlow(g, p, colour, 1.6f);   // オンの電源は光らせる
+                skin::strokeGlow(g, p, colour, 1.6f, 3.5f);   // オンの電源は光らせる（ボタンの枠で切れない広さ）
             else
                 g.strokePath(p, stroke);
             break;

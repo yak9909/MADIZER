@@ -589,12 +589,12 @@ void WaveformView::paint(juce::Graphics& g)
         (inSelection ? inside : outside).addWithoutMerging({ x, midY - h * 0.5f, peakWidth > 1.0f ? std::ceil(peakWidth) : 1.0f, h });
     }
     // 選んでいるスライスの波形は光らせる：山を少し太らせた薄い面を下に 2 回重ねる（長方形の一覧のまま塗るので軽い）
-    for (auto [grow, alpha] : { std::pair { 4.0f, 0.025f }, { 2.0f, 0.04f } })   // 隣の山と重なって濃くなるので薄めに
+    for (auto [grow, alpha] : { std::pair { 12.0f, 0.007f }, { 6.0f, 0.011f } })   // 隣の山と 10 本ほど重なって濃くなるので、1 枚はごく薄く
     {
         juce::RectangleList<float> halo;
         halo.ensureStorageAllocated(inside.getNumRectangles());
         for (auto r : inside)
-            halo.addWithoutMerging(r.expanded(grow * 0.5f, grow));
+            halo.addWithoutMerging(r.expanded(grow * 0.5f, juce::jmin(grow, r.getHeight() * 0.5f)));   // 低い山（無音の線）は上下に広げない。広げると四角い帯に見える
         g.setColour(palette::line.withAlpha(alpha));
         g.fillRectList(halo);
     }
