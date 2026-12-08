@@ -44,6 +44,9 @@ public:
 
     void setSliceLabel(const juce::String& text);   // SLICE の欄だけ：見出しの行の ◀ ▶ の間の文字
 
+    // Linked の組の数（2 以上なら名前の右に鎖の印と数を出す。D-073）。設定しなければ印を出さない
+    std::function<int(const PreStep&)> linkCountOf;
+
     std::function<void()> onChanged;        // 足す・消す・並べ替え・オンオフのあと
     std::function<void(int)> onSelect;      // 行を選んだ（-1 は選択が外れた）
     std::function<void(int)> onStepSlice;   // ◀ ▶（-1 か +1）

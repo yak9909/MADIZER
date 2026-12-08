@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui/MainPanels.h"
+#include "gui/PreLinks.h"
 #include "gui/PrePanels.h"
 #include "gui/ProcessStack.h"
 
@@ -124,7 +125,22 @@ public:
     void selectSlice(int index);  // そのスライスを選ぶ（MAIN の選択も変わる）。ANALYSIS のクリック
     ProcessStack& getProcessStack() { return process; }
 
+    // ---- コピー・貼り付け・Linked（設計書 2026-12-09-pre-copy-linked-design.md §4.1・§4.2） ----
+    std::vector<PreChain*> allChains();   // SOURCE と、今あるすべてのスライスのチェーン
+    void copyStep(PreStage stage, int index);
+    bool canPaste(PreStage stage) const;   // クリップボードがあり、その段に置ける
+    bool canPasteToAllSlices() const;      // クリップボードがあり、SLICE に置ける
+    void pasteStep(PreStage stage, int afterIndex, bool linked);   // afterIndex の下（-1 なら末尾）に入れて選ぶ
+    void duplicateStep(PreStage stage, int index, bool linked);    // すぐ下に入れて選ぶ。クリップボードは変えない
+    void pasteToAllSlices(bool linked);                            // すべてのスライスの末尾へ
+    void makeUnique(PreStage stage, int index);
+    const PreClipboard& getClipboard() const { return clipboard; }
+
 private:
+    PreChain* chainFor(PreStage stage);
+    ChainPanel& panelFor(PreStage stage) { return stage == PreStage::source ? sourcePanel : slicePanel; }
+    void insertAndSelect(PreStage stage, int at, PreStep step);
+    void linksChanged();   // 処理を足した・組を変えたあと：uid を振り、1 つだけの組を外し、一覧と帯を直す
     void syncSlice();       // 選んでいるスライスのチェーンを出す。分け直していたらスライスのチェーンを消す
     void updateProcess();   // チェーンが変わったあと：PROCESS の帯を作り直し、ANALYSIS を描き直す
     void updateAnalysis();
@@ -135,6 +151,7 @@ private:
     PreChain source;
     std::map<int, PreChain> slices;
     int knownGeneration = 0;
+    PreClipboard clipboard;
 
     ChainPanel sourcePanel { "source-chain", "SOURCE CHAIN", PreStage::source };
     ChainPanel slicePanel { "slice-chain", "SLICE CHAIN", PreStage::slice };

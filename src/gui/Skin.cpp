@@ -104,6 +104,32 @@ void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected, boo
     g.strokePath(shape, juce::PathStrokeType(1.0f));
 }
 
+juce::Rectangle<int> drawLinkBadge(juce::Graphics& g, juce::Rectangle<int> area, int count, juce::Colour colour)
+{
+    if (count < 2)
+        return area;
+    const auto font = uiFont(10.5f);
+    const auto text = juce::String(count);
+    const int textWidth = (int) std::ceil(juce::GlyphArrangement::getStringWidth(font, text));
+    auto badge = area.removeFromRight(12 + 3 + textWidth);
+    area.removeFromRight(layout::space / 2);
+
+    // 鎖：斜めに傾けた 2 つの輪を半分ずつ重ねる
+    const auto icon = badge.removeFromLeft(12).toFloat().withSizeKeepingCentre(12.0f, 12.0f);
+    juce::Path chain;
+    chain.addRoundedRectangle(-5.5f, -2.0f, 7.0f, 4.0f, 2.0f);
+    chain.addRoundedRectangle(-1.5f, -2.0f, 7.0f, 4.0f, 2.0f);
+    chain.applyTransform(juce::AffineTransform::rotation(-juce::MathConstants<float>::pi / 4.0f)
+                             .translated(icon.getCentreX(), icon.getCentreY()));
+    g.setColour(colour);
+    g.strokePath(chain, juce::PathStrokeType(1.2f));
+
+    badge.removeFromLeft(3);
+    g.setFont(font);
+    g.drawText(text, badge, juce::Justification::centredLeft, false);
+    return area;
+}
+
 void glowOnly(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width, float radius)
 {
     // 外から内へ、太く薄い線から細く濃い線へ重ねる。重ねた所ほど明るくなり、ぼかしに近い見え方になる

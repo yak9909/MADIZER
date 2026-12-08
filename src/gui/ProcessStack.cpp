@@ -54,14 +54,14 @@ public:
             eq->setGains(&gains);
             eq->onEdited = [this] {
                 step.params = gains.toVar();
-                owner.edited();
+                owner.edited(stage, index);
             };
             addAndMakeVisible(*eq);
             reset.onClick = [this] {
                 gains.resetAll();
                 eq->repaint();
                 step.params = gains.toVar();
-                owner.edited();
+                owner.edited(stage, index);
             };
             addAndMakeVisible(reset);
         }
@@ -93,6 +93,8 @@ public:
         header.removeFromRight(layout::row + layout::space);   // 電源
         if (reset.isVisible())
             header.removeFromRight(reset.getWidth() + layout::space);
+        if (owner.linkCountOf)
+            header = skin::drawLinkBadge(g, header, owner.linkCountOf(step), palette::textDim());
         g.setColour(step.enabled ? (selected ? palette::line : palette::text) : palette::textDim());
         g.setFont(uiFont(11.5f, true).withExtraKerningFactor(0.08f));
         g.drawText(preOpName(step.op).toUpperCase(), header, juce::Justification::centredLeft, true);
@@ -205,8 +207,32 @@ private:
         flatten.center = (float) center->getSlider().getValue() / 100.0f;
         flatten.drift = (float) drift->getSlider().getValue() / 100.0f;
         step.params = flatten.toVar();
-        owner.edited();
+        owner.edited(stage, index);
     }
+
+public:
+    // 帯を作り直さずに、params を読み直してつまみ・棒を直す（Linked の相手の設定が変わったとき。
+    // 回している最中のつまみを消さないため）
+    void reload()
+    {
+        loading = true;
+        if (center != nullptr)
+        {
+            flatten.fromVar(step.params);
+            // 値の文字も直すので通知する（loading の間は storeFlatten が何もしない）
+            center->getSlider().setValue(flatten.center * 100.0, juce::sendNotificationSync);
+            drift->getSlider().setValue(flatten.drift * 100.0, juce::sendNotificationSync);
+        }
+        if (eq != nullptr)
+        {
+            gains.fromVar(step.params);
+            eq->repaint();
+        }
+        loading = false;
+        repaint();   // 見出しの Linked の印（組の数）も描き直す
+    }
+
+private:
 
     IconButton power { "power", IconButton::Icon::power };
     juce::TextButton reset { "RESET" };
@@ -391,10 +417,17 @@ void ProcessStack::toggleStrip(int strip, bool enabled)
         onToggled();
 }
 
-void ProcessStack::edited()
+void ProcessStack::edited(PreStage stage, int index)
 {
     if (onEdited)
-        onEdited();
+        onEdited(stage, index);
+}
+
+void ProcessStack::refreshValues(const PreStep* except)
+{
+    for (auto& s : strips)
+        if (&s->step != except)
+            s->reload();
 }
 
 std::vector<int> ProcessStack::stageStrips(PreStage stage) const

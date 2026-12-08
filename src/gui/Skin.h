@@ -29,6 +29,9 @@ void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected, boo
 // クリックできるものにカーソルを合わせたときの面の色（明るくする量はここだけで決める。2026-12-09）
 juce::Colour hoverLift(juce::Colour surface);
 
+// Linked の印（D-073）：鎖のアイコンと組の数を、area の右端に描く。描かずに残った左側を返す（count が 2 未満なら何も描かない）
+juce::Rectangle<int> drawLinkBadge(juce::Graphics& g, juce::Rectangle<int> area, int count, juce::Colour colour);
+
 // 光（グロー）：ぼかしの代わりに、太く薄い線を 4 回重ねる。部品ごとの画像を作らないので軽い
 // strokeGlow は線を光らせて描く。fillGlow は形を塗り、周りに光を付ける。
 // radius は光の広がりの目安（実際の広がりはその約 1.8 倍）。光は部品の枠で切れるので、小さな部品では小さくする

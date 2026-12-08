@@ -1071,3 +1071,175 @@ TEST_CASE("a strip drag is dropped when the strips are rebuilt mid-drag")
     stack.endStripDrag();
     REQUIRE_FALSE(moved);
 }
+
+// ---- PRE のコピー・貼り付けと Linked（2026-12-09 の設計書） ----
+namespace
+{
+madizer::gui::PreChain& chainOf(juce::Component& editor, const juce::String& id)
+{
+    auto* chain = chainPanel(editor, id).getChain();
+    REQUIRE(chain != nullptr);
+    return *chain;
+}
+} // namespace
+
+TEST_CASE("copy and paste puts an independent copy below the selection")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.copyStep(PreStage::source, 0);
+    page.pasteStep(PreStage::source, 0, false);
+    auto& source = chainOf(editor, "source-chain");
+    REQUIRE(source.size() == 3);
+    REQUIRE(source.step(1).op == PreOp::normalize);
+    REQUIRE(source.step(2).op == PreOp::dcRemove);
+    REQUIRE(source.step(0).uid != source.step(1).uid);
+    REQUIRE(source.step(0).link == 0);
+    REQUIRE(source.step(1).link == 0);
+    REQUIRE(chainPanel(editor, "source-chain").getSelected() == 1);
+}
+
+TEST_CASE("duplicate linked shares params with the original and shows the link count")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.duplicateStep(PreStage::slice, 0, true);
+    auto& slice = chainOf(editor, "slice-chain");
+    REQUIRE(slice.size() == 2);
+    REQUIRE(slice.step(0).link != 0);
+    REQUIRE(slice.step(0).link == slice.step(1).link);
+    REQUIRE(chainPanel(editor, "slice-chain").linkCountOf(slice.step(0)) == 2);
+
+    pitchflatten::Params p;
+    p.center = 0.25f;
+    slice.step(0).params = p.toVar();
+    page.getProcessStack().onEdited(PreStage::slice, 0);
+    pitchflatten::Params q;
+    q.fromVar(slice.step(1).params);
+    REQUIRE(q.center == Catch::Approx(0.25f));
+}
+
+TEST_CASE("a linked step visible twice refreshes the other strip without rebuilding")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.copyStep(PreStage::slice, 0);
+    page.pasteToAllSlices(true);   // 今のスライスにも 2 つ目の Pitch Flatten が入る
+    auto& stack = page.getProcessStack();
+    REQUIRE(stack.stripCount() == 4);
+    auto* other = stack.stripComponent(3);
+    auto* knob = findChildOfType<Knob>(*stack.stripComponent(2));
+    REQUIRE(knob != nullptr);
+    knob->getSlider().setValue(30.0, juce::sendNotificationSync);
+    REQUIRE(stack.stripComponent(3) == other);
+    auto* otherKnob = findChildOfType<Knob>(*other);
+    REQUIRE(otherKnob != nullptr);
+    REQUIRE(otherKnob->getSlider().getValue() == Catch::Approx(30.0));
+}
+
+TEST_CASE("paste to all slices appends to every slice, linked as one group")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    REQUIRE(model.size() > 2);
+    page.copyStep(PreStage::slice, 0);
+    const int link0 = chainOf(editor, "slice-chain").step(0).link;
+    REQUIRE(link0 == 0);
+    page.pasteToAllSlices(true);
+    const int link = chainOf(editor, "slice-chain").step(0).link;
+    REQUIRE(link != 0);
+    for (int i = 0; i < model.size(); ++i)
+    {
+        page.selectSlice(i);
+        auto& chain = chainOf(editor, "slice-chain");
+        REQUIRE(chain.size() > 0);
+        REQUIRE(chain.step(chain.size() - 1).op == PreOp::pitchFlatten);
+        REQUIRE(chain.step(chain.size() - 1).link == link);
+    }
+}
+
+TEST_CASE("a source-only process cannot be pasted into slices")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    REQUIRE_FALSE(page.canPaste(PreStage::source));   // クリップボードが空
+    page.copyStep(PreStage::source, 1);   // DC Remove
+    REQUIRE(page.canPaste(PreStage::source));
+    REQUIRE_FALSE(page.canPaste(PreStage::slice));
+    REQUIRE_FALSE(page.canPasteToAllSlices());
+    page.pasteStep(PreStage::slice, -1, false);
+    page.pasteToAllSlices(false);
+    REQUIRE(chainOf(editor, "slice-chain").size() == 1);
+}
+
+TEST_CASE("make unique keeps the values and drops the link mark when one is left")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.duplicateStep(PreStage::slice, 0, true);
+    page.makeUnique(PreStage::slice, 1);
+    auto& slice = chainOf(editor, "slice-chain");
+    REQUIRE(slice.step(0).link == 0);
+    REQUIRE(slice.step(1).link == 0);
+    REQUIRE(slice.step(0).params == slice.step(1).params);
+}
+
+TEST_CASE("re-slicing drops links whose partners were in the cleared slices")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.copyStep(PreStage::source, 0);   // Normalize は SLICE にも置ける
+    page.pasteToAllSlices(true);
+    REQUIRE(chainOf(editor, "source-chain").step(0).link != 0);
+
+    editor.showPage(0);
+    mainPageOf(editor).getModel().reslice(SampleModel::equal);
+    editor.showPage(1);
+    REQUIRE(chainOf(editor, "source-chain").step(0).link == 0);
+}
+
+TEST_CASE("paste linked after A/B links only the pasted step when the source is gone")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.copyStep(PreStage::slice, 0);
+    editor.switchAb(1);
+    chainPanel(editor, "slice-chain").removeStep(0);   // B に元の処理を残さない
+    page.pasteStep(PreStage::slice, -1, true);
+    auto& slice = chainOf(editor, "slice-chain");
+    REQUIRE(slice.size() == 1);
+    REQUIRE(slice.step(0).link == 0);
+}

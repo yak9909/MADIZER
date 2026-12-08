@@ -397,11 +397,28 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
         (stage == PreStage::source ? slicePanel : sourcePanel).select(-1);
     };
     // 足す・消す・並べ替え・オンオフのあとは、帯が古いステップを指すので作り直す
-    sourcePanel.onChanged = [this] { updateProcess(); };
-    slicePanel.onChanged = [this] { updateProcess(); };
+    // 足した処理には uid を振り、消して相手が 1 つになった組は外す
+    sourcePanel.onChanged = [this] { linksChanged(); };
+    slicePanel.onChanged = [this] { linksChanged(); };
     slicePanel.onStepSlice = [this](int delta) { stepSlice(delta); };
     analysis.onSliceClicked = [this](int index) { selectSlice(index); };
-    process.onEdited = [this] { updateAnalysis(); };
+    // 帯で設定を変えた：Linked なら同じ組の処理すべてに写し、見えているほかの帯も読み直す（D-073）
+    process.onEdited = [this](PreStage stage, int index) {
+        if (auto* chain = chainFor(stage); chain != nullptr && index >= 0 && index < chain->size())
+        {
+            const auto& step = chain->step(index);
+            if (step.link != 0)
+            {
+                prelinks::syncFrom(allChains(), step);
+                process.refreshValues(&step);
+            }
+        }
+        updateAnalysis();
+    };
+    const auto countLinks = [this](const PreStep& step) { return prelinks::linkCount(allChains(), step.link); };
+    sourcePanel.linkCountOf = countLinks;
+    slicePanel.linkCountOf = countLinks;
+    process.linkCountOf = countLinks;
     // PROCESS の帯の並べ替え：その段の一覧で並べ替える（選択も処理を追いかけ、帯は作り直される）
     process.onMove = [this](PreStage stage, int from, int insertIndex) {
         (stage == PreStage::source ? sourcePanel : slicePanel).moveStep(from, insertIndex);
@@ -413,8 +430,119 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
         updateAnalysis();
     };
 
+    prelinks::assignUids(allChains());
     sourcePanel.setChain(&source);
     syncSlice();
+}
+
+// ---- コピー・貼り付け・Linked ----
+std::vector<PreChain*> PrePage::allChains()
+{
+    std::vector<PreChain*> list { &source };
+    for (auto& [index, chain] : slices)
+        list.push_back(&chain);
+    return list;
+}
+
+PreChain* PrePage::chainFor(PreStage stage)
+{
+    return stage == PreStage::source ? &source : slicePanel.getChain();
+}
+
+void PrePage::linksChanged()
+{
+    const auto chains = allChains();
+    prelinks::assignUids(chains);
+    prelinks::dropLonely(chains);
+    // 同じチェーンを渡すと、選択を保ったまま行を描き直す
+    sourcePanel.setChain(&source);
+    slicePanel.setChain(slicePanel.getChain());
+    updateProcess();
+}
+
+void PrePage::insertAndSelect(PreStage stage, int at, PreStep step)
+{
+    auto* chain = chainFor(stage);
+    if (chain == nullptr)
+        return;
+    at = juce::jlimit(0, chain->size(), at);
+    step.uid = 0;   // 新しい処理として番号を振り直す
+    chain->insert(at, std::move(step));
+    linksChanged();
+    auto& panel = panelFor(stage);
+    panel.select(at);
+    if (panel.onSelect)
+        panel.onSelect(at);
+}
+
+void PrePage::copyStep(PreStage stage, int index)
+{
+    auto* chain = chainFor(stage);
+    if (chain == nullptr || index < 0 || index >= chain->size())
+        return;
+    prelinks::assignUids(allChains());
+    clipboard = { true, chain->step(index), chain->step(index).uid, 0 };
+}
+
+bool PrePage::canPaste(PreStage stage) const
+{
+    return clipboard.has && isAllowed(clipboard.step.op, stage);
+}
+
+bool PrePage::canPasteToAllSlices() const
+{
+    return canPaste(PreStage::slice);
+}
+
+void PrePage::pasteStep(PreStage stage, int afterIndex, bool linked)
+{
+    auto* chain = chainFor(stage);
+    if (chain == nullptr || ! canPaste(stage))
+        return;
+    auto step = clipboard.step;
+    step.link = linked ? prelinks::linkForPaste(allChains(), clipboard) : 0;
+    insertAndSelect(stage, afterIndex < 0 ? chain->size() : afterIndex + 1, std::move(step));
+}
+
+void PrePage::duplicateStep(PreStage stage, int index, bool linked)
+{
+    auto* chain = chainFor(stage);
+    if (chain == nullptr || index < 0 || index >= chain->size())
+        return;
+    auto& original = chain->step(index);
+    if (linked && original.link == 0)
+        original.link = prelinks::newLink(allChains());
+    auto step = original;
+    step.link = linked ? original.link : 0;
+    insertAndSelect(stage, index + 1, std::move(step));
+}
+
+void PrePage::pasteToAllSlices(bool linked)
+{
+    if (! canPasteToAllSlices())
+        return;
+    if (model.getSliceGeneration() != knownGeneration)
+        syncSlice();   // 分け直したあとなら、先に古いスライスのチェーンを消す
+    // 組は 1 回の操作で 1 つ（元があれば元の組）
+    const int link = linked ? prelinks::linkForPaste(allChains(), clipboard) : 0;
+    for (int i = 0; i < model.size(); ++i)
+    {
+        auto step = clipboard.step;
+        step.uid = 0;
+        step.link = link;
+        auto& chain = slices[i];
+        chain.insert(chain.size(), std::move(step));
+    }
+    linksChanged();
+}
+
+void PrePage::makeUnique(PreStage stage, int index)
+{
+    auto* chain = chainFor(stage);
+    if (chain == nullptr || index < 0 || index >= chain->size())
+        return;
+    chain->step(index).link = 0;
+    linksChanged();
 }
 
 juce::String PrePage::sliceTitle() const
@@ -430,6 +558,9 @@ void PrePage::syncSlice()
         slicePanel.setChain(nullptr);
         slices.clear();
         knownGeneration = model.getSliceGeneration();
+        // 消えたスライスにいた相手を失った組は外す（SOURCE の処理の印が残らないように）
+        prelinks::dropLonely(allChains());
+        sourcePanel.repaint();
     }
     const int index = model.getSelected();
     slicePanel.setChain(&slices[index]);
@@ -531,6 +662,7 @@ void PrePage::loadState(const juce::var& state)
         for (auto& item : *list)
             slices[(int) item["slice"]].fromVar(item["chain"]);
     knownGeneration = (int) state["generation"];
+    prelinks::assignUids(allChains());
 
     sourcePanel.setChain(&source);
     syncSlice();

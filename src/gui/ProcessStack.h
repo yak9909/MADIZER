@@ -50,8 +50,13 @@ public:
     int getDropIndex() const { return dropIndex; }   // 段の中の差し込む位置（0〜段の数）。ドラッグしていなければ -1
     const DragGhost& getGhost() const { return ghost; }
 
+    // 帯を作り直さずに、各帯が params を読み直す（Linked の相手の設定が変わったとき）
+    void refreshValues(const PreStep* except = nullptr);   // except：今つまみを回している処理（読み直さない）
+    // Linked の組の数（2 以上なら見出しに鎖の印と数を出す。D-073）。設定しなければ印を出さない
+    std::function<int(const PreStep&)> linkCountOf;
+
     std::function<void(PreStage, int)> onSelect;   // 帯の見出しをクリックした
-    std::function<void()> onEdited;                 // 帯のつまみ・棒で設定を変えた
+    std::function<void(PreStage, int)> onEdited;    // 帯のつまみ・棒で、その段のその番号の処理の設定を変えた
     std::function<void()> onToggled;                // 帯の電源で処理のオンオフを変えた（帯は作り直したあと）
     std::function<void(PreStage, int from, int insertIndex)> onMove;   // 帯を並べ替えた（ChainPanel::moveStep と同じ引数）
 
@@ -69,7 +74,7 @@ private:
 
     void layoutStrips();
     void toggled(PreStage stage, int index, bool enabled);
-    void edited();
+    void edited(PreStage stage, int index);
     void cancelStripDrag();
     std::vector<int> stageStrips(PreStage stage) const;   // その段の帯の番号（上から順）
 

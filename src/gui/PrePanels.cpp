@@ -221,6 +221,8 @@ void ChainPanel::paint(juce::Graphics& g)
             g.fillRect(grip.getX(), grip.getY() + (float) k * 4.0f, grip.getWidth(), 1.0f);
 
         row.removeFromRight(layout::layerRow);   // 電源ボタン
+        if (linkCountOf)
+            row = skin::drawLinkBadge(g, row, linkCountOf(step), palette::textDim());
         g.setColour(! step.enabled ? palette::textDim() : (isSelected ? palette::line : palette::text));
         g.setFont(uiFont(12.0f, isSelected));
         g.drawText(preOpName(step.op), row, juce::Justification::centredLeft, true);
