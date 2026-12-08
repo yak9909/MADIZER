@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -33,11 +34,18 @@ struct LoopCandidate
     float score = 0.0f;    // つなぎ目の目立たなさ（1 が一番よい）
 };
 
+// 伸び縮みの区間（ストレッチ。D-076）：素材の中の from〜to を factor 倍の長さで鳴らす。オフライン（R-1）
+struct StretchSegment
+{
+    float from = 0.0f, to = 0.0f, factor = 1.0f;
+};
+
 struct Region
 {
     float start = 0.0f, end = 1.0f;
     float playStart = 0.0f;   // 再生の開始位置（Q-419。範囲の開始とは別に持つ）
     SliceSettings settings;
+    std::vector<StretchSegment> stretches;   // from の順。重ならない
 };
 
 class SampleModel
@@ -199,6 +207,61 @@ public:
         r.settings.candidate = -1;
     }
 
+    // ---- 伸び縮みの区間（D-076。設計書 2026-12-09-slice-apply-stretch-design.md §2） ----
+    static constexpr float minStretch = 0.25f, maxStretch = 4.0f;
+
+    // リージョンに収めて区間を入れる。重なる区間は消す。幅が 0 なら何もしない
+    void addStretch(int i, float a, float b, float factor)
+    {
+        auto& r = region(i);
+        const float from = juce::jlimit(r.start, r.end, juce::jmin(a, b));
+        const float to = juce::jlimit(r.start, r.end, juce::jmax(a, b));
+        if (to <= from)
+            return;
+        removeStretches(i, from, to);
+        auto& list = r.stretches;
+        const auto at = std::find_if(list.begin(), list.end(), [from](const StretchSegment& s) { return s.from > from; });
+        list.insert(at, { from, to, juce::jlimit(minStretch, maxStretch, factor) });
+    }
+
+    void setStretchFactor(int i, int segment, float factor)
+    {
+        auto& list = region(i).stretches;
+        if (segment >= 0 && segment < (int) list.size())
+            list[(size_t) segment].factor = juce::jlimit(minStretch, maxStretch, factor);
+    }
+
+    // a〜b に重なる区間を消す
+    void removeStretches(int i, float a, float b)
+    {
+        const float lo = juce::jmin(a, b), hi = juce::jmax(a, b);
+        auto& list = region(i).stretches;
+        list.erase(std::remove_if(list.begin(), list.end(), [lo, hi](const StretchSegment& s) { return s.from < hi && s.to > lo; }),
+                   list.end());
+    }
+
+    int stretchAt(int i, float t) const
+    {
+        const auto& list = region(i).stretches;
+        for (int k = 0; k < (int) list.size(); ++k)
+            if (t >= list[(size_t) k].from && t < list[(size_t) k].to)
+                return k;
+        return -1;
+    }
+
+    // 伸び縮みのあとの長さ ÷ 元の長さ
+    float stretchedLength(int i) const
+    {
+        const auto& r = region(i);
+        const float length = r.end - r.start;
+        if (length <= 0.0f)
+            return 1.0f;
+        float extra = 0.0f;
+        for (auto& s : r.stretches)
+            extra += (s.to - s.from) * (s.factor - 1.0f);
+        return (length + extra) / length;
+    }
+
     // A/B の切り替えで使う（見本の中だけの形）
     juce::var toVar() const
     {
@@ -206,9 +269,12 @@ public:
         for (auto& r : regions)
         {
             const auto& s = r.settings;
+            juce::Array<juce::var> stretches;   // from, to, factor を平らに並べる
+            for (auto& st : r.stretches)
+                stretches.addArray(juce::Array<juce::var> { st.from, st.to, st.factor });
             list.add(juce::Array<juce::var> { r.start, r.end, r.playStart, s.envSet, s.end, s.loop, s.loopDir,
                                               s.noteOff, s.key, s.loopStart, s.loopEnd, s.candidate,
-                                              s.searchStart, s.searchEnd });
+                                              s.searchStart, s.searchEnd, stretches });
         }
         auto* o = new juce::DynamicObject();
         o->setProperty("method", method);
@@ -244,6 +310,9 @@ public:
             s.candidate = item[11];
             s.searchStart = (float) item[12];
             s.searchEnd = (float) item[13];
+            if (auto* stretches = item[14].getArray())   // 前の保存データにはない
+                for (int k = 0; k + 2 < stretches->size(); k += 3)
+                    r.stretches.push_back({ (float) (*stretches)[k], (float) (*stretches)[k + 1], (float) (*stretches)[k + 2] });
             regions.push_back(r);
         }
         selected = juce::jlimit(0, size() - 1, (int) v["selected"]);
