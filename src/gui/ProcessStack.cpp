@@ -12,6 +12,8 @@ bool hasBody(const PreStep& step)
 {
     return step.enabled && (step.op == PreOp::pitchFlatten || step.op == PreOp::harmonicEq);
 }
+
+constexpr int flattenNoteLines = 3;   // Pitch Flatten の説明の行数（つまみの下）
 } // namespace
 
 // ---- 帯（処理 1 つ） ----
@@ -102,15 +104,14 @@ public:
 
         if (center != nullptr)
         {
-            // Pitch Flatten の説明：つまみの右（前の EDIT と同じ文）
-            auto note = bodyBounds();
-            note.removeFromLeft(2 * layout::layerColumn + layout::space);
+            // Pitch Flatten の説明：つまみの下に 3 行（2026-12-09 の配置で PROCESS が細くなり、つまみの右には入らない）
+            auto note = bodyBounds().withTrimmedTop(layout::knobH + layout::space).withHeight(flattenNoteLines * layout::label);
             g.setColour(palette::textDim());
             g.setFont(uiFont(11.0f));
             g.drawFittedText("CENTER pulls the pitch toward the slice's mean.\n"
                              "DRIFT evens out slow wandering and keeps the vibrato.\n"
-                             "The result is drawn in ANALYSIS below.",
-                             note, juce::Justification::centredLeft, 3);
+                             "The result is drawn in ANALYSIS.",
+                             note, juce::Justification::topLeft, flattenNoteLines);
         }
     }
 
@@ -135,7 +136,7 @@ public:
     // 見出しの行の左の取っ手。ここをつかむと並べ替えのドラッグ（同じ段の中だけ）
     juce::Rectangle<int> gripBounds() const
     {
-        return getLocalBounds().withHeight(layout::pad + layout::row).withWidth(layout::layerRow);
+        return getLocalBounds().withTrimmedTop(layout::pad).withHeight(layout::row).withWidth(layout::layerRow);
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -253,7 +254,8 @@ int ProcessStack::stripHeight(const PreStep& step)
 {
     int h = layout::pad + layout::row + layout::pad;
     if (hasBody(step))
-        h += layout::space + (step.op == PreOp::pitchFlatten ? layout::knobH : layout::eqPlot + layout::label);
+        h += layout::space + (step.op == PreOp::pitchFlatten ? layout::knobH + layout::space + flattenNoteLines * layout::label
+                                                             : layout::eqPlot + layout::label);
     return h;
 }
 

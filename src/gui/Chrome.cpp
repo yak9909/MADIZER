@@ -544,14 +544,16 @@ void PrePage::paint(juce::Graphics& g)
 void PrePage::resized()
 {
     using namespace layout;
-    // 列の幅は MAIN と同じ（ページを切り替えても目が迷わないように）
+    // 2026-12-09 のユーザーの図：左の列の上から下までが PROCESS、右の上に SOURCE CHAIN と SLICE CHAIN を左右に、
+    // 右の下に横長の ANALYSIS（高さは MAIN の下段と同じ）
     auto area = getLocalBounds().reduced(margin);
-    sourcePanel.setBounds(area.removeFromLeft(leftColumn));
+    process.setBounds(area.removeFromLeft(preProcessColumn));
     area.removeFromLeft(gap);
-    slicePanel.setBounds(area.removeFromRight(rightColumn));
-    area.removeFromRight(gap);
     analysis.setBounds(area.removeFromBottom(lowerRow));
     area.removeFromBottom(gap);
-    process.setBounds(area);
+    const int half = (area.getWidth() - gap) / 2;   // 割り切れないときは SLICE を広く
+    sourcePanel.setBounds(area.removeFromLeft(half));
+    area.removeFromLeft(gap);
+    slicePanel.setBounds(area);
 }
 } // namespace madizer::gui

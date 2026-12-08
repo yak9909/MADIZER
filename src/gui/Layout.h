@@ -32,5 +32,8 @@ inline constexpr int layerColumn = 56;     // LAYER の欄のつまみの列（2
 inline constexpr int lowerRow = 296;
 inline constexpr int envPanel = 336;   // ENV の欄の幅。残りの幅に LFO を置く（10 §3.5.1）
 inline constexpr int eqPlot = 128;   // PRE の Harmonic EQ の棒の欄の高さ（番号の行 label は別）
+// PRE ページ：左の列の上から下までが PROCESS（2026-12-09 のユーザーの図。幅は図の比で約 3 割）。
+// 右の残りの上に SOURCE CHAIN と SLICE CHAIN を半分ずつ、下に ANALYSIS（高さ lowerRow）
+inline constexpr int preProcessColumn = 384;
 inline constexpr int ruler = 24;   // ENV の時間の目盛り（16 では数字の下が切れていた。2026-12-08）
 } // namespace madizer::gui::layout

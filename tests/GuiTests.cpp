@@ -547,7 +547,7 @@ TEST_CASE("stepping the slice on the PRE page changes the slice selected on MAIN
     REQUIRE(chainSize(editor, "slice-chain") == 1);
 }
 
-TEST_CASE("PRE page panels use MAIN's columns and multiples of 8")
+TEST_CASE("PRE page panels follow the 2026-12-09 layout and multiples of 8")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
     MadizerAudioProcessor processor;
@@ -563,9 +563,19 @@ TEST_CASE("PRE page panels use MAIN's columns and multiples of 8")
         REQUIRE(r.getWidth() % 8 == 0);
         REQUIRE(r.getHeight() % 8 == 0);
     }
-    REQUIRE(boundsInEditor(editor, *findById(editor, "source-chain")).getWidth() == madizer::gui::layout::leftColumn);
-    REQUIRE(boundsInEditor(editor, *findById(editor, "slice-chain")).getWidth() == madizer::gui::layout::rightColumn);
-    REQUIRE(boundsInEditor(editor, *findById(editor, "pre-analysis")).getHeight() == madizer::gui::layout::lowerRow);
+    // 左の列の上から下までが PROCESS、右の上に SOURCE と SLICE を左右に、右の下に ANALYSIS（ユーザーの図）
+    const auto process = boundsInEditor(editor, *findById(editor, "pre-process"));
+    const auto source = boundsInEditor(editor, *findById(editor, "source-chain"));
+    const auto slice = boundsInEditor(editor, *findById(editor, "slice-chain"));
+    const auto analysis = boundsInEditor(editor, *findById(editor, "pre-analysis"));
+    REQUIRE(process.getWidth() == madizer::gui::layout::preProcessColumn);
+    REQUIRE(process.getHeight() == source.getHeight() + madizer::gui::layout::gap + analysis.getHeight());
+    REQUIRE(source.getX() == process.getRight() + madizer::gui::layout::gap);
+    REQUIRE(source.getWidth() == slice.getWidth());
+    REQUIRE(source.getRight() + madizer::gui::layout::gap == slice.getX());
+    REQUIRE(analysis.getX() == source.getX());
+    REQUIRE(analysis.getRight() == slice.getRight());
+    REQUIRE(analysis.getHeight() == madizer::gui::layout::lowerRow);
 }
 
 TEST_CASE("the analysis view zooms like the waveform view")
@@ -588,7 +598,7 @@ TEST_CASE("process strips are as tall as their contents")
     using namespace madizer::gui;
     // 帯 = 内側の余白 8 ＋ 見出しの行 24 ＋（中身があれば 8 ＋中身）＋ 8
     REQUIRE(ProcessStack::stripHeight({ PreOp::normalize, true, {} }) == 40);
-    REQUIRE(ProcessStack::stripHeight({ PreOp::pitchFlatten, true, {} }) == 112);   // つまみの段 64
+    REQUIRE(ProcessStack::stripHeight({ PreOp::pitchFlatten, true, {} }) == 168);   // つまみの段 64 ＋ 8 ＋説明 3 行 48
     REQUIRE(ProcessStack::stripHeight({ PreOp::harmonicEq, true, {} }) == 192);     // 棒の欄 128 ＋番号の行 16
     REQUIRE(ProcessStack::stripHeight({ PreOp::pitchFlatten, false, {} }) == 40);  // オフは見出しの行だけ
 }

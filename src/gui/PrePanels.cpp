@@ -463,8 +463,10 @@ void HarmonicEqEditor::paint(juce::Graphics& g)
         if (i == 0 || (i + 1) % 4 == 0)
         {
             g.setColour(palette::textDim());
-            g.drawText(juce::String(i + 1), juce::Rectangle<float>(x, p.getBottom() + 4.0f, w, (float) layout::label),
-                       juce::Justification::centred);
+            // 棒の幅より広い枠に書く（PROCESS が細いと棒の幅では 2 桁が入らず「...」になる）
+            g.drawText(juce::String(i + 1), juce::Rectangle<float>(x + w * 0.5f - (float) layout::row * 0.5f, p.getBottom() + 4.0f,
+                                                                   (float) layout::row, (float) layout::label),
+                       juce::Justification::centred, false);
         }
     }
 }
