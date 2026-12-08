@@ -12,7 +12,7 @@
 namespace madizer::gui
 {
 // SOURCE CHAIN・SLICE CHAIN：処理の並び。行の見た目は LAYERS と同じ
-//   行のクリック：選ぶ（EDIT に設定を出す）
+//   行のクリック：選ぶ（PROCESS のその帯に印を付ける）
 //   ≡ の上でドラッグ：並べ替え（差し込む位置に横線。一覧の外で離したら端へ）
 //   右クリック：Remove・Move up・Move down
 //   + ADD：その段に置ける処理のメニューから足す
@@ -89,31 +89,6 @@ private:
     float lastDb = 0.0f;
 };
 
-// EDIT：選んだ処理の設定。見本で中身を作るのは Pitch Flatten と Harmonic EQ だけ
-class PreEditPanel : public Panel
-{
-public:
-    PreEditPanel();
-    void paint(juce::Graphics& g) override;
-    void resized() override;
-
-    void showStep(PreStep* step);   // nullptr なら「Select a process in a chain」
-    PreStep* getShownStep() const { return step; }
-    std::function<void()> onEdited;  // 設定を変えた（ANALYSIS を描き直す）
-
-private:
-    void storeFlatten();
-    juce::Rectangle<int> noteArea() const;
-
-    PreStep* step = nullptr;
-    pitchflatten::Params flatten;
-    harmoniceq::Gains gains;
-    std::unique_ptr<Knob> center, drift;
-    HarmonicEqEditor eq;
-    juce::TextButton resetButton { "RESET" };
-    bool loading = false;
-};
-
 // ANALYSIS：素材全体の波形（処理前を薄く、処理後を重ねる）とピッチ曲線。
 // Ctrl ＋ホイールで拡大縮小、ミドルクリック＋ドラッグでスクロール（MAIN の SAMPLE と同じ）
 class AnalysisView : public Panel
@@ -128,6 +103,7 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     void showFlatten(const pitchflatten::Params* params);   // nullptr なら寄せた曲線を描かない
+    bool showsFlatten() const { return hasFlatten; }
     void setNormalized(bool shouldBeNormalized);
     void setView(float start, float length);
     float getViewStart() const { return viewStart; }

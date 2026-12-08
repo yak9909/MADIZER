@@ -301,6 +301,19 @@ void ProcessStack::toggled(PreStage stage, int index, bool enabled)
     });
 }
 
+void ProcessStack::toggleStrip(int strip, bool enabled)
+{
+    if (strip < 0 || strip >= stripCount())
+        return;
+    auto* chain = strips[(size_t) strip]->stage == PreStage::source ? source : slice;
+    if (chain == nullptr)
+        return;
+    chain->setEnabled(strips[(size_t) strip]->index, enabled);
+    rebuild();
+    if (onToggled)
+        onToggled();
+}
+
 void ProcessStack::edited()
 {
     if (onEdited)

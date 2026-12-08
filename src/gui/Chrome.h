@@ -2,6 +2,7 @@
 
 #include "gui/MainPanels.h"
 #include "gui/PrePanels.h"
+#include "gui/ProcessStack.h"
 
 #include <map>
 
@@ -106,8 +107,8 @@ private:
     SequencePanel sequence;
 };
 
-// PRE ページ（案 A。設計書：docs/superpowers/specs/2026-12-08-pre-page-design.md）
-// 左に素材単位のチェーン、右にリージョン単位のチェーン、中央の上に選んだ処理の設定、下に解析。
+// PRE ページ（案 A。設計書：docs/superpowers/specs/2026-12-08-pre-page-design.md、2026-12-08-pre-stack-design.md）
+// 左に素材単位のチェーン、右にリージョン単位のチェーン、中央の上に処理の設定を全部並べる PROCESS、下に解析。
 // スライスの区切りと選択は MAIN の SampleModel を共有する
 class PrePage : public juce::Component, public StateHolder
 {
@@ -120,11 +121,13 @@ public:
     void loadState(const juce::var& state) override;
 
     void stepSlice(int delta);   // SLICE CHAIN の ◀ ▶
+    ProcessStack& getProcessStack() { return process; }
 
 private:
-    void syncSlice();      // 選んでいるスライスのチェーンを出す。分け直していたらスライスのチェーンを消す
-    void updateEdit();     // 選んでいる処理を EDIT と ANALYSIS に出す
+    void syncSlice();       // 選んでいるスライスのチェーンを出す。分け直していたらスライスのチェーンを消す
+    void updateProcess();   // チェーンが変わったあと：PROCESS の帯を作り直し、ANALYSIS を描き直す
     void updateAnalysis();
+    juce::String sliceTitle() const;
 
     SampleModel& model;
     std::function<void()> sliceChanged;
@@ -134,7 +137,7 @@ private:
 
     ChainPanel sourcePanel { "source-chain", "SOURCE CHAIN", PreStage::source };
     ChainPanel slicePanel { "slice-chain", "SLICE CHAIN", PreStage::slice };
-    PreEditPanel edit;
+    ProcessStack process;
     AnalysisView analysis { model };
 };
 } // namespace madizer::gui

@@ -368,7 +368,7 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
     // チェーンは PrePage の saveState で A/B に入れる。部品の値として集めると、行の数（電源ボタンの数）が
     // A と B で違うときに値の並びがずれるので、中の部品は A/B の値の集め方から外す
     for (juce::Component* c : { (juce::Component*) &sourcePanel, (juce::Component*) &slicePanel,
-                                (juce::Component*) &edit, (juce::Component*) &analysis })
+                                (juce::Component*) &process, (juce::Component*) &analysis })
     {
         c->getProperties().set("ab-skip", true);
         addAndMakeVisible(c);
@@ -380,28 +380,41 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
     slices[2].add(PreOp::pitchFlatten, PreStage::slice);
     knownGeneration = model.getSliceGeneration();
 
-    // どちらかのチェーンで処理を選ぶと、もう片方の選択を外す
+    // どちらかのチェーンで処理を選ぶと、もう片方の選択を外し、PROCESS のその帯に印を付ける
     sourcePanel.onSelect = [this](int index) {
         if (index >= 0)
             slicePanel.select(-1);
-        updateEdit();
+        process.setSelected(PreStage::source, index);
     };
     slicePanel.onSelect = [this](int index) {
         if (index >= 0)
             sourcePanel.select(-1);
-        updateEdit();
+        process.setSelected(PreStage::slice, index);
     };
-    // 足す・消す・並べ替えると、EDIT が指す処理の場所が変わるので出し直す
-    sourcePanel.onChanged = [this] { updateEdit(); };
-    slicePanel.onChanged = [this] { updateEdit(); };
+    // PROCESS の帯の見出しをクリック：その段の一覧の行を選ぶ
+    process.onSelect = [this](PreStage stage, int index) {
+        (stage == PreStage::source ? sourcePanel : slicePanel).select(index);
+        (stage == PreStage::source ? slicePanel : sourcePanel).select(-1);
+    };
+    // 足す・消す・並べ替え・オンオフのあとは、帯が古いステップを指すので作り直す
+    sourcePanel.onChanged = [this] { updateProcess(); };
+    slicePanel.onChanged = [this] { updateProcess(); };
     slicePanel.onStepSlice = [this](int delta) { stepSlice(delta); };
-    edit.onEdited = [this] { updateAnalysis(); };
+    process.onEdited = [this] { updateAnalysis(); };
+    process.onToggled = [this] {
+        // 帯の電源で変えたオンオフを、一覧の電源の表示にも出す（同じチェーンを渡すと行を描き直して選択を保つ）
+        sourcePanel.setChain(&source);
+        slicePanel.setChain(slicePanel.getChain());
+        updateAnalysis();
+    };
 
     sourcePanel.setChain(&source);
     syncSlice();
-    if (slicePanel.getChain() != nullptr && slicePanel.getChain()->size() > 0)
-        slicePanel.select(0);
-    updateEdit();
+}
+
+juce::String PrePage::sliceTitle() const
+{
+    return model.isWhole() ? juce::String("REGION") : "SLICE " + juce::String(model.getSelected() + 1);
 }
 
 void PrePage::syncSlice()
@@ -415,8 +428,8 @@ void PrePage::syncSlice()
     }
     const int index = model.getSelected();
     slicePanel.setChain(&slices[index]);
-    slicePanel.setSliceLabel(model.isWhole() ? juce::String("REGION") : "SLICE " + juce::String(index + 1));
-    updateEdit();
+    slicePanel.setSliceLabel(sliceTitle());
+    updateProcess();
 }
 
 void PrePage::stepSlice(int delta)
@@ -430,25 +443,30 @@ void PrePage::stepSlice(int delta)
         sliceChanged();
 }
 
-void PrePage::updateEdit()
+void PrePage::updateProcess()
 {
-    PreStep* step = nullptr;
-    if (const int i = sourcePanel.getSelected(); i >= 0 && i < source.size())
-        step = &source.step(i);
-    else if (auto* chain = slicePanel.getChain(); chain != nullptr)
-        if (const int k = slicePanel.getSelected(); k >= 0 && k < chain->size())
-            step = &chain->step(k);
-    edit.showStep(step);
+    process.setChains(&source, slicePanel.getChain(), sliceTitle());
+    // 帯の印は一覧の選択に合わせる（並べ替え・消したあとも、一覧が選んでいる処理を指す）
+    if (sourcePanel.getSelected() >= 0)
+        process.setSelected(PreStage::source, sourcePanel.getSelected());
+    else
+        process.setSelected(PreStage::slice, slicePanel.getSelected());
     updateAnalysis();
 }
 
 void PrePage::updateAnalysis()
 {
-    const auto* step = edit.getShownStep();
-    if (step != nullptr && step->op == PreOp::pitchFlatten)
+    // 寄せたあとのピッチ曲線：選んでいるスライスのチェーンの、最初のオンの Pitch Flatten の設定で描く
+    // （全部の帯が見えるので、選んだかどうかに左右されないようにした。設計書の私の判断）
+    const PreStep* flattenStep = nullptr;
+    if (auto* chain = slicePanel.getChain(); chain != nullptr)
+        for (int i = 0; i < chain->size() && flattenStep == nullptr; ++i)
+            if (chain->step(i).op == PreOp::pitchFlatten && chain->step(i).enabled)
+                flattenStep = &chain->step(i);
+    if (flattenStep != nullptr)
     {
         pitchflatten::Params params;
-        params.fromVar(step->params);
+        params.fromVar(flattenStep->params);
         analysis.showFlatten(&params);
     }
     else
@@ -492,9 +510,9 @@ void PrePage::loadState(const juce::var& state)
     if (! state.isObject())
         return;
     // 部品が古いチェーンを指したままにならないよう、先に外す
+    process.setChains(nullptr, nullptr, {});
     sourcePanel.setChain(nullptr);
     slicePanel.setChain(nullptr);
-    edit.showStep(nullptr);
 
     source.fromVar(state["source"]);
     slices.clear();
@@ -523,6 +541,6 @@ void PrePage::resized()
     area.removeFromRight(gap);
     analysis.setBounds(area.removeFromBottom(lowerRow));
     area.removeFromBottom(gap);
-    edit.setBounds(area);
+    process.setBounds(area);
 }
 } // namespace madizer::gui

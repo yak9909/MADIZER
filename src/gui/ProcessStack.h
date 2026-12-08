@@ -36,6 +36,8 @@ public:
     juce::Component* stripComponent(int strip) const;
     juce::Viewport& getViewport() { return viewport; }
     void clickHeader(int strip);   // 帯の見出しの行をクリックしたのと同じ
+    // 帯の処理のオンオフを変えて、すぐに作り直す（帯の電源ボタンからは、クリックの中で自分を消さないよう後に回す）
+    void toggleStrip(int strip, bool enabled);
     static int stripHeight(const PreStep& step);
 
     std::function<void(PreStage, int)> onSelect;   // 帯の見出しをクリックした

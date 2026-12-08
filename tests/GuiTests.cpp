@@ -1,3 +1,4 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "gui/Layout.h"
@@ -408,26 +409,37 @@ TEST_CASE("dragging across the harmonic bars draws each bar and stays in range")
     REQUIRE(e.dbAt(5000) == harmoniceq::minDb);
 }
 
-TEST_CASE("the edit panel shows nothing after its step is cleared")
+TEST_CASE("a pitch flatten strip writes default settings into an empty step")
 {
     using namespace madizer::gui;
     juce::ScopedJuceInitialiser_GUI juceInit;
-    PreEditPanel p;
-    p.setBounds(0, 0, 640, 320);
-    PreStep step { PreOp::pitchFlatten, true, {} };
-    p.showStep(&step);
-    REQUIRE(p.getShownStep() == &step);
+    PreChain slice;
+    slice.add(PreOp::pitchFlatten, PreStage::slice);
+    ProcessStack stack;
+    stack.setBounds(0, 0, 744, 360);
+    stack.setChains(nullptr, &slice, "SLICE 3");
     // 設定がまだない処理には初期値（CENTER・DRIFT 80 %）を書く
     pitchflatten::Params params;
     params.center = 0.0f;
-    params.fromVar(step.params);
+    params.fromVar(slice.step(0).params);
     REQUIRE(params.center == 0.8f);
-    p.showStep(nullptr);
-    REQUIRE(p.getShownStep() == nullptr);
 }
 
 namespace
 {
+template <typename T>
+T* findChildOfType(juce::Component& root)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (auto* found = dynamic_cast<T*>(child))
+            return found;
+        if (auto* found = findChildOfType<T>(*child))
+            return found;
+    }
+    return nullptr;
+}
+
 madizer::gui::ChainPanel& chainPanel(juce::Component& editor, const juce::String& id)
 {
     auto* panel = dynamic_cast<madizer::gui::ChainPanel*>(findById(editor, id));
@@ -524,7 +536,7 @@ TEST_CASE("PRE page panels use MAIN's columns and multiples of 8")
     MadizerAudioProcessorEditor editor(processor);
     editor.showPage(1);
 
-    for (auto id : { "source-chain", "slice-chain", "pre-edit", "pre-analysis" })
+    for (auto id : { "source-chain", "slice-chain", "pre-process", "pre-analysis" })
     {
         const auto r = boundsInEditor(editor, *findById(editor, id));
         INFO(id << " " << r.toString());
@@ -630,4 +642,83 @@ TEST_CASE("rebuilt strips do not take keyboard focus (D-016)")
     };
     for (int i = 0; i < stack.stripCount(); ++i)
         check(*stack.stripComponent(i));
+}
+
+// ---- PRE ページの PROCESS と一覧の連動 ----
+TEST_CASE("choosing a row in a chain marks its strip, and clicking a strip header selects the row")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    REQUIRE(stack.stripCount() == 3);   // Normalize・DC Remove・Pitch Flatten
+
+    chainPanel(editor, "source-chain").select(1);
+    chainPanel(editor, "source-chain").onSelect(1);
+    REQUIRE(stack.isStripSelected(1));
+
+    stack.clickHeader(2);
+    REQUIRE(chainPanel(editor, "slice-chain").getSelected() == 0);
+    REQUIRE(chainPanel(editor, "source-chain").getSelected() == -1);
+}
+
+TEST_CASE("removing the selected process removes its strip and the mark")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    stack.clickHeader(2);
+    chainPanel(editor, "slice-chain").removeStep(0);
+    REQUIRE(stack.stripCount() == 2);
+    for (int i = 0; i < stack.stripCount(); ++i)
+        REQUIRE_FALSE(stack.isStripSelected(i));
+}
+
+TEST_CASE("a strip knob writes to the current step after the other chain changed")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    chainPanel(editor, "source-chain").addOp(madizer::gui::PreOp::reverse);   // 帯が作り直される
+    REQUIRE(stack.stripCount() == 4);
+
+    // Pitch Flatten の帯の CENTER（帯の中の最初の Knob）を 20 % に
+    auto* knob = findChildOfType<madizer::gui::Knob>(*stack.stripComponent(3));
+    REQUIRE(knob != nullptr);
+    knob->getSlider().setValue(20.0, juce::sendNotificationSync);
+    madizer::gui::pitchflatten::Params p;
+    p.fromVar(chainPanel(editor, "slice-chain").getChain()->step(0).params);
+    REQUIRE(p.center == Catch::Approx(0.2f));
+}
+
+TEST_CASE("turning a process off in its strip folds the strip and updates the chain")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    REQUIRE(findChildOfType<madizer::gui::IconButton>(*stack.stripComponent(2)) != nullptr);   // 帯に電源がある
+    // 電源ボタンのクリックは作り直しを後に回す（メッセージを回す関数がテストでは使えない）ので、同期の入口で確かめる
+    stack.toggleStrip(2, false);
+    REQUIRE_FALSE(chainPanel(editor, "slice-chain").getChain()->step(0).enabled);
+    REQUIRE(stack.stripComponent(2)->getHeight() == 40);
+}
+
+TEST_CASE("analysis draws the slice's pitch flatten without a selection")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    chainPanel(editor, "slice-chain").select(-1);
+    chainPanel(editor, "slice-chain").onSelect(-1);
+    auto* analysis = dynamic_cast<madizer::gui::AnalysisView*>(findById(editor, "pre-analysis"));
+    REQUIRE(analysis != nullptr);
+    REQUIRE(analysis->showsFlatten());
 }

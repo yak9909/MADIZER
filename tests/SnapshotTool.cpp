@@ -83,8 +83,8 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
     write("page-1-flatten");
 
     auto* sourceChain = dynamic_cast<madizer::gui::ChainPanel*>(findById(editor, "source-chain"));
-    auto* edit = dynamic_cast<madizer::gui::PreEditPanel*>(findById(editor, "pre-edit"));
-    if (sourceChain != nullptr && edit != nullptr)
+    auto* stack = dynamic_cast<madizer::gui::ProcessStack*>(findById(editor, "pre-process"));
+    if (sourceChain != nullptr && stack != nullptr)
     {
         sourceChain->addOp(madizer::gui::PreOp::harmonicEq);
         auto& step = sourceChain->getChain()->step(sourceChain->getChain()->size() - 1);
@@ -92,7 +92,7 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         for (int i = 0; i < madizer::gui::harmoniceq::count; ++i)
             gains.set(i, i < 3 ? 4.0f - 2.0f * (float) i : -3.0f * std::sqrt((float) i) + 2.0f * std::sin((float) i * 0.9f));
         step.params = gains.toVar();
-        edit->showStep(&step);
+        stack->rebuild();   // 帯は作るときに設定を読むので、書いたあとに作り直す
         write("page-1-eq");
     }
 }
