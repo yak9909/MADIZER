@@ -152,6 +152,12 @@ public:
         const bool onGrip = gripBounds().contains(e.getPosition()) && ! e.mods.isPopupMenu();
         // 取っ手をつかんだときはスクロールしない（一部だけ見えている帯が、つかんだ瞬間にカーソルの下から逃げるため）
         owner.clickHeader(position, ! onGrip);
+        if (e.mods.isPopupMenu())
+        {
+            if (owner.onHeaderMenu)
+                owner.onHeaderMenu(stage, index);
+            return;
+        }
         if (onGrip)
         {
             owner.beginStripDrag(position, getY() + e.y);   // 帯は中身（content）の子なので、getY() を足すと中身の座標

@@ -55,6 +55,7 @@ public:
     // Linked の組の数（2 以上なら見出しに鎖の印と数を出す。D-073）。設定しなければ印を出さない
     std::function<int(const PreStep&)> linkCountOf;
 
+    std::function<void(PreStage, int)> onHeaderMenu;   // 帯の見出しを右クリックした（選んだあと）
     std::function<void(PreStage, int)> onSelect;   // 帯の見出しをクリックした
     std::function<void(PreStage, int)> onEdited;    // 帯のつまみ・棒で、その段のその番号の処理の設定を変えた
     std::function<void()> onToggled;                // 帯の電源で処理のオンオフを変えた（帯は作り直したあと）

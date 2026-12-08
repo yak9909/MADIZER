@@ -1243,3 +1243,72 @@ TEST_CASE("paste linked after A/B links only the pasted step when the source is 
     REQUIRE(slice.size() == 1);
     REQUIRE(slice.step(0).link == 0);
 }
+
+namespace
+{
+// メニューの項目の番号と、押せるかどうか
+std::map<int, bool> menuItems(const juce::PopupMenu& menu)
+{
+    std::map<int, bool> items;
+    for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+        if (it.getItem().itemID != 0)
+            items[it.getItem().itemID] = it.getItem().isEnabled;
+    return items;
+}
+} // namespace
+
+TEST_CASE("the step menu greys out what cannot be done")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    const auto id = [](StepMenuItem item) { return (int) item; };
+
+    auto empty = menuItems(page.stepMenu(PreStage::source, 0));
+    REQUIRE(empty.at(id(StepMenuItem::copy)));
+    REQUIRE(empty.at(id(StepMenuItem::duplicate)));
+    REQUIRE(empty.at(id(StepMenuItem::duplicateLinked)));
+    REQUIRE_FALSE(empty.at(id(StepMenuItem::paste)));
+    REQUIRE_FALSE(empty.at(id(StepMenuItem::pasteLinked)));
+    REQUIRE_FALSE(empty.at(id(StepMenuItem::pasteToAllSlices)));
+    REQUIRE_FALSE(empty.at(id(StepMenuItem::pasteLinkedToAllSlices)));
+    REQUIRE(empty.count(id(StepMenuItem::makeUnique)) == 0);
+    REQUIRE_FALSE(empty.at(id(StepMenuItem::moveUp)));
+    REQUIRE(empty.at(id(StepMenuItem::moveDown)));
+
+    page.copyStep(PreStage::source, 1);   // DC Remove
+    REQUIRE_FALSE(menuItems(page.stepMenu(PreStage::slice, 0)).at(id(StepMenuItem::paste)));
+    REQUIRE(menuItems(page.stepMenu(PreStage::source, 0)).at(id(StepMenuItem::paste)));
+
+    page.duplicateStep(PreStage::slice, 0, true);
+    REQUIRE(menuItems(page.stepMenu(PreStage::slice, 0)).count(id(StepMenuItem::makeUnique)) == 1);
+}
+
+TEST_CASE("running the step menu performs the operation")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    auto& source = chainOf(editor, "source-chain");
+    page.runStepMenu(PreStage::source, 0, (int) StepMenuItem::duplicate);
+    REQUIRE(source.size() == 3);
+    page.runStepMenu(PreStage::source, 2, (int) StepMenuItem::moveUp);
+    REQUIRE(source.step(1).op == PreOp::dcRemove);
+    page.runStepMenu(PreStage::source, 1, (int) StepMenuItem::remove);
+    REQUIRE(source.size() == 2);
+    REQUIRE(source.step(1).op == PreOp::normalize);
+    page.runStepMenu(PreStage::source, 0, (int) StepMenuItem::copy);
+    page.runStepMenu(PreStage::slice, 0, (int) StepMenuItem::pasteLinked);
+    auto& slice = chainOf(editor, "slice-chain");
+    REQUIRE(slice.size() == 2);
+    REQUIRE(slice.step(1).link == source.step(0).link);
+    REQUIRE(slice.step(1).link != 0);
+    page.runStepMenu(PreStage::slice, 1, (int) StepMenuItem::makeUnique);
+    REQUIRE(slice.step(1).link == 0);
+}

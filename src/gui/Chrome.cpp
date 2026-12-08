@@ -416,6 +416,16 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
         updateAnalysis();
     };
     const auto countLinks = [this](const PreStep& step) { return prelinks::linkCount(allChains(), step.link); };
+    // 右クリックのメニュー（行も帯の見出しも同じ中身。設計書 §4.2）
+    sourcePanel.onRowMenu = [this](int index) {
+        showStepMenu(PreStage::source, index, sourcePanel);
+        return true;
+    };
+    slicePanel.onRowMenu = [this](int index) {
+        showStepMenu(PreStage::slice, index, slicePanel);
+        return true;
+    };
+    process.onHeaderMenu = [this](PreStage stage, int index) { showStepMenu(stage, index, process); };
     sourcePanel.linkCountOf = countLinks;
     slicePanel.linkCountOf = countLinks;
     process.linkCountOf = countLinks;
@@ -543,6 +553,61 @@ void PrePage::makeUnique(PreStage stage, int index)
         return;
     chain->step(index).link = 0;
     linksChanged();
+}
+
+juce::PopupMenu PrePage::stepMenu(PreStage stage, int index)
+{
+    auto* chain = chainFor(stage);
+    const int count = chain != nullptr ? chain->size() : 0;
+    const bool valid = index >= 0 && index < count;
+    const auto id = [](StepMenuItem item) { return (int) item; };
+    juce::PopupMenu menu;
+    menu.addItem(id(StepMenuItem::copy), "Copy", valid);
+    menu.addItem(id(StepMenuItem::paste), "Paste", canPaste(stage));
+    menu.addItem(id(StepMenuItem::pasteLinked), "Paste Linked", canPaste(stage));
+    menu.addItem(id(StepMenuItem::duplicate), "Duplicate", valid);
+    menu.addItem(id(StepMenuItem::duplicateLinked), "Duplicate Linked", valid);
+    menu.addSeparator();
+    menu.addItem(id(StepMenuItem::pasteToAllSlices), "Paste to All Slices", canPasteToAllSlices());
+    menu.addItem(id(StepMenuItem::pasteLinkedToAllSlices), "Paste Linked to All Slices", canPasteToAllSlices());
+    if (valid && chain->step(index).link != 0)
+    {
+        menu.addSeparator();
+        menu.addItem(id(StepMenuItem::makeUnique), "Make Unique");
+    }
+    menu.addSeparator();
+    menu.addItem(id(StepMenuItem::remove), "Remove", valid);
+    menu.addItem(id(StepMenuItem::moveUp), "Move up", valid && index > 0);
+    menu.addItem(id(StepMenuItem::moveDown), "Move down", valid && index < count - 1);
+    return menu;
+}
+
+void PrePage::runStepMenu(PreStage stage, int index, int result)
+{
+    auto& panel = panelFor(stage);
+    switch ((StepMenuItem) result)
+    {
+        case StepMenuItem::copy:                   copyStep(stage, index); break;
+        case StepMenuItem::paste:                  pasteStep(stage, index, false); break;
+        case StepMenuItem::pasteLinked:            pasteStep(stage, index, true); break;
+        case StepMenuItem::duplicate:              duplicateStep(stage, index, false); break;
+        case StepMenuItem::duplicateLinked:        duplicateStep(stage, index, true); break;
+        case StepMenuItem::pasteToAllSlices:       pasteToAllSlices(false); break;
+        case StepMenuItem::pasteLinkedToAllSlices: pasteToAllSlices(true); break;
+        case StepMenuItem::makeUnique:             makeUnique(stage, index); break;
+        case StepMenuItem::remove:                 panel.removeStep(index); break;
+        case StepMenuItem::moveUp:                 panel.moveStep(index, index - 1); break;
+        case StepMenuItem::moveDown:               panel.moveStep(index, index + 2); break;
+    }
+}
+
+void PrePage::showStepMenu(PreStage stage, int index, juce::Component& target)
+{
+    stepMenu(stage, index).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target),
+                                         [safe = juce::Component::SafePointer<PrePage>(this), stage, index](int result) {
+                                             if (safe != nullptr && result > 0)
+                                                 safe->runStepMenu(stage, index, result);
+                                         });
 }
 
 juce::String PrePage::sliceTitle() const

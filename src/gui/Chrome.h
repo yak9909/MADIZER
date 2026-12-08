@@ -108,6 +108,13 @@ private:
     SequencePanel sequence;
 };
 
+// PRE の処理の右クリックのメニューの項目（CHAIN の行と PROCESS の帯の見出しで同じ。設計書 §4.2）
+enum class StepMenuItem
+{
+    copy = 1, paste, pasteLinked, duplicate, duplicateLinked, pasteToAllSlices, pasteLinkedToAllSlices, makeUnique,
+    remove, moveUp, moveDown
+};
+
 // PRE ページ（案 A。設計書：docs/superpowers/specs/2026-12-08-pre-page-design.md、2026-12-08-pre-stack-design.md）
 // 左に素材単位のチェーン、右にリージョン単位のチェーン、中央の上に処理の設定を全部並べる PROCESS、下に解析。
 // スライスの区切りと選択は MAIN の SampleModel を共有する
@@ -135,6 +142,11 @@ public:
     void pasteToAllSlices(bool linked);                            // すべてのスライスの末尾へ
     void makeUnique(PreStage stage, int index);
     const PreClipboard& getClipboard() const { return clipboard; }
+
+    // 右クリックのメニュー。できない項目は灰色、Make Unique は Linked のときだけ
+    juce::PopupMenu stepMenu(PreStage stage, int index);
+    void runStepMenu(PreStage stage, int index, int result);
+    void showStepMenu(PreStage stage, int index, juce::Component& target);
 
 private:
     PreChain* chainFor(PreStage stage);

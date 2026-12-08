@@ -178,7 +178,7 @@ void ChainPanel::showRowMenu(int index)
     menu.addItem(1, "Remove");
     menu.addItem(2, "Move up", index > 0);
     menu.addItem(3, "Move down", index < size() - 1);
-    menu.showMenuAsync(juce::PopupMenu::Options(),
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
                        [safe = juce::Component::SafePointer<ChainPanel>(this), index](int result) {
                            if (safe == nullptr)
                                return;
@@ -271,7 +271,10 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e)
         if (onSelect)
             onSelect(i);
         if (e.mods.isPopupMenu())
-            showRowMenu(i);
+        {
+            if (! (onRowMenu && onRowMenu(i)))
+                showRowMenu(i);
+        }
         else if (gripBounds(i).contains(e.getPosition()))
             dragFrom = i;
         return;
