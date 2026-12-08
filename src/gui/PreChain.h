@@ -1,0 +1,122 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+#include <algorithm>
+#include <vector>
+
+// PRE ページの事前処理のチェーン（03、06。見本：docs/superpowers/specs/2026-12-08-pre-page-design.md）。
+// 素材単位（SOURCE）とリージョン単位（SLICE）の 2 段（D-046）。音は処理しない見本のモデル。
+namespace madizer::gui
+{
+enum class PreStage { source, slice };
+
+enum class PreOp { normalize, reverse, dcRemove, fade, pitchFlatten, harmonicEq, harmonicMorph, breath };
+
+inline juce::String preOpName(PreOp op)
+{
+    switch (op)
+    {
+        case PreOp::normalize:     return "Normalize";
+        case PreOp::reverse:       return "Reverse";
+        case PreOp::dcRemove:      return "DC Remove";
+        case PreOp::fade:          return "Fade";
+        case PreOp::pitchFlatten:  return "Pitch Flatten";
+        case PreOp::harmonicEq:    return "Harmonic EQ";
+        case PreOp::harmonicMorph: return "Harmonic Morph";
+        case PreOp::breath:        return "Breath";
+    }
+    return {};
+}
+
+// 段ごとに置ける処理（設計書の並び順）。Pitch Flatten はリージョンの代表ピッチに寄せるので SLICE だけ、
+// DC Remove は素材全体の処理なので SOURCE だけ
+inline std::vector<PreOp> allowedOps(PreStage stage)
+{
+    if (stage == PreStage::source)
+        return { PreOp::normalize, PreOp::reverse, PreOp::dcRemove, PreOp::fade,
+                 PreOp::harmonicEq, PreOp::harmonicMorph, PreOp::breath };
+    return { PreOp::pitchFlatten, PreOp::normalize, PreOp::reverse, PreOp::fade,
+             PreOp::harmonicEq, PreOp::harmonicMorph, PreOp::breath };
+}
+
+struct PreStep
+{
+    PreOp op = PreOp::normalize;
+    bool enabled = true;
+    juce::var params;   // 処理ごとの設定（PreProcess.h の toVar の形）
+};
+
+class PreChain
+{
+public:
+    // 置けない処理なら false。足したら末尾に入る
+    bool add(PreOp op, PreStage stage)
+    {
+        const auto ops = allowedOps(stage);
+        if (std::find(ops.begin(), ops.end(), op) == ops.end())
+            return false;
+        steps.push_back({ op, true, {} });
+        return true;
+    }
+
+    void remove(int index)
+    {
+        if (isValid(index))
+            steps.erase(steps.begin() + index);
+    }
+
+    // to は 0〜size-1 に押さえる
+    void move(int from, int to)
+    {
+        if (! isValid(from))
+            return;
+        to = juce::jlimit(0, size() - 1, to);
+        auto s = steps[(size_t) from];
+        steps.erase(steps.begin() + from);
+        steps.insert(steps.begin() + to, std::move(s));
+    }
+
+    void setEnabled(int index, bool on)
+    {
+        if (isValid(index))
+            steps[(size_t) index].enabled = on;
+    }
+
+    int size() const { return (int) steps.size(); }
+    const PreStep& step(int i) const { return steps[(size_t) i]; }
+    PreStep& step(int i) { return steps[(size_t) i]; }
+
+    juce::var toVar() const
+    {
+        juce::Array<juce::var> list;
+        for (auto& s : steps)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty("op", (int) s.op);
+            o->setProperty("on", s.enabled);
+            o->setProperty("params", s.params);
+            list.add(juce::var(o));
+        }
+        return list;
+    }
+
+    void fromVar(const juce::var& v)
+    {
+        steps.clear();
+        if (auto* list = v.getArray())
+            for (auto& item : *list)
+            {
+                const int op = (int) item["op"];
+                if (op < 0 || op > (int) PreOp::breath)
+                    continue;
+                steps.push_back({ (PreOp) op, (bool) item["on"], item["params"] });
+            }
+    }
+
+private:
+    bool isValid(int i) const { return i >= 0 && i < size(); }
+
+    std::vector<PreStep> steps;
+};
+} // namespace madizer::gui
