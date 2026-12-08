@@ -114,10 +114,15 @@ void loadValues(juce::Component& c, const juce::Array<juce::var>& values, int& i
 }
 } // namespace
 
+std::array<juce::Component*, 4> MadizerAudioProcessorEditor::abRoots()
+{
+    return { &header, &mainPage, &prePage, &bottom };
+}
+
 juce::var MadizerAudioProcessorEditor::captureState()
 {
     juce::Array<juce::var> holders, values;
-    for (juce::Component* root : { (juce::Component*) &header, (juce::Component*) &mainPage, (juce::Component*) &bottom })
+    for (auto* root : abRoots())
         collectState(*root, holders, values);
     auto* o = new juce::DynamicObject();
     o->setProperty("holders", holders);
@@ -133,11 +138,12 @@ void MadizerAudioProcessorEditor::applyState(const juce::var& state)
     if (holders == nullptr || values == nullptr)
         return;
     // 先に部品の中の状態を戻し（スライスの数などが決まる）、そのあとで部品の値を戻す
+    // PRE は MAIN のあと：分け直しの回数を MAIN の区切りと合わせて戻してから、スライスのチェーンを戻す
     int index = 0;
-    for (juce::Component* root : { (juce::Component*) &header, (juce::Component*) &mainPage, (juce::Component*) &bottom })
+    for (auto* root : abRoots())
         loadHolders(*root, *holders, index);
     index = 0;
-    for (juce::Component* root : { (juce::Component*) &header, (juce::Component*) &mainPage, (juce::Component*) &bottom })
+    for (auto* root : abRoots())
         loadValues(*root, *values, index);
     modulationHub.matrix.fromVar(state["modulation"]);
     modulationHub.changed();

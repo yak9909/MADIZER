@@ -58,6 +58,10 @@ TEST_CASE("measure painting and A/B switching", "[.][bench]")
     };
     paintSoft();
     std::cout << "whole window paint (software): " << averageMs(5, paintSoft) << " ms\n";
+    editor.showPage(1);
+    paintSoft();
+    std::cout << "whole window paint (software, PRE): " << averageMs(5, paintSoft) << " ms\n";
+    editor.showPage(0);
     std::cout << "env area paint (software): " << averageMs(5, [&] {
         juce::Graphics g(softImage);
         g.reduceClipRegion(editor.getLocalArea(findById(editor, "env")->getParentComponent(), findById(editor, "env")->getBounds()));
@@ -160,6 +164,14 @@ TEST_CASE("measure painting and A/B switching", "[.][bench]")
         auto* wave = findById(editor, "waveform");
         frameMs("waveform", [&] { wave->repaint(); });
         frameMs("whole window", [&] { editor.repaint(); });
+
+        // PRE ページを開いた状態（倍音の棒とピッチの曲線を描く。2026-12-08 の PRE の見本）
+        editor.showPage(1);
+        frameMs("whole window (PRE)", [&] { editor.repaint(); });
+        auto* analysis = findById(editor, "pre-analysis");
+        frameMs("pre analysis", [&] { analysis->repaint(); });
+        editor.showPage(0);
+
         int abSlot = 0;
         frameMs("A/B switch every turn", [&] { editor.switchAb(abSlot = 1 - abSlot); });
 

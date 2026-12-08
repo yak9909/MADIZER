@@ -1,6 +1,9 @@
 #pragma once
 
 #include "gui/MainPanels.h"
+#include "gui/PrePanels.h"
+
+#include <map>
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -87,6 +90,9 @@ public:
     juce::var saveState() const override;   // スライスの区切りと設定（A/B）
     void loadState(const juce::var& state) override;
 
+    SampleModel& getModel() { return model; }   // PRE ページと共有する
+    void refreshSelection();                    // ほかのページで選ぶスライスを変えたあと
+
 private:
     void selectSlice(int index);
 
@@ -98,5 +104,37 @@ private:
     EnvPanel env;
     LfoPanel lfo;
     SequencePanel sequence;
+};
+
+// PRE ページ（案 A。設計書：docs/superpowers/specs/2026-12-08-pre-page-design.md）
+// 左に素材単位のチェーン、右にリージョン単位のチェーン、中央の上に選んだ処理の設定、下に解析。
+// スライスの区切りと選択は MAIN の SampleModel を共有する
+class PrePage : public juce::Component, public StateHolder
+{
+public:
+    PrePage(SampleModel& model, std::function<void()> onSliceChanged);
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void visibilityChanged() override;
+    juce::var saveState() const override;   // チェーン（SOURCE とスライスごと。A/B）
+    void loadState(const juce::var& state) override;
+
+    void stepSlice(int delta);   // SLICE CHAIN の ◀ ▶
+
+private:
+    void syncSlice();      // 選んでいるスライスのチェーンを出す。分け直していたらスライスのチェーンを消す
+    void updateEdit();     // 選んでいる処理を EDIT と ANALYSIS に出す
+    void updateAnalysis();
+
+    SampleModel& model;
+    std::function<void()> sliceChanged;
+    PreChain source;
+    std::map<int, PreChain> slices;
+    int knownGeneration = 0;
+
+    ChainPanel sourcePanel { "source-chain", "SOURCE CHAIN", PreStage::source };
+    ChainPanel slicePanel { "slice-chain", "SLICE CHAIN", PreStage::slice };
+    PreEditPanel edit;
+    AnalysisView analysis { model };
 };
 } // namespace madizer::gui

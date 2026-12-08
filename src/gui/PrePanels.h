@@ -26,7 +26,7 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
 
-    void setChain(PreChain* newChain);   // nullptr なら空の一覧
+    void setChain(PreChain* newChain);   // nullptr なら空の一覧。同じチェーンなら選択を保つ
     PreChain* getChain() const { return chain; }
     int getSelected() const { return selected; }
     void select(int index);              // -1 で選ばない。onSelect は呼ばない

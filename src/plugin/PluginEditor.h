@@ -36,6 +36,8 @@ protected:
     void dragOperationEnded(const juce::DragAndDropTarget::SourceDetails&) override;
 
 private:
+    std::array<juce::Component*, 4> abRoots();   // A/B で出し入れする部品の根（この順に集め、この順に戻す）
+
     madizer::gui::MadizerLookAndFeel lookAndFeel; // 子より先に作り、後に壊す
     madizer::gui::ModulationHub modulationHub;    // つまみより先に作り、後に壊す
     juce::MidiKeyboardState keyboardState;
@@ -43,7 +45,7 @@ private:
 
     madizer::gui::HeaderBar header { { "MAIN", "PRE", "MOD", "FX" } };
     madizer::gui::MainPage mainPage;
-    madizer::gui::PlaceholderPage prePage { "page-pre", "PRE", "Pre-process chain and harmonic operations. Layout to be decided." };
+    madizer::gui::PrePage prePage { mainPage.getModel(), [this] { mainPage.refreshSelection(); } };
     madizer::gui::PlaceholderPage modPage { "page-mod", "MOD", "Modulation matrix. Layout to be decided. Drag a source handle onto a knob to connect." };
     madizer::gui::PlaceholderPage fxPage { "page-fx", "FX", "Voice FX and master FX. Layout to be decided." };
     madizer::gui::BottomBar bottom { keyboardState };

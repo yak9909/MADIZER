@@ -308,6 +308,12 @@ void MainPage::selectSlice(int index)
     env.showSet(region.settings.envSet, index);
 }
 
+void MainPage::refreshSelection()
+{
+    selectSlice(model.getSelected());
+    waveform.refresh();
+}
+
 juce::var MainPage::saveState() const
 {
     return model.toVar();
@@ -351,5 +357,172 @@ void MainPage::resized()
     right.removeFromBottom(gap);
     slice.setBounds(right);
     sequence.setBounds(lowerRight);
+}
+
+// ---- PrePage ----
+PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
+    : model(m), sliceChanged(std::move(onSliceChanged))
+{
+    setComponentID("page-pre");
+
+    // チェーンは PrePage の saveState で A/B に入れる。部品の値として集めると、行の数（電源ボタンの数）が
+    // A と B で違うときに値の並びがずれるので、中の部品は A/B の値の集め方から外す
+    for (juce::Component* c : { (juce::Component*) &sourcePanel, (juce::Component*) &slicePanel,
+                                (juce::Component*) &edit, (juce::Component*) &analysis })
+    {
+        c->getProperties().set("ab-skip", true);
+        addAndMakeVisible(c);
+    }
+
+    // 初めの状態（見本）：SOURCE に Normalize・DC Remove、スライス 3 に Pitch Flatten
+    source.add(PreOp::normalize, PreStage::source);
+    source.add(PreOp::dcRemove, PreStage::source);
+    slices[2].add(PreOp::pitchFlatten, PreStage::slice);
+    knownGeneration = model.getSliceGeneration();
+
+    // どちらかのチェーンで処理を選ぶと、もう片方の選択を外す
+    sourcePanel.onSelect = [this](int index) {
+        if (index >= 0)
+            slicePanel.select(-1);
+        updateEdit();
+    };
+    slicePanel.onSelect = [this](int index) {
+        if (index >= 0)
+            sourcePanel.select(-1);
+        updateEdit();
+    };
+    // 足す・消す・並べ替えると、EDIT が指す処理の場所が変わるので出し直す
+    sourcePanel.onChanged = [this] { updateEdit(); };
+    slicePanel.onChanged = [this] { updateEdit(); };
+    slicePanel.onStepSlice = [this](int delta) { stepSlice(delta); };
+    edit.onEdited = [this] { updateAnalysis(); };
+
+    sourcePanel.setChain(&source);
+    syncSlice();
+    if (slicePanel.getChain() != nullptr && slicePanel.getChain()->size() > 0)
+        slicePanel.select(0);
+    updateEdit();
+}
+
+void PrePage::syncSlice()
+{
+    if (model.getSliceGeneration() != knownGeneration)
+    {
+        // 分け直した（D-024）：スライスごとのチェーンは番号が合わなくなるので消す
+        slicePanel.setChain(nullptr);
+        slices.clear();
+        knownGeneration = model.getSliceGeneration();
+    }
+    const int index = model.getSelected();
+    slicePanel.setChain(&slices[index]);
+    slicePanel.setSliceLabel(model.isWhole() ? juce::String("REGION") : "SLICE " + juce::String(index + 1));
+    updateEdit();
+}
+
+void PrePage::stepSlice(int delta)
+{
+    const int before = model.getSelected();
+    model.select(before + delta);
+    if (model.getSelected() == before)
+        return;
+    syncSlice();
+    if (sliceChanged)
+        sliceChanged();
+}
+
+void PrePage::updateEdit()
+{
+    PreStep* step = nullptr;
+    if (const int i = sourcePanel.getSelected(); i >= 0 && i < source.size())
+        step = &source.step(i);
+    else if (auto* chain = slicePanel.getChain(); chain != nullptr)
+        if (const int k = slicePanel.getSelected(); k >= 0 && k < chain->size())
+            step = &chain->step(k);
+    edit.showStep(step);
+    updateAnalysis();
+}
+
+void PrePage::updateAnalysis()
+{
+    const auto* step = edit.getShownStep();
+    if (step != nullptr && step->op == PreOp::pitchFlatten)
+    {
+        pitchflatten::Params params;
+        params.fromVar(step->params);
+        analysis.showFlatten(&params);
+    }
+    else
+    {
+        analysis.showFlatten(nullptr);
+    }
+
+    bool normalized = false;
+    for (int i = 0; i < source.size(); ++i)
+        normalized = normalized || (source.step(i).op == PreOp::normalize && source.step(i).enabled);
+    analysis.setNormalized(normalized);
+}
+
+void PrePage::visibilityChanged()
+{
+    if (isVisible())
+        syncSlice();
+}
+
+juce::var PrePage::saveState() const
+{
+    juce::Array<juce::var> list;
+    for (auto& [index, chain] : slices)
+    {
+        if (chain.size() == 0)
+            continue;
+        auto* item = new juce::DynamicObject();
+        item->setProperty("slice", index);
+        item->setProperty("chain", chain.toVar());
+        list.add(juce::var(item));
+    }
+    auto* o = new juce::DynamicObject();
+    o->setProperty("source", source.toVar());
+    o->setProperty("slices", list);
+    o->setProperty("generation", knownGeneration);
+    return juce::var(o);
+}
+
+void PrePage::loadState(const juce::var& state)
+{
+    if (! state.isObject())
+        return;
+    // 部品が古いチェーンを指したままにならないよう、先に外す
+    sourcePanel.setChain(nullptr);
+    slicePanel.setChain(nullptr);
+    edit.showStep(nullptr);
+
+    source.fromVar(state["source"]);
+    slices.clear();
+    if (auto* list = state["slices"].getArray())
+        for (auto& item : *list)
+            slices[(int) item["slice"]].fromVar(item["chain"]);
+    knownGeneration = (int) state["generation"];
+
+    sourcePanel.setChain(&source);
+    syncSlice();
+}
+
+void PrePage::paint(juce::Graphics& g)
+{
+    paintPanelSurfaces(g, *this);
+}
+
+void PrePage::resized()
+{
+    using namespace layout;
+    // 列の幅は MAIN と同じ（ページを切り替えても目が迷わないように）
+    auto area = getLocalBounds().reduced(margin);
+    sourcePanel.setBounds(area.removeFromLeft(leftColumn));
+    area.removeFromLeft(gap);
+    slicePanel.setBounds(area.removeFromRight(rightColumn));
+    area.removeFromRight(gap);
+    analysis.setBounds(area.removeFromBottom(lowerRow));
+    area.removeFromBottom(gap);
+    edit.setBounds(area);
 }
 } // namespace madizer::gui

@@ -68,4 +68,31 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         write("page-0-zoomed");
         waveform->setView(0.0f, 1.0f);
     }
+
+    // PRE ページ（案 A）：Pitch Flatten を選んだ初めの状態と、Harmonic EQ を足して描いた状態
+    std::function<juce::Component*(juce::Component&, const juce::String&)> findById =
+        [&](juce::Component& c, const juce::String& id) -> juce::Component* {
+        if (c.getComponentID() == id)
+            return &c;
+        for (auto* child : c.getChildren())
+            if (auto* found = findById(*child, id))
+                return found;
+        return nullptr;
+    };
+    editor.showPage(1);
+    write("page-1-flatten");
+
+    auto* sourceChain = dynamic_cast<madizer::gui::ChainPanel*>(findById(editor, "source-chain"));
+    auto* edit = dynamic_cast<madizer::gui::PreEditPanel*>(findById(editor, "pre-edit"));
+    if (sourceChain != nullptr && edit != nullptr)
+    {
+        sourceChain->addOp(madizer::gui::PreOp::harmonicEq);
+        auto& step = sourceChain->getChain()->step(sourceChain->getChain()->size() - 1);
+        madizer::gui::harmoniceq::Gains gains;
+        for (int i = 0; i < madizer::gui::harmoniceq::count; ++i)
+            gains.set(i, i < 3 ? 4.0f - 2.0f * (float) i : -3.0f * std::sqrt((float) i) + 2.0f * std::sin((float) i * 0.9f));
+        step.params = gains.toVar();
+        edit->showStep(&step);
+        write("page-1-eq");
+    }
 }

@@ -56,6 +56,7 @@ public:
     void reslice(int newMethod)
     {
         method = newMethod;
+        ++generation;
         std::vector<float> starts;
         if (method == none)
             starts = { 0.0f };
@@ -166,6 +167,9 @@ public:
     int size() const { return (int) regions.size(); }
     bool isWhole() const { return method == none; }
     int getMethod() const { return method; }
+    // 分け直した回数。PRE のスライスごとのチェーンを、分け直したら消すために使う（D-024）。
+    // A/B では区切りと一緒に出し入れする（片方で分け直しても、もう片方のチェーンは消えない）
+    int getSliceGeneration() const { return generation; }
     Region& region(int i) { return regions[(size_t) i]; }
     const Region& region(int i) const { return regions[(size_t) i]; }
     int getSelected() const { return selected; }
@@ -209,6 +213,7 @@ public:
         auto* o = new juce::DynamicObject();
         o->setProperty("method", method);
         o->setProperty("selected", selected);
+        o->setProperty("generation", generation);
         o->setProperty("regions", list);
         return juce::var(o);
     }
@@ -219,6 +224,7 @@ public:
         if (list == nullptr || list->isEmpty())
             return;
         method = (int) v["method"];
+        generation = (int) v.getProperty("generation", generation);
         regions.clear();
         for (auto& item : *list)
         {
@@ -247,5 +253,6 @@ private:
     std::vector<Region> regions;
     int method = transient;
     int selected = 2;
+    int generation = 0;
 };
 } // namespace madizer::gui

@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "gui/Layout.h"
 #include "gui/Palette.h"
 #include "gui/PrePanels.h"
 #include "plugin/PluginEditor.h"
@@ -422,6 +423,118 @@ TEST_CASE("the edit panel shows nothing after its step is cleared")
     REQUIRE(params.center == 0.8f);
     p.showStep(nullptr);
     REQUIRE(p.getShownStep() == nullptr);
+}
+
+namespace
+{
+madizer::gui::ChainPanel& chainPanel(juce::Component& editor, const juce::String& id)
+{
+    auto* panel = dynamic_cast<madizer::gui::ChainPanel*>(findById(editor, id));
+    REQUIRE(panel != nullptr);
+    return *panel;
+}
+
+int chainSize(juce::Component& editor, const juce::String& id)
+{
+    auto* chain = chainPanel(editor, id).getChain();
+    return chain != nullptr ? chain->size() : 0;
+}
+
+madizer::gui::MainPage& mainPageOf(juce::Component& editor)
+{
+    auto* page = dynamic_cast<madizer::gui::MainPage*>(findById(editor, "page-main"));
+    REQUIRE(page != nullptr);
+    return *page;
+}
+
+madizer::gui::PrePage& prePageOf(juce::Component& editor)
+{
+    auto* page = dynamic_cast<madizer::gui::PrePage*>(findById(editor, "page-pre"));
+    REQUIRE(page != nullptr);
+    return *page;
+}
+} // namespace
+
+TEST_CASE("re-slicing clears the slice chains on the PRE page")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    editor.showPage(1);
+    REQUIRE(chainSize(editor, "slice-chain") == 1);   // スライス 3 に Pitch Flatten
+    REQUIRE(chainPanel(editor, "slice-chain").getChain()->step(0).op == madizer::gui::PreOp::pitchFlatten);
+
+    editor.showPage(0);
+    mainPageOf(editor).getModel().reslice(madizer::gui::SampleModel::equal);
+    editor.showPage(1);
+    REQUIRE(chainSize(editor, "slice-chain") == 0);
+    REQUIRE(chainSize(editor, "source-chain") == 2);   // 素材単位のチェーンは残る
+}
+
+TEST_CASE("A/B switches the PRE chains too")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+
+    editor.switchAb(1);
+    chainPanel(editor, "source-chain").addOp(madizer::gui::PreOp::reverse);
+    REQUIRE(chainSize(editor, "source-chain") == 3);
+    editor.switchAb(0);
+    REQUIRE(chainSize(editor, "source-chain") == 2);
+    editor.switchAb(1);
+    REQUIRE(chainSize(editor, "source-chain") == 3);
+}
+
+TEST_CASE("A/B does not drop the slice chains of the other slot after re-slicing in one")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    editor.switchAb(1);
+    mainPageOf(editor).getModel().reslice(madizer::gui::SampleModel::equal);
+    editor.showPage(1);
+    REQUIRE(chainSize(editor, "slice-chain") == 0);
+    editor.switchAb(0);   // A は分け直していないので、スライス 3 の Pitch Flatten が残る
+    REQUIRE(chainSize(editor, "slice-chain") == 1);
+}
+
+TEST_CASE("stepping the slice on the PRE page changes the slice selected on MAIN")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+
+    prePageOf(editor).stepSlice(+1);
+    REQUIRE(mainPageOf(editor).getModel().getSelected() == 3);
+    REQUIRE(chainSize(editor, "slice-chain") == 0);
+    prePageOf(editor).stepSlice(-1);
+    REQUIRE(chainSize(editor, "slice-chain") == 1);
+}
+
+TEST_CASE("PRE page panels use MAIN's columns and multiples of 8")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+
+    for (auto id : { "source-chain", "slice-chain", "pre-edit", "pre-analysis" })
+    {
+        const auto r = boundsInEditor(editor, *findById(editor, id));
+        INFO(id << " " << r.toString());
+        REQUIRE(r.getX() % 8 == 0);
+        REQUIRE(r.getY() % 8 == 0);
+        REQUIRE(r.getWidth() % 8 == 0);
+        REQUIRE(r.getHeight() % 8 == 0);
+    }
+    REQUIRE(boundsInEditor(editor, *findById(editor, "source-chain")).getWidth() == madizer::gui::layout::leftColumn);
+    REQUIRE(boundsInEditor(editor, *findById(editor, "slice-chain")).getWidth() == madizer::gui::layout::rightColumn);
+    REQUIRE(boundsInEditor(editor, *findById(editor, "pre-analysis")).getHeight() == madizer::gui::layout::lowerRow);
 }
 
 TEST_CASE("the analysis view zooms like the waveform view")

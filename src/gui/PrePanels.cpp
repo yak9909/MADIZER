@@ -26,8 +26,12 @@ ChainPanel::ChainPanel(const juce::String& componentId, const juce::String& titl
 
 void ChainPanel::setChain(PreChain* newChain)
 {
+    // 同じチェーンなら選択を保つ（ページを開き直したとき）
+    if (newChain != chain)
+        selected = -1;
     chain = newChain;
-    selected = -1;
+    if (selected >= size())
+        selected = -1;
     dragFrom = dropIndex = -1;
     refreshRows();
 }
