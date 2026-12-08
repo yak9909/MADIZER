@@ -84,7 +84,7 @@ private:
     std::unique_ptr<ModRing> ring;
 };
 
-// 切り替えボタン：へこんだ溝の中で、選んでいるものだけを浮かせる（10 §3.7）
+// 切り替えボタンとタブ：平行四辺形を隙間なく並べ、選んでいるものを銀色にする（10 §3.7）
 class Segmented : public juce::Component
 {
 public:
@@ -97,6 +97,8 @@ public:
     float fontHeight = 11.5f;
 
 private:
+    float slant() const;
+    juce::Path segmentShape(int index) const;
     juce::Rectangle<float> segmentBounds(int index) const;
     juce::StringArray options;
     int selected;

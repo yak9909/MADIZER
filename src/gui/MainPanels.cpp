@@ -53,7 +53,7 @@ LayerList::LayerList() : Panel("layers", "LAYERS")
 
 juce::Rectangle<int> LayerList::rowBounds(int index) const
 {
-    return getContentBounds().withHeight(layout::row).translated(0, index * (layout::row + layout::space));
+    return getContentBounds().withHeight(layout::layerRow).translated(0, index * (layout::layerRow + layout::space));
 }
 
 void LayerList::paint(juce::Graphics& g)
@@ -61,33 +61,40 @@ void LayerList::paint(juce::Graphics& g)
     Panel::paint(g);
     for (int i = 0; i < (int) rows.size(); ++i)
     {
+        // どの行も同じ大きさの箱（reference-4 の右の FX の一覧と同じ形）。選んだ行は明るい面と縁、左端に銀色の帯
         auto row = rowBounds(i);
         const bool isSelected = i == selected;
         const auto& info = rows[(size_t) i];
+        const auto box = row.toFloat().reduced(0.5f);
+        g.setColour(isSelected ? palette::selection : palette::raised);
+        g.fillRect(box);
+        g.setColour(isSelected ? palette::accent.withAlpha(0.7f) : palette::edge());
+        g.drawRect(box, 1.0f);
         if (isSelected)
-            skin::drawInset(g, row.toFloat(), 8.0f, palette::well(), 0.5f);
-        else
-            skin::drawRaised(g, row.toFloat().reduced(2.0f), 8.0f, palette::raised, 0.25f);
+        {
+            g.setColour(palette::line);
+            g.fillRect(box.withWidth(2.0f));
+        }
 
-        auto numberBox = row.removeFromLeft(layout::row);
-        g.setColour(isSelected ? palette::accent.brighter(0.3f) : palette::textDim());
-        g.setFont(uiFont(13.0f, true));
+        auto numberBox = row.removeFromLeft(layout::layerRow);
+        g.setColour(isSelected ? palette::line : palette::textDim());
+        g.setFont(uiFont(12.0f, true));
         g.drawText(juce::String(i + 1), numberBox, juce::Justification::centred);
 
-        row.removeFromRight(layout::row); // 電源ボタン
-        g.setColour(info.used ? palette::text : palette::textDim());
-        g.setFont(uiFont(13.0f, isSelected));
+        row.removeFromRight(layout::layerRow); // 電源ボタン
+        g.setColour(info.used ? (isSelected ? palette::line : palette::text) : palette::textDim());
+        g.setFont(uiFont(12.0f, isSelected));
         g.drawText(info.name, row, juce::Justification::centredLeft);
         g.setColour(palette::textDim());
-        g.setFont(uiFont(10.5f));
-        g.drawText(info.detail, row.withTrimmedRight(layout::space), juce::Justification::centredRight);
+        g.setFont(uiFont(10.0f));
+        g.drawText(info.detail.toUpperCase(), row, juce::Justification::centredRight);
     }
 }
 
 void LayerList::resized()
 {
     for (int i = 0; i < (int) powerButtons.size(); ++i)
-        powerButtons[(size_t) i]->setBounds(rowBounds(i).removeFromRight(layout::row));
+        powerButtons[(size_t) i]->setBounds(rowBounds(i).removeFromRight(layout::layerRow).withSizeKeepingCentre(layout::row, layout::row));
 }
 
 void LayerList::mouseDown(const juce::MouseEvent& e)
@@ -105,10 +112,8 @@ void LayerList::mouseDown(const juce::MouseEvent& e)
 // ---- LayerPanel ----
 LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
 {
-    setupCaption(playbackLabel, "PLAYBACK");
-    setupCaption(formantLabel, "FORMANT");
     setupCombo(playback, { "Resample", "PSOLA", "Resynth", "Wavetable" }, 1);
-    setupCombo(formantMode, { "Pre", "Post" }, 1);
+    formantStage.fontHeight = 10.5f;
     oct = std::make_unique<Knob>("OCT", -4.0, 4.0, 0.0);
     sem = std::make_unique<Knob>("SEM", -12.0, 12.0, 0.0);
     fin = std::make_unique<Knob>("FIN", -100.0, 100.0, 0.0);
@@ -121,20 +126,19 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     detune = std::make_unique<Knob>("DET", 0.0, 100.0, 20.0, " %");
     spread = std::make_unique<Knob>("SPREAD", 0.0, 100.0, 50.0, " %");
     randomStart = std::make_unique<Knob>("RAND", 0.0, 100.0, 0.0, " %");   // 再生開始位置のばらつき（05 §3.8）
-    setupCaption(unisonLabel, "UNISON");
 
     // 再生方式ごとのつまみ（05 §3.6・§3.7）。リサンプル再生は速さがピッチで決まるので、つまみを持たない
     speed = std::make_unique<Knob>("SPEED", 0.0, 400.0, 100.0, " %");
     scan = std::make_unique<Knob>("SCAN", 0.0, 100.0, 0.0, " %");
     frame = std::make_unique<Knob>("FRAME", 0.0, 100.0, 0.0, " %");
-    methodNote.setText("Loop is set per slice (SLICE)", juce::dontSendNotification);
+    methodNote.setText("Loop is set\nper slice (SLICE)", juce::dontSendNotification);
     methodNote.setFont(uiFont(10.5f));
     methodNote.setColour(juce::Label::textColourId, palette::textDim());
-    methodNote.setJustificationType(juce::Justification::centredLeft);
+    methodNote.setJustificationType(juce::Justification::centred);
+    methodNote.setBorderSize({ 0, 0, 0, 0 });
     playback.onChange = [this] { showMethodKnobs(); };
 
-    for (juce::Component* c : { (juce::Component*) &playbackLabel, (juce::Component*) &playback, (juce::Component*) &methodNote,
-                                (juce::Component*) &formantLabel, (juce::Component*) &formantMode, (juce::Component*) &unisonLabel })
+    for (juce::Component* c : { (juce::Component*) &playback, (juce::Component*) &formantStage, (juce::Component*) &methodNote })
         addAndMakeVisible(c);
     for (auto* k : { speed.get(), scan.get(), frame.get(), oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(),
                      vol.get(), pan.get(), unison.get(), detune.get(), spread.get(), randomStart.get() })
@@ -169,30 +173,76 @@ void LayerPanel::showLayer(int index, const juce::String& name)
 void LayerPanel::resized()
 {
     using namespace layout;
+    headings.clear();
     auto area = getContentBounds();
-    placeLabelled(area.removeFromTop(row), playbackLabel, playback, 88);
+    const int sectionGap = 2 * space;   // 段と段の間（見出しの横線があるので、部品どうしの間より広く）
+
+    // つまみを 56 px の列に置く（列の番号で指定する。空いた列は空けたまま）
+    const auto placeInColumns = [](juce::Rectangle<int> rowArea, std::initializer_list<std::pair<Knob*, int>> knobs) {
+        for (auto [k, col] : knobs)
+            k->setBounds(rowArea.getX() + col * layerColumn, rowArea.getY(), layerColumn, knobH);
+    };
+
+    // PLAYBACK：見出しの行の右に再生方式。下の段の左 2 列に方式ごとのつまみ、右 2 列にフォルマントの前段・後段
+    auto head = area.removeFromTop(row);
+    playback.setBounds(head.removeFromRight(2 * layerColumn));
+    headings.push_back({ "PLAYBACK", head.withTrimmedRight(space) });
     area.removeFromTop(space);
-    // 再生方式ごとのつまみ：見えているものだけを左から詰める
-    auto methodRow = area.removeFromTop(knobH);
+    auto playRow = area.removeFromTop(knobH);
+    int col = 0;
     for (auto* k : { speed.get(), scan.get(), frame.get() })
         if (k->isVisible())
+            placeInColumns(playRow, { { k, col++ } });
+    methodNote.setBounds(playRow.withWidth(2 * layerColumn).withTrimmedBottom(label));
+    auto stage = playRow.withTrimmedLeft(2 * layerColumn);
+    formantStage.setBounds(stage.withHeight(knobH - 2 * label).withSizeKeepingCentre(stage.getWidth() - space, row));
+    formantStageName = stage.withTrimmedTop(knobH - 2 * label).withHeight(label);
+    area.removeFromTop(sectionGap);
+
+    // PITCH
+    headings.push_back({ "PITCH", area.removeFromTop(label) });
+    area.removeFromTop(space);
+    placeInColumns(area.removeFromTop(knobH), { { oct.get(), 0 }, { sem.get(), 1 }, { fin.get(), 2 }, { crs.get(), 3 } });
+    area.removeFromTop(sectionGap);
+
+    // FORMANT と OUTPUT を左右に並べる
+    auto pair = area.removeFromTop(label);
+    headings.push_back({ "FORMANT", pair.removeFromLeft(2 * layerColumn).withTrimmedRight(space) });
+    headings.push_back({ "OUTPUT", pair });
+    area.removeFromTop(space);
+    placeInColumns(area.removeFromTop(knobH), { { keep.get(), 0 }, { shift.get(), 1 }, { vol.get(), 2 }, { pan.get(), 3 } });
+    area.removeFromTop(sectionGap);
+
+    // UNISON
+    headings.push_back({ "UNISON", area.removeFromTop(label) });
+    area.removeFromTop(space);
+    placeInColumns(area.removeFromTop(knobH), { { unison.get(), 0 }, { detune.get(), 1 }, { spread.get(), 2 }, { randomStart.get(), 3 } });
+}
+
+void LayerPanel::paint(juce::Graphics& g)
+{
+    Panel::paint(g);
+
+    // 段の見出し：文字のあとに細い横線を引いて、段を区切る
+    const auto font = uiFont(10.5f).withExtraKerningFactor(0.14f);
+    g.setFont(font);
+    for (auto& h : headings)
+    {
+        const float textWidth = juce::GlyphArrangement::getStringWidth(font, h.text);
+        g.setColour(palette::textDim());
+        g.drawText(h.text, h.area, juce::Justification::centredLeft);
+        const float x = (float) h.area.getX() + textWidth + (float) layout::space;
+        if (x < (float) h.area.getRight())
         {
-            k->setBounds(methodRow.removeFromLeft(smallKnobW));
-            methodRow.removeFromLeft(space);
+            g.setColour(palette::outline.brighter(0.3f));
+            g.drawHorizontalLine(h.area.getCentreY(), x, (float) h.area.getRight());
         }
-    methodNote.setBounds(methodRow.withSizeKeepingCentre(methodRow.getWidth(), row));
-    area.removeFromTop(pad);
-    placeKnobs(area.removeFromTop(knobH), { oct.get(), sem.get(), fin.get(), crs.get() }, smallKnobW);
-    area.removeFromTop(pad);
-    placeLabelled(area.removeFromTop(row), formantLabel, formantMode, 88);
-    area.removeFromTop(space);
-    placeKnobs(area.removeFromTop(knobH), { keep.get(), shift.get() }, smallKnobW);
-    area.removeFromTop(pad);
-    placeKnobs(area.removeFromTop(knobH), { vol.get(), pan.get() }, smallKnobW);
-    area.removeFromTop(pad);
-    unisonLabel.setBounds(area.removeFromTop(label));
-    area.removeFromTop(space);
-    placeKnobs(area.removeFromTop(knobH), { unison.get(), detune.get(), spread.get(), randomStart.get() }, smallKnobW);
+    }
+
+    // フォルマントの前段・後段の切り替えの下に、つまみの名前と同じ形で名前を書く
+    g.setColour(palette::text);
+    g.setFont(uiFont(10.5f).withExtraKerningFactor(0.12f));
+    g.drawText("STAGE", formantStageName, juce::Justification::centred);   // 下の段の見出し FORMANT と重ならない名前
 }
 
 // ---- WaveformView ----

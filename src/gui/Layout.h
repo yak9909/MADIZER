@@ -23,7 +23,10 @@ inline constexpr int bottom = 112;
 // MAIN ページ（案 1）
 inline constexpr int leftColumn = 240;
 inline constexpr int rightColumn = 264;
-inline constexpr int layersPanel = titleBar + 4 * row + 3 * space + pad;   // 160
+inline constexpr int layerRow = 32;   // LAYERS の 1 行（24 では窮屈だった。2026-12-08）
+// 中身は見出しの行の下に space を空けて始まる（Panel::getContentBounds）。以前はこの space を数えておらず、最後の行が下の縁に食い込んでいた
+inline constexpr int layersPanel = titleBar + space + 4 * layerRow + 3 * space + pad;   // 200
+inline constexpr int layerColumn = 56;     // LAYER の欄のつまみの列（224 = 56 × 4。どの段も同じ列にそろえる）
 inline constexpr int lowerRow = 296;
 inline constexpr int envPanel = 336;   // ENV の欄の幅。残りの幅に LFO を置く（10 §3.5.1）
 inline constexpr int ruler = 16;

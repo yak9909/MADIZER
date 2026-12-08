@@ -33,18 +33,29 @@ private:
 };
 
 // LAYER：選んでいるレイヤーの再生方式と方式ごとのつまみ、ピッチ、フォルマント、音量・パン、ユニゾン
+// 段ごとに「見出しの文字＋細い横線」で区切り、つまみは 56 px の 4 列にそろえる（10 §3.5.2）
 class LayerPanel : public Panel
 {
 public:
     LayerPanel();
+    void paint(juce::Graphics& g) override;
     void resized() override;
     void showLayer(int index, const juce::String& name);
 
 private:
     void showMethodKnobs();   // 再生方式に合うつまみだけを出す（05 §3.6・§3.7）
 
-    juce::ComboBox playback, formantMode;
-    juce::Label playbackLabel, formantLabel, unisonLabel, methodNote;
+    struct Heading
+    {
+        juce::String text;
+        juce::Rectangle<int> area;   // 文字と横線を描く範囲（右に部品があるときは、その手前まで）
+    };
+    std::vector<Heading> headings;
+    juce::Rectangle<int> formantStageName;   // 前段・後段の切り替えの下の名前
+
+    juce::ComboBox playback;
+    Segmented formantStage { { "PRE", "POST" }, 1 };   // フォルマントを再生方式の前でかけるか後でかけるか（D-019）
+    juce::Label methodNote;
     std::unique_ptr<Knob> speed, scan, frame;   // 再生方式ごと：PSOLA・再合成の速さ、再合成の位置、波形テーブルのフレーム
     std::unique_ptr<Knob> oct, sem, fin, crs, keep, shift, vol, pan, unison, detune, spread, randomStart;
 };

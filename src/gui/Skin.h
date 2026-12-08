@@ -19,9 +19,6 @@ void drawInset(juce::Graphics& g, juce::Rectangle<float> area, float radius, juc
 juce::Path panelShape(juce::Rectangle<float> area);
 void drawPanel(juce::Graphics& g, juce::Rectangle<float> area);
 
-// 選んでいるタブ：銀色の平行四辺形
-void drawSelectedTab(juce::Graphics& g, juce::Rectangle<float> area);
-
 // 光る線：太く薄い線を下に重ねて光って見せる（ぼかしは使わない）
 void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width = 1.6f);
 } // namespace madizer::gui::skin

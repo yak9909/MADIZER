@@ -469,29 +469,63 @@ Segmented::Segmented(const juce::StringArray& o, int s) : options(o), selected(s
 {
 }
 
+// 全体を 1 つの平行四辺形とみなし、項目ごとに同じ傾きの境目で切り分ける。
+// 隣どうしが斜めの辺を共有するので、選んだ項目の塗りと隣の項目の間に隙間ができない（reference-4 のタブ）。
+float Segmented::slant() const
+{
+    return juce::jmin(8.0f, (float) getHeight() * 0.35f);
+}
+
+juce::Path Segmented::segmentShape(int index) const
+{
+    const auto area = getLocalBounds().toFloat().withTrimmedBottom(1.0f);   // 下の 1 px は細い線
+    const float s = slant();
+    const float step = (area.getWidth() - s) / (float) options.size();
+    const auto top = [&](int k) { return area.getX() + s + step * (float) k; };
+    const auto bottom = [&](int k) { return area.getX() + step * (float) k; };
+    juce::Path p;
+    p.startNewSubPath(top(index), area.getY());
+    p.lineTo(top(index + 1), area.getY());
+    p.lineTo(bottom(index + 1), area.getBottom());
+    p.lineTo(bottom(index), area.getBottom());
+    p.closeSubPath();
+    return p;
+}
+
 juce::Rectangle<float> Segmented::segmentBounds(int index) const
 {
-    auto inner = getLocalBounds().toFloat();
-    const float w = inner.getWidth() / (float) options.size();
-    return inner.withX(inner.getX() + w * (float) index).withWidth(w);
+    // 文字とクリックの範囲：平行四辺形の上下の真ん中の幅
+    const auto area = getLocalBounds().toFloat();
+    const float s = slant();
+    const float step = (area.getWidth() - s) / (float) options.size();
+    return { area.getX() + s * 0.5f + step * (float) index, area.getY(), step, area.getHeight() };
 }
 
 void Segmented::paint(juce::Graphics& g)
 {
-    // reference-4 のタブ：選んでいるものだけ銀色の平行四辺形にし、文字を暗くする。ほかは文字だけ。下に細い線
+    // 選んでいるものは銀色の面に暗い文字。ほかは暗い面に薄い文字。下に細い線
     const auto area = getLocalBounds().toFloat();
     g.setColour(palette::outline.brighter(0.3f));
     g.fillRect(area.withTop(area.getBottom() - 1.0f));
 
+    g.setFont(uiFont(fontHeight).withExtraKerningFactor(0.1f));
     for (int i = 0; i < options.size(); ++i)
     {
-        const auto seg = segmentBounds(i);
         const bool on = i == selected;
+        const auto shape = segmentShape(i);
         if (on)
-            skin::drawSelectedTab(g, seg.reduced(1.0f, 1.0f));
+        {
+            g.setGradientFill(juce::ColourGradient(palette::tabSelected.brighter(0.15f), 0.0f, area.getY(),
+                                                   palette::tabSelected.darker(0.15f), 0.0f, area.getBottom(), false));
+            g.fillPath(shape);
+        }
+        else
+        {
+            g.setColour(palette::raised);
+            g.fillPath(shape);
+        }
         g.setColour(on ? palette::textOnTab() : palette::textDim());
-        g.setFont(uiFont(fontHeight).withExtraKerningFactor(0.1f));
-        g.drawText(options[i], seg.toNearestInt(), juce::Justification::centred);
+        g.drawText(options[i], segmentBounds(i).toNearestInt(), juce::Justification::centred);
     }
 }
 

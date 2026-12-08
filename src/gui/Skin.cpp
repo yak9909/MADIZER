@@ -59,20 +59,6 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area)
     g.strokePath(shape, juce::PathStrokeType(1.0f));
 }
 
-void drawSelectedTab(juce::Graphics& g, juce::Rectangle<float> area)
-{
-    const float slant = juce::jmin(8.0f, area.getHeight() * 0.35f);
-    juce::Path p;
-    p.startNewSubPath(area.getX() + slant, area.getY());
-    p.lineTo(area.getRight(), area.getY());
-    p.lineTo(area.getRight() - slant, area.getBottom());
-    p.lineTo(area.getX(), area.getBottom());
-    p.closeSubPath();
-    g.setGradientFill(juce::ColourGradient(palette::tabSelected.brighter(0.15f), 0.0f, area.getY(), palette::tabSelected.darker(0.15f),
-                                           0.0f, area.getBottom(), false));
-    g.fillPath(p);
-}
-
 void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width)
 {
     // 以前は太さを変えて 3 回描いていたが、重いので光は 1 回にした
