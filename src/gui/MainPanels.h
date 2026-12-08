@@ -21,6 +21,7 @@ public:
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseMove(const juce::MouseEvent& e) override;
+    void mouseEnter(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
     std::function<void(int)> onSelect;
     juce::String getName(int index) const { return rows[(size_t) index].name; }

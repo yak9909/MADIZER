@@ -85,6 +85,7 @@ void ChainPanel::refreshRows()
         auto b = std::make_unique<IconButton>("power", IconButton::Icon::power);
         b->setClickingTogglesState(true);
         b->setWantsKeyboardFocus(false);
+        b->addMouseListener(this, false);   // ホバーの印のため（mouseMove の注）
         auto* raw = b.get();
         b->onClick = [this, raw] {
             for (int i = 0; i < (int) powerButtons.size(); ++i)
@@ -256,6 +257,8 @@ void ChainPanel::resized()
 
 void ChainPanel::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.eventComponent != this)
+        return;   // 電源ボタンのクリック（ホバーのために通知を受け取っている）では行を選ばない
     dragFrom = dropIndex = -1;
     for (int i = 0; i < size(); ++i)
     {
@@ -275,7 +278,7 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e)
 
 void ChainPanel::mouseDrag(const juce::MouseEvent& e)
 {
-    if (dragFrom < 0 || dragFrom >= size())
+    if (e.eventComponent != this || dragFrom < 0 || dragFrom >= size())
         return;
     if (! ghost.isVisible())
     {
@@ -297,8 +300,10 @@ void ChainPanel::endDrag()
     ghost.stop();
 }
 
-void ChainPanel::mouseUp(const juce::MouseEvent&)
+void ChainPanel::mouseUp(const juce::MouseEvent& e)
 {
+    if (e.eventComponent != this)
+        return;
     const int from = dragFrom, to = dropIndex;
     endDrag();
     dragFrom = dropIndex = -1;
@@ -323,15 +328,22 @@ void ChainPanel::setHovered(int index)
     repaint();
 }
 
+// ホバー：行の中の電源ボタンのマウスの通知も受け取る（refreshRows の addMouseListener）。
+// JUCE は、電源ボタンから外へ直接出たとき、ボタンにだけ mouseExit を送るので、親だけでは印が残ってしまう
 void ChainPanel::mouseMove(const juce::MouseEvent& e)
 {
-    setHovered(rowAt(e.getPosition()));
+    setHovered(rowAt(e.getEventRelativeTo(this).getPosition()));
+}
+
+void ChainPanel::mouseEnter(const juce::MouseEvent& e)
+{
+    mouseMove(e);
 }
 
 void ChainPanel::mouseExit(const juce::MouseEvent&)
 {
-    // 行の中の電源ボタンに移ったときも mouseExit が来る。まだこの部品の上なら、その行のままにする
-    setHovered(isMouseOver(true) ? rowAt(getMouseXYRelative()) : -1);
+    // 自分から電源ボタンへ移ったときは、すぐあとにボタンの mouseEnter が来て行を求め直す
+    setHovered(-1);
 }
 
 // ---- HarmonicEqEditor ----

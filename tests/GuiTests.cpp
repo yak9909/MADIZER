@@ -866,6 +866,65 @@ TEST_CASE("chain rows and strip headers light up under the mouse")
     REQUIRE_FALSE(stack.isStripHeaderHovered(2));
 }
 
+TEST_CASE("a row's hover clears when the mouse leaves through its power button")
+{
+    // JUCE は、子（電源ボタン）から外へ直接出たとき、子にだけ mouseExit を送る。実際の窓に出し、本物のマウスの流れで確かめる
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    // JUCE はカーソルの下の窓を画面の重なりで探すので、ほかの窓の後ろに出ないよう常に最前面に出す
+    editor.setAlwaysOnTop(true);
+    editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    editor.setVisible(true);
+    editor.toFront(false);
+    auto* peer = editor.getPeer();
+    REQUIRE(peer != nullptr);
+    auto& layers = *dynamic_cast<LayerList*>(findById(editor, "layers"));
+    const auto send = [&](juce::Point<int> inLayers) {
+        peer->handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, editor.getLocalPoint(&layers, inLayers).toFloat(), {},
+                               juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                               juce::Time::currentTimeMillis());
+    };
+    const auto row = layers.rowBounds(1);
+    send(row.getCentre());
+    REQUIRE(layers.getHoveredRow() == 1);
+    const juce::Point<int> power { row.getRight() - layout::layerRow / 2, row.getCentreY() };   // 行の右の電源ボタン
+    send(power);
+    REQUIRE(layers.getHoveredRow() == 1);
+    send({ layers.getWidth() + 40, row.getCentreY() });   // 電源ボタンからそのまま外へ
+    REQUIRE(layers.getHoveredRow() == -1);
+    editor.removeFromDesktop();
+}
+
+TEST_CASE("a mostly vertical trackpad swipe still zooms")
+{
+    using namespace madizer::gui;
+    auto d = wheel(0.5f, 0.02f);   // 縦のスワイプに、少しだけ横の動きが混じる
+    const auto v = waveview::applyWheel({ 0.0f, 1.0f }, 0.5f, d, false, 1.0f / 32.0f);
+    REQUIRE(v.length < 1.0f);
+}
+
+TEST_CASE("grabbing the grip of a partly visible strip does not scroll it away")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreChain source;
+    for (int i = 0; i < 6; ++i)
+        source.add(PreOp::harmonicEq, PreStage::source);
+    ProcessStack stack;
+    stack.setBounds(0, 0, 744, 360);
+    stack.setChains(&source, nullptr, "REGION");
+    const auto view = stack.getViewport().getViewArea();
+    REQUIRE(view.intersects(stack.stripBounds(1)));
+    REQUIRE_FALSE(view.contains(stack.stripBounds(1)));   // 帯 1 は一部だけ見えている
+    auto& strip = *stack.stripComponent(1);
+    strip.mouseDown(mouseAt(strip, { layout::layerRow / 2, layout::pad + layout::row / 2 }, juce::ModifierKeys::leftButtonModifier));
+    REQUIRE(stack.getViewport().getViewPositionY() == 0);
+    REQUIRE(stack.isStripSelected(1));
+    stack.endStripDrag();
+}
+
 // ---- ホイールで拡大縮小、波形のスライスのホバー、ANALYSIS でスライスを選ぶ（§3.1、§3.2、§3.3） ----
 TEST_CASE("the mouse wheel zooms the waveform without Ctrl, and Shift + wheel scrolls it")
 {

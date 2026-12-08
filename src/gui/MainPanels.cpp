@@ -57,6 +57,7 @@ LayerList::LayerList() : Panel("layers", "LAYERS")
         powerButtons[i] = std::make_unique<IconButton>("power", IconButton::Icon::power);
         powerButtons[i]->setClickingTogglesState(true);
         powerButtons[i]->setToggleState(rows[i].used, juce::dontSendNotification);
+        powerButtons[i]->addMouseListener(this, false);   // ホバーの印のため（mouseMove の注）
         addAndMakeVisible(*powerButtons[i]);
     }
 }
@@ -99,6 +100,8 @@ void LayerList::resized()
 
 void LayerList::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.eventComponent != this)
+        return;   // 電源ボタンのクリック（ホバーのために通知を受け取っている）では行を選ばない
     for (int i = 0; i < (int) rows.size(); ++i)
         if (rowBounds(i).contains(e.getPosition()))
         {
@@ -117,15 +120,22 @@ int LayerList::rowAt(juce::Point<int> p) const
     return -1;
 }
 
+// ホバー：行の中の電源ボタンのマウスの通知も受け取る（コンストラクタの addMouseListener）。
+// JUCE は、電源ボタンから外へ直接出たとき、ボタンにだけ mouseExit を送るので、親だけでは印が残ってしまう
 void LayerList::mouseMove(const juce::MouseEvent& e)
 {
-    setHovered(rowAt(e.getPosition()));
+    setHovered(rowAt(e.getEventRelativeTo(this).getPosition()));
+}
+
+void LayerList::mouseEnter(const juce::MouseEvent& e)
+{
+    mouseMove(e);
 }
 
 void LayerList::mouseExit(const juce::MouseEvent&)
 {
-    // 行の中の電源ボタンに移ったときも mouseExit が来る。まだこの部品の上なら、その行のままにする
-    setHovered(isMouseOver(true) ? rowAt(getMouseXYRelative()) : -1);
+    // 自分から電源ボタンへ移ったときは、すぐあとにボタンの mouseEnter が来て行を求め直す
+    setHovered(-1);
 }
 
 void LayerList::setHovered(int index)

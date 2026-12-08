@@ -25,6 +25,8 @@ public:
         power.setClickingTogglesState(true);
         power.setToggleState(step.enabled, juce::dontSendNotification);
         power.onClick = [this] { owner.toggled(stage, index, power.getToggleState()); };
+        power.addMouseListener(this, false);   // ホバーの印のため（mouseMove の注）
+        reset.addMouseListener(this, false);
         addAndMakeVisible(power);
 
         if (!step.enabled)
@@ -139,12 +141,16 @@ public:
         return getLocalBounds().withTrimmedTop(layout::pad).withHeight(layout::row).withWidth(layout::layerRow);
     }
 
+    bool isHeaderPoint(juce::Point<int> p) const { return headerBounds().contains(p) || gripBounds().contains(p); }
+
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (! headerBounds().contains(e.getPosition()) && ! gripBounds().contains(e.getPosition()))
-            return;
-        owner.clickHeader(position);
-        if (gripBounds().contains(e.getPosition()) && ! e.mods.isPopupMenu())
+        if (e.eventComponent != this || ! isHeaderPoint(e.getPosition()))
+            return;   // 電源・RESET のクリック（ホバーのために通知を受け取っている）と中身では選ばない
+        const bool onGrip = gripBounds().contains(e.getPosition()) && ! e.mods.isPopupMenu();
+        // 取っ手をつかんだときはスクロールしない（一部だけ見えている帯が、つかんだ瞬間にカーソルの下から逃げるため）
+        owner.clickHeader(position, ! onGrip);
+        if (onGrip)
         {
             owner.beginStripDrag(position, getY() + e.y);   // 帯は中身（content）の子なので、getY() を足すと中身の座標
             beginDragAutoRepeat(50);   // 欄の端でマウスを止めても、自動のスクロールが続くように
@@ -153,13 +159,13 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (owner.dragStrip == position)
+        if (e.eventComponent == this && owner.dragStrip == position)
             owner.dragStripTo(getY() + e.y);
     }
 
-    void mouseUp(const juce::MouseEvent&) override
+    void mouseUp(const juce::MouseEvent& e) override
     {
-        if (owner.dragStrip != position)
+        if (e.eventComponent != this || owner.dragStrip != position)
             return;
         // 離したら並べ替える。並べ替えると帯を作り直す（この帯も消える）ので、このマウスの処理が終わってから行う
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ProcessStack>(&owner)] {
@@ -168,13 +174,12 @@ public:
         });
     }
 
-    // クリックできるのは見出しの行だけなので、ホバーの印もその上にいるときだけ
-    void mouseMove(const juce::MouseEvent& e) override { setHeaderHovered(headerBounds().contains(e.getPosition())); }
-    void mouseExit(const juce::MouseEvent&) override
-    {
-        // 見出しの行の電源ボタンに移ったときも mouseExit が来る。まだこの帯の上なら見出しの行かを見直す
-        setHeaderHovered(isMouseOver(true) && headerBounds().contains(getMouseXYRelative()));
-    }
+    // クリックできるのは見出しの行だけなので、ホバーの印もその上にいるときだけ。
+    // 見出しの行の電源・RESET のマウスの通知も受け取る（コンストラクタの addMouseListener）。JUCE は、ボタンから外へ
+    // 直接出たとき、ボタンにだけ mouseExit を送るので、帯だけでは印が残ってしまう
+    void mouseMove(const juce::MouseEvent& e) override { setHeaderHovered(isHeaderPoint(e.getEventRelativeTo(this).getPosition())); }
+    void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
+    void mouseExit(const juce::MouseEvent&) override { setHeaderHovered(false); }   // ボタンへ移ったときは、すぐあとに mouseEnter が来る
 
     void setHeaderHovered(bool shouldBeHovered)
     {
@@ -324,7 +329,7 @@ void ProcessStack::layoutStrips()
     content.repaint();
 }
 
-void ProcessStack::setSelected(PreStage stage, int index)
+void ProcessStack::setSelected(PreStage stage, int index, bool scrollIntoView)
 {
     selectedStage = stage;
     selectedIndex = index;
@@ -342,17 +347,17 @@ void ProcessStack::setSelected(PreStage stage, int index)
         return;
     }
     // 見えていなければ、帯の上端が見える位置までスクロールする
-    if (!viewport.getViewArea().contains(chosen->getBounds()))
+    if (scrollIntoView && !viewport.getViewArea().contains(chosen->getBounds()))
         viewport.setViewPosition(0, chosen->getY());
 }
 
-void ProcessStack::clickHeader(int strip)
+void ProcessStack::clickHeader(int strip, bool scrollIntoView)
 {
     if (strip < 0 || strip >= stripCount())
         return;
     const auto stage = strips[(size_t) strip]->stage;
     const int index = strips[(size_t) strip]->index;
-    setSelected(stage, index);
+    setSelected(stage, index, scrollIntoView);
     if (onSelect)
         onSelect(stage, index);
 }

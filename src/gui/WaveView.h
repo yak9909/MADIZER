@@ -22,13 +22,15 @@ inline View clamp(View v, float minLength)
 }
 
 // ホイール：縦に回すとマウスの位置（frac：欄の中の 0〜1）を中心に拡大縮小する。
-// Shift ＋ホイールか、タッチパッドの横の動き（deltaX）なら、長さを変えずに左右に送る
+// Shift ＋ホイールか、タッチパッドの横の動き（deltaX）なら、長さを変えずに左右に送る。
+// タッチパッドの縦のスワイプにも少しだけ横の動きが混じるので、横の動きが縦より大きいときだけ横と見なす
 inline View applyWheel(View v, float frac, const juce::MouseWheelDetails& wheel, bool shift, float minLength)
 {
     frac = juce::jlimit(0.0f, 1.0f, frac);
-    if (wheel.deltaX != 0.0f || shift)
+    const bool sideways = std::abs(wheel.deltaX) > std::abs(wheel.deltaY);
+    if (sideways || shift)
     {
-        const float delta = wheel.deltaX != 0.0f ? wheel.deltaX : wheel.deltaY;
+        const float delta = sideways ? wheel.deltaX : wheel.deltaY;
         v.start -= delta * v.length;
         return clamp(v, minLength);
     }

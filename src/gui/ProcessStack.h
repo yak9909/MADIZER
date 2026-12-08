@@ -26,7 +26,8 @@ public:
     // 同じチェーンのまま帯を作り直す（足す・消す・並べ替え・オンオフのあと）。帯は PreStep を指すので、
     // チェーンを変えたら、帯に触る前に必ず呼ぶ
     void rebuild();
-    void setSelected(PreStage stage, int index);   // -1 で選ばない。選んだ帯を見える位置までスクロールする。onSelect は呼ばない
+    // -1 で選ばない。scrollIntoView なら選んだ帯を見える位置までスクロールする。onSelect は呼ばない
+    void setSelected(PreStage stage, int index, bool scrollIntoView = true);
 
     int stripCount() const { return (int) strips.size(); }
     PreStage stripStage(int strip) const;
@@ -36,7 +37,7 @@ public:
     juce::Rectangle<int> stripBounds(int strip) const;   // スクロールする中身の座標
     juce::Component* stripComponent(int strip) const;
     juce::Viewport& getViewport() { return viewport; }
-    void clickHeader(int strip);   // 帯の見出しの行をクリックしたのと同じ
+    void clickHeader(int strip, bool scrollIntoView = true);   // 帯の見出しの行をクリックしたのと同じ（取っ手のときはスクロールしない）
     // 帯の処理のオンオフを変えて、すぐに作り直す（帯の電源ボタンからは、クリックの中で自分を消さないよう後に回す）
     void toggleStrip(int strip, bool enabled);
     static int stripHeight(const PreStep& step);
