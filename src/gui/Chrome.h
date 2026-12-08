@@ -148,6 +148,15 @@ public:
     void runStepMenu(PreStage stage, int index, int result);
     void showStepMenu(PreStage stage, int index, juce::Component& target);
 
+    // ---- キー（D-072）：処理を選んでいる間だけ Ctrl+C・Ctrl+V・Ctrl+Shift+V・Ctrl+D・Esc を受け取る ----
+    void takeKeys();
+    void releaseKeys();
+    bool isTakingKeys() const { return takingKeys; }
+    // CHAIN の欄と PROCESS の帯の見出しの外を押したら返す（窓のどこを押しても、全体のマウスの通知から呼ぶ）
+    void releaseKeysIfOutside(const juce::MouseEvent& e);
+    bool keyPressed(const juce::KeyPress& key) override;
+    ~PrePage() override;
+
 private:
     PreChain* chainFor(PreStage stage);
     ChainPanel& panelFor(PreStage stage) { return stage == PreStage::source ? sourcePanel : slicePanel; }
@@ -164,6 +173,15 @@ private:
     std::map<int, PreChain> slices;
     int knownGeneration = 0;
     PreClipboard clipboard;
+    bool takingKeys = false;
+
+    struct KeyRelease : juce::MouseListener
+    {
+        explicit KeyRelease(PrePage& p) : page(p) {}
+        void mouseDown(const juce::MouseEvent& e) override { page.releaseKeysIfOutside(e); }
+        PrePage& page;
+    };
+    KeyRelease keyRelease { *this };
 
     ChainPanel sourcePanel { "source-chain", "SOURCE CHAIN", PreStage::source };
     ChainPanel slicePanel { "slice-chain", "SLICE CHAIN", PreStage::slice };

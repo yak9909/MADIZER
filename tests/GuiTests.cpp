@@ -1312,3 +1312,73 @@ TEST_CASE("running the step menu performs the operation")
     page.runStepMenu(PreStage::slice, 1, (int) StepMenuItem::makeUnique);
     REQUIRE(slice.step(1).link == 0);
 }
+
+TEST_CASE("selecting a process takes the PRE keys, and other keys are left for the host")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    auto& panel = chainPanel(editor, "source-chain");
+    REQUIRE_FALSE(page.isTakingKeys());
+    panel.select(0);
+    panel.onSelect(0);
+    REQUIRE(page.isTakingKeys());
+    REQUIRE(page.getWantsKeyboardFocus());
+
+    const auto ctrl = juce::ModifierKeys::ctrlModifier;
+    REQUIRE(page.keyPressed(juce::KeyPress('d', ctrl, 0)));
+    REQUIRE(chainOf(editor, "source-chain").size() == 3);
+    REQUIRE_FALSE(page.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
+    REQUIRE_FALSE(page.keyPressed(juce::KeyPress('z', ctrl, 0)));
+
+    REQUIRE(page.keyPressed(juce::KeyPress('c', ctrl, 0)));
+    REQUIRE(page.keyPressed(juce::KeyPress('v', juce::ModifierKeys(ctrl | juce::ModifierKeys::shiftModifier), 0)));
+    auto& source = chainOf(editor, "source-chain");
+    REQUIRE(source.size() == 4);
+    const int pasted = panel.getSelected();
+    REQUIRE(source.step(pasted).link != 0);
+    REQUIRE(page.keyPressed(juce::KeyPress('v', ctrl, 0)));
+    REQUIRE(source.size() == 5);
+    REQUIRE(source.step(panel.getSelected()).link == 0);
+}
+
+TEST_CASE("the PRE keys are given back on Escape, on leaving the page and on a click elsewhere")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+
+    page.takeKeys();
+    REQUIRE(page.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+    REQUIRE_FALSE(page.isTakingKeys());
+    REQUIRE_FALSE(page.getWantsKeyboardFocus());
+
+    page.takeKeys();
+    editor.showPage(0);
+    REQUIRE_FALSE(page.isTakingKeys());
+    editor.showPage(1);
+
+    auto& panel = chainPanel(editor, "source-chain");
+    page.takeKeys();
+    page.releaseKeysIfOutside(mouseAt(panel, panel.rowBounds(0).getCentre()));
+    REQUIRE(page.isTakingKeys());
+    page.releaseKeysIfOutside(mouseAt(editor, { 4, 4 }));
+    REQUIRE_FALSE(page.isTakingKeys());
+
+    // PROCESS：帯の見出しでは保ち、中身（つまみ）では返す
+    auto& stack = page.getProcessStack();
+    auto* strip = stack.stripComponent(2);   // スライスの Pitch Flatten
+    page.takeKeys();
+    page.releaseKeysIfOutside(mouseAt(*strip, { strip->getWidth() / 2, layout::pad + layout::row / 2 }));
+    REQUIRE(page.isTakingKeys());
+    auto* knob = findChildOfType<Knob>(*strip);
+    REQUIRE(knob != nullptr);
+    page.releaseKeysIfOutside(mouseAt(*knob, knob->getLocalBounds().getCentre()));
+    REQUIRE_FALSE(page.isTakingKeys());
+}

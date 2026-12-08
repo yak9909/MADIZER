@@ -37,6 +37,8 @@ public:
     juce::Rectangle<int> stripBounds(int strip) const;   // スクロールする中身の座標
     juce::Component* stripComponent(int strip) const;
     juce::Viewport& getViewport() { return viewport; }
+    // e の部品が帯（かその子の電源・RESET）で、位置が見出しの行の中か（キーを保つ所。D-072）
+    bool isOnHeader(const juce::MouseEvent& e) const;
     void clickHeader(int strip, bool scrollIntoView = true);   // 帯の見出しの行をクリックしたのと同じ（取っ手のときはスクロールしない）
     // 帯の処理のオンオフを変えて、すぐに作り直す（帯の電源ボタンからは、クリックの中で自分を消さないよう後に回す）
     void toggleStrip(int strip, bool enabled);

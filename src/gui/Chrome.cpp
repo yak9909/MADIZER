@@ -381,20 +381,30 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
     knownGeneration = model.getSliceGeneration();
 
     // どちらかのチェーンで処理を選ぶと、もう片方の選択を外し、PROCESS のその帯に印を付ける
+    // 処理を選んだらキーを取り、選択が外れたら返す（D-072）
     sourcePanel.onSelect = [this](int index) {
         if (index >= 0)
             slicePanel.select(-1);
         process.setSelected(PreStage::source, index);
+        if (index >= 0)
+            takeKeys();
+        else if (slicePanel.getSelected() < 0)
+            releaseKeys();
     };
     slicePanel.onSelect = [this](int index) {
         if (index >= 0)
             sourcePanel.select(-1);
         process.setSelected(PreStage::slice, index);
+        if (index >= 0)
+            takeKeys();
+        else if (sourcePanel.getSelected() < 0)
+            releaseKeys();
     };
     // PROCESS の帯の見出しをクリック：その段の一覧の行を選ぶ
     process.onSelect = [this](PreStage stage, int index) {
         (stage == PreStage::source ? sourcePanel : slicePanel).select(index);
         (stage == PreStage::source ? slicePanel : sourcePanel).select(-1);
+        takeKeys();
     };
     // 足す・消す・並べ替え・オンオフのあとは、帯が古いステップを指すので作り直す
     // 足した処理には uid を振り、消して相手が 1 つになった組は外す
@@ -610,6 +620,68 @@ void PrePage::showStepMenu(PreStage stage, int index, juce::Component& target)
                                          });
 }
 
+// ---- キー（D-072。D-016 の例外） ----
+PrePage::~PrePage()
+{
+    juce::Desktop::getInstance().removeGlobalMouseListener(&keyRelease);
+}
+
+void PrePage::takeKeys()
+{
+    setWantsKeyboardFocus(true);
+    if (isShowing())
+        grabKeyboardFocus();
+    if (! takingKeys)
+        juce::Desktop::getInstance().addGlobalMouseListener(&keyRelease);
+    takingKeys = true;
+}
+
+void PrePage::releaseKeys()
+{
+    if (! takingKeys)
+        return;
+    takingKeys = false;
+    juce::Desktop::getInstance().removeGlobalMouseListener(&keyRelease);
+    if (hasKeyboardFocus(true))
+        giveAwayKeyboardFocus();
+    setWantsKeyboardFocus(false);
+}
+
+void PrePage::releaseKeysIfOutside(const juce::MouseEvent& e)
+{
+    auto* c = e.eventComponent;
+    const auto within = [c](juce::Component& area) { return c == &area || area.isParentOf(c); };
+    if (c != nullptr && (within(sourcePanel) || within(slicePanel) || process.isOnHeader(e)))
+        return;
+    releaseKeys();
+}
+
+bool PrePage::keyPressed(const juce::KeyPress& key)
+{
+    if (! takingKeys)
+        return false;
+    if (key == juce::KeyPress::escapeKey)
+    {
+        releaseKeys();
+        return true;
+    }
+    const bool fromSource = sourcePanel.getSelected() >= 0;
+    const auto stage = fromSource ? PreStage::source : PreStage::slice;
+    const int index = panelFor(stage).getSelected();
+    const auto command = juce::ModifierKeys::commandModifier;
+    if (key == juce::KeyPress('c', command, 0))
+        copyStep(stage, index);
+    else if (key == juce::KeyPress('v', command, 0))
+        pasteStep(stage, index, false);
+    else if (key == juce::KeyPress('v', juce::ModifierKeys(command | juce::ModifierKeys::shiftModifier), 0))
+        pasteStep(stage, index, true);
+    else if (key == juce::KeyPress('d', command, 0))
+        duplicateStep(stage, index, false);
+    else
+        return false;   // ほかのキーは DAW に渡す
+    return true;
+}
+
 juce::String PrePage::sliceTitle() const
 {
     return model.isWhole() ? juce::String("REGION") : "SLICE " + juce::String(model.getSelected() + 1);
@@ -691,6 +763,8 @@ void PrePage::visibilityChanged()
 {
     if (isVisible())
         syncSlice();
+    else
+        releaseKeys();   // ほかのページへ移ったら DAW に返す
 }
 
 juce::var PrePage::saveState() const

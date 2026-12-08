@@ -383,6 +383,17 @@ void ProcessStack::setSelected(PreStage stage, int index, bool scrollIntoView)
         viewport.setViewPosition(0, chosen->getY());
 }
 
+bool ProcessStack::isOnHeader(const juce::MouseEvent& e) const
+{
+    for (auto& s : strips)
+        if (e.eventComponent == s.get() || s->isParentOf(e.eventComponent))
+        {
+            // 中身のつまみ・棒は見出しの行の外にあるので、位置だけで決まる
+            return s->isHeaderPoint(e.getEventRelativeTo(s.get()).getPosition());
+        }
+    return false;
+}
+
 void ProcessStack::clickHeader(int strip, bool scrollIntoView)
 {
     if (strip < 0 || strip >= stripCount())
