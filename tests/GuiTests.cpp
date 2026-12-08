@@ -708,6 +708,78 @@ TEST_CASE("turning a process off in its strip folds the strip and updates the ch
     stack.toggleStrip(2, false);
     REQUIRE_FALSE(chainPanel(editor, "slice-chain").getChain()->step(0).enabled);
     REQUIRE(stack.stripComponent(2)->getHeight() == 40);
+
+    // 一覧の行の電源も消えた表示になる
+    madizer::gui::IconButton* listPower = nullptr;
+    for (auto* child : chainPanel(editor, "slice-chain").getChildren())
+        if (auto* b = dynamic_cast<madizer::gui::IconButton*>(child); b != nullptr && b->getName() == "power")
+        {
+            listPower = b;
+            break;
+        }
+    REQUIRE(listPower != nullptr);
+    REQUIRE_FALSE(listPower->getToggleState());
+}
+
+TEST_CASE("the mouse wheel over a strip knob scrolls the panel, not the knob")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    auto* knob = findChildOfType<madizer::gui::Knob>(*stack.stripComponent(2));
+    REQUIRE(knob != nullptr);
+    REQUIRE_FALSE(knob->getSlider().isScrollWheelEnabled());
+}
+
+TEST_CASE("strips follow the current slice chain after A/B, re-slicing and stepping the slice")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+
+    // CENTER をこの値にして、今のスライスのチェーンに入ったかを見る
+    auto setCenterAndCheck = [&](double percent) {
+        auto* knob = findChildOfType<madizer::gui::Knob>(*stack.stripComponent(stack.stripCount() - 1));
+        REQUIRE(knob != nullptr);
+        knob->getSlider().setValue(percent, juce::sendNotificationSync);
+        madizer::gui::pitchflatten::Params p;
+        p.fromVar(chainPanel(editor, "slice-chain").getChain()->step(0).params);
+        REQUIRE(p.center == Catch::Approx(percent / 100.0));
+    };
+
+    SECTION("A/B")
+    {
+        editor.switchAb(1);
+        REQUIRE(stack.stripCount() == 3);
+        setCenterAndCheck(30.0);
+        editor.switchAb(0);
+        REQUIRE(stack.stripCount() == 3);
+        setCenterAndCheck(40.0);
+    }
+    SECTION("re-slicing")
+    {
+        mainPageOf(editor).getModel().reslice(madizer::gui::SampleModel::equal);
+        editor.showPage(0);
+        editor.showPage(1);
+        REQUIRE(stack.stripCount() == 2);   // スライスのチェーンは消えた
+        chainPanel(editor, "slice-chain").addOp(madizer::gui::PreOp::pitchFlatten);
+        REQUIRE(stack.stripCount() == 3);
+        setCenterAndCheck(50.0);
+    }
+    SECTION("stepping the slice")
+    {
+        prePageOf(editor).stepSlice(+1);
+        REQUIRE(stack.stripCount() == 2);
+        chainPanel(editor, "slice-chain").addOp(madizer::gui::PreOp::pitchFlatten);
+        setCenterAndCheck(60.0);
+        prePageOf(editor).stepSlice(-1);
+        REQUIRE(stack.stripCount() == 3);
+        setCenterAndCheck(70.0);
+    }
 }
 
 TEST_CASE("analysis draws the slice's pitch flatten without a selection")

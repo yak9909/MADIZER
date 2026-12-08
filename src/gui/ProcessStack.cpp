@@ -37,6 +37,8 @@ public:
             for (auto* k : { center.get(), drift.get() })
             {
                 k->onChange = [this] { storeFlatten(); };
+                // スクロールする欄の中なので、ホイールはつまみではなく欄のスクロールに渡す
+                k->getSlider().setScrollWheelEnabled(false);
                 addAndMakeVisible(*k);   // 事前処理はモジュレーションできない（マスター R-1）。setModTarget は付けない
             }
         }
