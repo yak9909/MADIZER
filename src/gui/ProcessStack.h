@@ -41,9 +41,18 @@ public:
     void toggleStrip(int strip, bool enabled);
     static int stripHeight(const PreStep& step);
 
+    // 並べ替えのドラッグ（帯の取っ手 ≡ から。y は中身の座標）。同じ段の中だけで動かす。
+    // endStripDrag はすぐに onMove を呼ぶ。帯のマウスからは、帯を消さないよう後に回して呼ぶ
+    void beginStripDrag(int strip, int contentY);
+    void dragStripTo(int contentY);
+    void endStripDrag();
+    int getDropIndex() const { return dropIndex; }   // 段の中の差し込む位置（0〜段の数）。ドラッグしていなければ -1
+    const DragGhost& getGhost() const { return ghost; }
+
     std::function<void(PreStage, int)> onSelect;   // 帯の見出しをクリックした
     std::function<void()> onEdited;                 // 帯のつまみ・棒で設定を変えた
     std::function<void()> onToggled;                // 帯の電源で処理のオンオフを変えた（帯は作り直したあと）
+    std::function<void(PreStage, int from, int insertIndex)> onMove;   // 帯を並べ替えた（ChainPanel::moveStep と同じ引数）
 
 private:
     class Strip;
@@ -60,6 +69,8 @@ private:
     void layoutStrips();
     void toggled(PreStage stage, int index, bool enabled);
     void edited();
+    void cancelStripDrag();
+    std::vector<int> stageStrips(PreStage stage) const;   // その段の帯の番号（上から順）
 
     PreChain* source = nullptr;
     PreChain* slice = nullptr;
@@ -70,5 +81,7 @@ private:
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> headings;   // 段の見出し（中身の座標）
     PreStage selectedStage = PreStage::source;
     int selectedIndex = -1;
+    int dragStrip = -1, dropIndex = -1;   // ドラッグしている帯と、段の中の差し込む位置
+    DragGhost ghost;
 };
 } // namespace madizer::gui

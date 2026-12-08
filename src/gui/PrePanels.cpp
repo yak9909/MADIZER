@@ -33,6 +33,7 @@ void ChainPanel::setChain(PreChain* newChain)
     chain = newChain;
     if (selected >= size())
         selected = -1;
+    endDrag();   // ドラッグの途中で差し替わったら、ドラッグはやめる
     dragFrom = dropIndex = -1;
     refreshRows();
 }
@@ -206,6 +207,10 @@ void ChainPanel::paint(juce::Graphics& g)
         auto row = rowBounds(i);
         const bool isSelected = i == selected;
         const auto& step = chain->step(i);
+        // ドラッグ中は元の行を薄くして、どこから動かしたかを残す（写しはカーソルについて動く）
+        const bool fading = i == dragFrom && ghost.isVisible();
+        if (fading)
+            g.beginTransparencyLayer(DragGhost::sourceOpacity);
         skin::drawListRow(g, row, isSelected, i == hovered);
 
         // 並べ替えの取っ手（≡）
@@ -218,6 +223,8 @@ void ChainPanel::paint(juce::Graphics& g)
         g.setColour(! step.enabled ? palette::textDim() : (isSelected ? palette::line : palette::text));
         g.setFont(uiFont(12.0f, isSelected));
         g.drawText(preOpName(step.op), row, juce::Justification::centredLeft, true);
+        if (fading)
+            g.endTransparencyLayer();
     }
 
     // ドラッグ中：差し込む位置の横線
@@ -268,15 +275,32 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e)
 
 void ChainPanel::mouseDrag(const juce::MouseEvent& e)
 {
-    if (dragFrom < 0)
+    if (dragFrom < 0 || dragFrom >= size())
         return;
+    if (! ghost.isVisible())
+    {
+        // 動かし始め：行（電源ボタンも含む）の絵を写しにする。絵は今の見た目のまま撮る
+        const auto row = rowBounds(dragFrom);
+        ghost.start(*this, createComponentSnapshot(row, true), row, e.getMouseDownY());
+        if (dragFrom < (int) powerButtons.size())
+            powerButtons[(size_t) dragFrom]->setAlpha(DragGhost::sourceOpacity);
+    }
+    ghost.follow(e.y);
     dropIndex = insertIndexAt(e.getPosition().y);
     repaint();
+}
+
+void ChainPanel::endDrag()
+{
+    if (dragFrom >= 0 && dragFrom < (int) powerButtons.size())
+        powerButtons[(size_t) dragFrom]->setAlpha(1.0f);
+    ghost.stop();
 }
 
 void ChainPanel::mouseUp(const juce::MouseEvent&)
 {
     const int from = dragFrom, to = dropIndex;
+    endDrag();
     dragFrom = dropIndex = -1;
     if (from >= 0 && to >= 0)
         moveStep(from, to);

@@ -935,3 +935,70 @@ TEST_CASE("the analysis view zooms with the wheel, lights the slice under the mo
     analysis.mouseDown(mouseAt(analysis, p, juce::ModifierKeys::leftButtonModifier));
     REQUIRE_FALSE(clicked);
 }
+
+// ---- ドラッグの半透明の写しと PROCESS の並べ替え（§3.4、§3.5） ----
+TEST_CASE("dragging a chain row shows a see-through copy that follows the mouse")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& chain = chainPanel(editor, "source-chain");
+    const auto grip = chain.rowBounds(0).withWidth(layout::layerRow).getCentre();
+    chain.mouseDown(mouseAt(chain, grip, juce::ModifierKeys::leftButtonModifier));
+    const auto to = grip.translated(0, layout::layerRow + layout::space + 20);
+    chain.mouseDrag(mouseAt(chain, to, juce::ModifierKeys::leftButtonModifier, grip));
+    REQUIRE(chain.getGhost().isVisible());
+    REQUIRE(chain.getGhost().getY() == chain.rowBounds(0).getY() + (to.y - grip.y));
+    chain.mouseUp(mouseAt(chain, to, {}, grip));
+    REQUIRE_FALSE(chain.getGhost().isVisible());
+    REQUIRE(chain.getChain()->step(0).op == PreOp::dcRemove);   // Normalize が下へ
+}
+
+TEST_CASE("dragging a strip by its grip reorders its own chain only")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    // 帯 0（Normalize）を帯 1（DC Remove）の下へ
+    stack.beginStripDrag(0, stack.stripBounds(0).getY() + 10);
+    REQUIRE(stack.getGhost().isVisible());
+    stack.dragStripTo(stack.stripBounds(1).getBottom() - 2);
+    REQUIRE(stack.getDropIndex() == 2);
+    REQUIRE(stack.getGhost().getY() == stack.stripBounds(1).getBottom() - 2 - 10);
+    stack.endStripDrag();
+    REQUIRE_FALSE(stack.getGhost().isVisible());
+    REQUIRE(chainPanel(editor, "source-chain").getChain()->step(0).op == PreOp::dcRemove);
+    REQUIRE(stack.stripStage(1) == PreStage::source);
+
+    // スライスの段の上で離しても、SOURCE の端に入る
+    stack.beginStripDrag(0, stack.stripBounds(0).getY() + 10);
+    stack.dragStripTo(stack.stripBounds(2).getBottom() - 2);
+    REQUIRE(stack.getDropIndex() == 2);
+    stack.endStripDrag();
+    REQUIRE(chainPanel(editor, "source-chain").getChain()->step(0).op == PreOp::normalize);
+    REQUIRE(chainPanel(editor, "slice-chain").getChain()->size() == 1);
+}
+
+TEST_CASE("a strip drag is dropped when the strips are rebuilt mid-drag")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    bool moved = false;
+    stack.onMove = [&](PreStage, int, int) { moved = true; };
+    stack.beginStripDrag(0, stack.stripBounds(0).getY() + 10);
+    stack.dragStripTo(stack.stripBounds(1).getBottom() - 2);
+    stack.rebuild();
+    REQUIRE_FALSE(stack.getGhost().isVisible());
+    REQUIRE(stack.getDropIndex() == -1);
+    stack.endStripDrag();
+    REQUIRE_FALSE(moved);
+}

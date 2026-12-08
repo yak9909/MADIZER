@@ -402,6 +402,10 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
     slicePanel.onStepSlice = [this](int delta) { stepSlice(delta); };
     analysis.onSliceClicked = [this](int index) { selectSlice(index); };
     process.onEdited = [this] { updateAnalysis(); };
+    // PROCESS の帯の並べ替え：その段の一覧で並べ替える（選択も処理を追いかけ、帯は作り直される）
+    process.onMove = [this](PreStage stage, int from, int insertIndex) {
+        (stage == PreStage::source ? sourcePanel : slicePanel).moveStep(from, insertIndex);
+    };
     process.onToggled = [this] {
         // 帯の電源で変えたオンオフを、一覧の電源の表示にも出す（同じチェーンを渡すと行を描き直して選択を保つ）
         sourcePanel.setChain(&source);

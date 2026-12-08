@@ -603,6 +603,44 @@ void Segmented::setSelected(int index, bool notify)
         onChange(selected);
 }
 
+// ---- DragGhost ----
+DragGhost::DragGhost()
+{
+    setInterceptsMouseClicks(false, false);
+    setWantsKeyboardFocus(false);
+    setMouseClickGrabsKeyboardFocus(false);
+    setVisible(false);
+}
+
+void DragGhost::paint(juce::Graphics& g)
+{
+    g.setOpacity(opacity);
+    g.drawImageAt(image, 0, 0);
+}
+
+void DragGhost::start(juce::Component& parent, juce::Image newImage, juce::Rectangle<int> from, int grabY)
+{
+    if (getParentComponent() != &parent)
+        parent.addChildComponent(this);
+    image = std::move(newImage);
+    grabOffset = grabY - from.getY();
+    setBounds(from);
+    toFront(false);
+    setVisible(true);
+    repaint();
+}
+
+void DragGhost::follow(int mouseY)
+{
+    setTopLeftPosition(getX(), mouseY - grabOffset);
+}
+
+void DragGhost::stop()
+{
+    setVisible(false);
+    image = {};
+}
+
 // ---- IconButton ----
 IconButton::IconButton(const juce::String& name, Icon i) : juce::Button(name), icon(i)
 {

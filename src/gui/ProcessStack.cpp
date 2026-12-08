@@ -78,8 +78,14 @@ public:
     {
         skin::drawListRow(g, getLocalBounds(), selected, headerHovered);
 
+        // 並べ替えの取っ手（≡）：CHAIN の行と同じ描き方
+        const auto grip = gripBounds().toFloat().withSizeKeepingCentre(12.0f, 9.0f);
+        g.setColour(selected ? palette::line : palette::textDim());
+        for (int k = 0; k < 3; ++k)
+            g.fillRect(grip.getX(), grip.getY() + (float) k * 4.0f, grip.getWidth(), 1.0f);
+
         auto header = headerBounds();
-        header.removeFromLeft(layout::space);
+        header.removeFromLeft(gripBounds().getWidth());
         header.removeFromRight(layout::row + layout::space);   // 電源
         if (reset.isVisible())
             header.removeFromRight(reset.getWidth() + layout::space);
@@ -126,10 +132,39 @@ public:
         }
     }
 
+    // 見出しの行の左の取っ手。ここをつかむと並べ替えのドラッグ（同じ段の中だけ）
+    juce::Rectangle<int> gripBounds() const
+    {
+        return getLocalBounds().withHeight(layout::pad + layout::row).withWidth(layout::layerRow);
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (headerBounds().contains(e.getPosition()))
-            owner.clickHeader(position);
+        if (! headerBounds().contains(e.getPosition()) && ! gripBounds().contains(e.getPosition()))
+            return;
+        owner.clickHeader(position);
+        if (gripBounds().contains(e.getPosition()) && ! e.mods.isPopupMenu())
+        {
+            owner.beginStripDrag(position, getY() + e.y);   // 帯は中身（content）の子なので、getY() を足すと中身の座標
+            beginDragAutoRepeat(50);   // 欄の端でマウスを止めても、自動のスクロールが続くように
+        }
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (owner.dragStrip == position)
+            owner.dragStripTo(getY() + e.y);
+    }
+
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (owner.dragStrip != position)
+            return;
+        // 離したら並べ替える。並べ替えると帯を作り直す（この帯も消える）ので、このマウスの処理が終わってから行う
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ProcessStack>(&owner)] {
+            if (safe != nullptr)
+                safe->endStripDrag();
+        });
     }
 
     // クリックできるのは見出しの行だけなので、ホバーの印もその上にいるときだけ
@@ -181,6 +216,20 @@ void ProcessStack::Content::paint(juce::Graphics& g)
 {
     for (auto& [text, area] : owner.headings)
         skin::drawSectionHeading(g, text, area);
+
+    // 並べ替えのドラッグ中：差し込む位置の横線（CHAIN と同じ）
+    if (owner.dragStrip >= 0 && owner.dropIndex >= 0)
+    {
+        const auto list = owner.stageStrips(owner.strips[(size_t) owner.dragStrip]->stage);
+        if (! list.empty())
+        {
+            const int y = owner.dropIndex < (int) list.size()
+                              ? owner.strips[(size_t) list[(size_t) owner.dropIndex]]->getY() - layout::space / 2
+                              : owner.strips[(size_t) list.back()]->getBottom() + layout::space / 2;
+            g.setColour(palette::line);
+            g.fillRect(0, y - 1, getWidth(), 2);
+        }
+    }
     if (owner.strips.empty())
     {
         g.setColour(palette::textDim());
@@ -218,6 +267,8 @@ void ProcessStack::setChains(PreChain* newSource, PreChain* newSlice, const juce
 
 void ProcessStack::rebuild()
 {
+    // ドラッグの途中で作り直したら、ドラッグはやめる（動かす帯がなくなる）
+    cancelStripDrag();
     // 古い帯は古い PreStep を指しているので、先にすべて消す
     strips.clear();
     for (auto [chain, stage] : { std::pair { source, PreStage::source }, { slice, PreStage::slice } })
@@ -337,6 +388,69 @@ void ProcessStack::edited()
 {
     if (onEdited)
         onEdited();
+}
+
+std::vector<int> ProcessStack::stageStrips(PreStage stage) const
+{
+    std::vector<int> list;
+    for (int i = 0; i < stripCount(); ++i)
+        if (strips[(size_t) i]->stage == stage)
+            list.push_back(i);
+    return list;
+}
+
+void ProcessStack::beginStripDrag(int strip, int contentY)
+{
+    if (strip < 0 || strip >= stripCount())
+        return;
+    cancelStripDrag();
+    dragStrip = strip;
+    auto& s = *strips[(size_t) strip];
+    ghost.start(content, s.createComponentSnapshot(s.getLocalBounds(), true), s.getBounds(), contentY);
+    s.setAlpha(DragGhost::sourceOpacity);   // 元の帯は薄くして、どこから動かしたかを残す
+}
+
+void ProcessStack::dragStripTo(int contentY)
+{
+    if (dragStrip < 0)
+        return;
+    // 差し込む位置：同じ段の帯の真ん中の高さで決める。段の外は段の端に寄せる（段をまたいでは動かせない）
+    const auto list = stageStrips(strips[(size_t) dragStrip]->stage);
+    dropIndex = (int) list.size();
+    for (int k = 0; k < (int) list.size(); ++k)
+        if (contentY < strips[(size_t) list[(size_t) k]]->getBounds().getCentreY())
+        {
+            dropIndex = k;
+            break;
+        }
+    ghost.follow(contentY);
+    // カーソルが欄の上下の端に近いときは欄をスクロールする
+    viewport.autoScroll(viewport.getWidth() / 2, contentY - viewport.getViewPositionY(), layout::row, layout::space);
+    content.repaint();
+}
+
+void ProcessStack::endStripDrag()
+{
+    if (dragStrip < 0 || dropIndex < 0)
+    {
+        cancelStripDrag();
+        return;
+    }
+    const auto stage = strips[(size_t) dragStrip]->stage;
+    const int from = strips[(size_t) dragStrip]->index;
+    const int to = dropIndex;
+    cancelStripDrag();
+    if (onMove)
+        onMove(stage, from, to);
+}
+
+void ProcessStack::cancelStripDrag()
+{
+    if (dragStrip >= 0 && dragStrip < stripCount())
+        strips[(size_t) dragStrip]->setAlpha(1.0f);
+    dragStrip = dropIndex = -1;
+    ghost.stop();
+    content.repaint();
 }
 
 PreStage ProcessStack::stripStage(int strip) const

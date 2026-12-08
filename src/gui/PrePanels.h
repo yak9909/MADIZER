@@ -28,6 +28,7 @@ public:
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
     int getHoveredRow() const { return hovered; }   // カーソルの下の行（なければ -1）
+    const DragGhost& getGhost() const { return ghost; }   // 並べ替えのドラッグ中の、行の半透明の写し
 
     void setChain(PreChain* newChain);   // nullptr なら空の一覧。同じチェーンなら選択を保つ
     PreChain* getChain() const { return chain; }
@@ -63,7 +64,9 @@ private:
     int selected = -1;
     int hovered = -1;
     int dragFrom = -1, dropIndex = -1;
+    void endDrag();   // 写しを消し、元の行の薄さを戻す
     std::vector<std::unique_ptr<IconButton>> powerButtons;
+    DragGhost ghost;
     juce::TextButton addButton { "+ ADD" };
     IconButton prevSlice { "previous slice", IconButton::Icon::chevronLeft },
                nextSlice { "next slice", IconButton::Icon::chevronRight };

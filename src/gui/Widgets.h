@@ -123,6 +123,25 @@ private:
     Icon icon;
 };
 
+// 並べ替えのドラッグ中に、動かしている行（帯）の半透明の写しをカーソルについて上下に動かす（2026-12-09。
+// CHAIN の行と PROCESS の帯で使う）。マウスもキーボード入力も取らない
+class DragGhost : public juce::Component
+{
+public:
+    DragGhost();
+    void paint(juce::Graphics& g) override;
+    // parent の子にして、from の位置に image を出す。grabY はつかんだ所の y（parent の座標）
+    void start(juce::Component& parent, juce::Image image, juce::Rectangle<int> from, int grabY);
+    void follow(int mouseY);   // つかんだ所がカーソルの y に来るよう上下に動かす（左右は動かさない）
+    void stop();
+    static constexpr float opacity = 0.6f;   // 写しの不透明度
+    static constexpr float sourceOpacity = 0.3f;   // ドラッグ中の元の行（帯）の不透明度
+
+private:
+    juce::Image image;
+    int grabOffset = 0;
+};
+
 // 小さな見出し（PLAYBACK など）
 void setupCaption(juce::Label& label, const juce::String& text);
 
