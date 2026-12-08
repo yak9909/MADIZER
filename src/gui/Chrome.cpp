@@ -588,6 +588,39 @@ void PrePage::makeUnique(PreStage stage, int index)
     linksChanged();
 }
 
+bool PrePage::canApplyToOtherSlices(int index)
+{
+    auto* chain = slicePanel.getChain();
+    return chain != nullptr && index >= 0 && index < chain->size() && model.size() > 1;
+}
+
+void PrePage::applyToOtherSlices(int index, bool linked)
+{
+    if (model.getSliceGeneration() != knownGeneration)
+        syncSlice();   // 分け直したあとなら、先に古いスライスのチェーンを消す（選んでいた処理もなくなる）
+    if (! canApplyToOtherSlices(index))
+        return;
+    const int current = model.getSelected();
+    auto& original = slicePanel.getChain()->step(index);
+    if (linked && original.link == 0)
+        original.link = prelinks::newLink(allChains());
+    auto copy = original;
+    copy.uid = 0;
+    copy.link = linked ? original.link : 0;
+    for (int i = 0; i < model.size(); ++i)
+    {
+        if (i == current)
+            continue;
+        auto& chain = slices[i];
+        bool hasMember = false;
+        for (int k = 0; k < chain.size() && linked; ++k)
+            hasMember = hasMember || chain.step(k).link == copy.link;
+        if (! hasMember)
+            chain.insert(chain.size(), copy);
+    }
+    linksChanged();
+}
+
 juce::PopupMenu PrePage::stepMenu(PreStage stage, int index)
 {
     auto* chain = chainFor(stage);
@@ -595,6 +628,14 @@ juce::PopupMenu PrePage::stepMenu(PreStage stage, int index)
     const bool valid = index >= 0 && index < count;
     const auto id = [](StepMenuItem item) { return (int) item; };
     juce::PopupMenu menu;
+    if (stage == PreStage::slice)
+    {
+        // よく使う方（Linked）を先頭に（2026-12-09 朝の要望「選択中の SLICE の FX をほかの SLICE にも」）
+        const bool canApply = canApplyToOtherSlices(index);
+        menu.addItem(id(StepMenuItem::applyLinkedToOtherSlices), "Apply Linked to Other Slices", canApply);
+        menu.addItem(id(StepMenuItem::applyToOtherSlices), "Apply to Other Slices", canApply);
+        menu.addSeparator();
+    }
     menu.addItem(id(StepMenuItem::copy), "Copy", valid);
     menu.addItem(id(StepMenuItem::paste), "Paste", canPaste(stage));
     menu.addItem(id(StepMenuItem::pasteLinked), "Paste Linked", canPaste(stage));
@@ -631,6 +672,8 @@ void PrePage::runStepMenu(PreStage stage, int index, int result)
         case StepMenuItem::remove:                 panel.removeStep(index); break;
         case StepMenuItem::moveUp:                 panel.moveStep(index, index - 1); break;
         case StepMenuItem::moveDown:               panel.moveStep(index, index + 2); break;
+        case StepMenuItem::applyLinkedToOtherSlices: applyToOtherSlices(index, true); break;
+        case StepMenuItem::applyToOtherSlices:       applyToOtherSlices(index, false); break;
     }
     // メニューの項目のクリックで返ったキーを、選んでいる処理があれば取り直す（Copy のあとの Ctrl+V のため）
     if (sourcePanel.getSelected() >= 0 || slicePanel.getSelected() >= 0)

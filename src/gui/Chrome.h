@@ -112,7 +112,7 @@ private:
 enum class StepMenuItem
 {
     copy = 1, paste, pasteLinked, duplicate, duplicateLinked, pasteToAllSlices, pasteLinkedToAllSlices, makeUnique,
-    remove, moveUp, moveDown
+    remove, moveUp, moveDown, applyLinkedToOtherSlices, applyToOtherSlices
 };
 
 // PRE ページ（案 A。設計書：docs/superpowers/specs/2026-12-08-pre-page-design.md、2026-12-08-pre-stack-design.md）
@@ -141,6 +141,10 @@ public:
     void duplicateStep(PreStage stage, int index, bool linked);    // すぐ下に入れて選ぶ。クリップボードは変えない
     void pasteToAllSlices(bool linked);                            // すべてのスライスの末尾へ
     void makeUnique(PreStage stage, int index);
+    // 今のスライスの index の処理を、ほかのすべてのスライスの末尾へ（2026-12-09 朝の要望。クリップボードは使わない）。
+    // linked なら元と同じ組にし、同じ組の処理をすでに持つスライスには足さない
+    void applyToOtherSlices(int index, bool linked);
+    bool canApplyToOtherSlices(int index);
     const PreClipboard& getClipboard() const { return clipboard; }
 
     // 右クリックのメニュー。できない項目は灰色、Make Unique は Linked のときだけ

@@ -1583,3 +1583,85 @@ TEST_CASE("step menus open at the mouse, not beside the whole panel")
     REQUIRE(options.getTargetScreenArea().getWidth() <= 1);
     REQUIRE(options.getTargetScreenArea().getHeight() <= 1);
 }
+
+// ---- ほかのスライスへの適用（2026-12-09 朝の要望） ----
+TEST_CASE("apply linked to other slices adds one linked copy to every other slice")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const int current = model.getSelected();
+    REQUIRE(page.canApplyToOtherSlices(0));
+    page.applyToOtherSlices(0, true);
+    page.applyToOtherSlices(0, true);   // 2 回目は何も足さない
+    const int link = chainOf(editor, "slice-chain").step(0).link;
+    REQUIRE(link != 0);
+    REQUIRE(chainOf(editor, "slice-chain").size() == 1);   // 元のスライスには足さない
+    for (int i = 0; i < model.size(); ++i)
+    {
+        page.selectSlice(i);
+        auto& chain = chainOf(editor, "slice-chain");
+        REQUIRE(chain.size() == 1);
+        REQUIRE(chain.step(0).op == PreOp::pitchFlatten);
+        REQUIRE(chain.step(0).link == link);
+    }
+    page.selectSlice(current);
+    REQUIRE(page.getClipboard().has == false);   // クリップボードは変えない
+}
+
+TEST_CASE("apply to other slices adds independent copies")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    page.applyToOtherSlices(0, false);
+    REQUIRE(chainOf(editor, "slice-chain").step(0).link == 0);
+    page.selectSlice(0);
+    REQUIRE(chainOf(editor, "slice-chain").size() == 1);
+    REQUIRE(chainOf(editor, "slice-chain").step(0).link == 0);
+    REQUIRE(model.size() > 1);
+}
+
+TEST_CASE("apply is greyed out and does nothing without slices")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(0);
+    mainPageOf(editor).getModel().reslice(SampleModel::none);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    chainPanel(editor, "slice-chain").addOp(PreOp::pitchFlatten);
+    REQUIRE_FALSE(page.canApplyToOtherSlices(0));
+    const auto items = menuItems(page.stepMenu(PreStage::slice, 0));
+    REQUIRE_FALSE(items.at((int) StepMenuItem::applyLinkedToOtherSlices));
+    REQUIRE_FALSE(items.at((int) StepMenuItem::applyToOtherSlices));
+    page.applyToOtherSlices(0, true);
+    REQUIRE(chainOf(editor, "slice-chain").size() == 1);
+    REQUIRE(chainOf(editor, "slice-chain").step(0).link == 0);
+}
+
+TEST_CASE("the source menu has no apply items")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    const auto source = menuItems(page.stepMenu(PreStage::source, 0));
+    REQUIRE(source.count((int) StepMenuItem::applyToOtherSlices) == 0);
+    const auto slice = menuItems(page.stepMenu(PreStage::slice, 0));
+    REQUIRE(slice.at((int) StepMenuItem::applyLinkedToOtherSlices));
+    page.runStepMenu(PreStage::slice, 0, (int) StepMenuItem::applyLinkedToOtherSlices);
+    REQUIRE(chainOf(editor, "slice-chain").step(0).link != 0);
+}
