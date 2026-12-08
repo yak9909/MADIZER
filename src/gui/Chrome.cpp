@@ -400,6 +400,7 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
     sourcePanel.onChanged = [this] { updateProcess(); };
     slicePanel.onChanged = [this] { updateProcess(); };
     slicePanel.onStepSlice = [this](int delta) { stepSlice(delta); };
+    analysis.onSliceClicked = [this](int index) { selectSlice(index); };
     process.onEdited = [this] { updateAnalysis(); };
     process.onToggled = [this] {
         // 帯の電源で変えたオンオフを、一覧の電源の表示にも出す（同じチェーンを渡すと行を描き直して選択を保つ）
@@ -434,11 +435,17 @@ void PrePage::syncSlice()
 
 void PrePage::stepSlice(int delta)
 {
+    selectSlice(model.getSelected() + delta);
+}
+
+void PrePage::selectSlice(int index)
+{
     const int before = model.getSelected();
-    model.select(before + delta);
+    model.select(index);
     if (model.getSelected() == before)
         return;
     syncSlice();
+    analysis.repaint();
     if (sliceChanged)
         sliceChanged();
 }

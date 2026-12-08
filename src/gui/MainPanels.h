@@ -3,6 +3,7 @@
 #include "gui/EnvScale.h"
 #include "gui/LfoShape.h"
 #include "gui/SampleModel.h"
+#include "gui/WaveView.h"
 #include "gui/Widgets.h"
 
 #include <array>
@@ -80,13 +81,17 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
-    // Ctrl ＋ホイールで拡大縮小（マウスの位置を中心に）。ミドルクリック＋ドラッグで左右にスクロール（10 §3.5.1）
+    // ホイールで拡大縮小（マウスの位置を中心に）、Shift ＋ホイールで左右に送る（waveview::applyWheel）。
+    // ミドルクリック＋ドラッグで左右にスクロール（10 §3.5.1）
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void setLayerName(const juce::String& name);
     void setView(float start, float length);   // 表示する範囲（0〜1 の中の位置と長さ）
     float getViewStart() const { return viewStart; }
     float getViewLength() const { return viewLength; }
+    int xOf(float t) const;                     // 素材の位置 t（0〜1）の x
+    int getHoveredSlice() const { return hoveredSlice; }   // カーソルの下のスライス（なければ -1。分けないときも -1）
     static constexpr float minViewLength = 1.0f / 32.0f;   // 一番拡大したとき：全体の 1/32
     void refresh();
     std::function<void(int)> onSliceSelected;   // スライスを選んだ・分け直した
@@ -105,7 +110,10 @@ private:
     float toX(float t) const;
     Drag hitTest(juce::Point<int> p) const;
     int candidateAt(juce::Point<int> p) const; // 候補の印の上なら番号、なければ -1
+    int sliceAt(juce::Point<int> p) const;     // 波形の欄の中ならその位置のスライス、なければ -1
+    void setHoveredSlice(int index);
     void updateCandidateLabel();
+    int hoveredSlice = -1;
 
     SampleModel& model;
     juce::String layerName { "Voice" };

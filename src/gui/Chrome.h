@@ -120,7 +120,8 @@ public:
     juce::var saveState() const override;   // チェーン（SOURCE とスライスごと。A/B）
     void loadState(const juce::var& state) override;
 
-    void stepSlice(int delta);   // SLICE CHAIN の ◀ ▶
+    void stepSlice(int delta);    // SLICE CHAIN の ◀ ▶
+    void selectSlice(int index);  // そのスライスを選ぶ（MAIN の選択も変わる）。ANALYSIS のクリック
     ProcessStack& getProcessStack() { return process; }
 
 private:

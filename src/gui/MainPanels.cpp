@@ -390,24 +390,48 @@ float WaveformView::toTime(int x) const
 
 void WaveformView::setView(float start, float length)
 {
-    viewLength = juce::jlimit(minViewLength, 1.0f, length);
-    viewStart = juce::jlimit(0.0f, 1.0f - viewLength, start);
+    const auto v = waveview::clamp({ start, length }, minViewLength);
+    viewStart = v.start;
+    viewLength = v.length;
     repaint();
 }
 
 void WaveformView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (!e.mods.isCtrlDown() || !waveBounds().contains(e.getPosition()))
+    if (!waveBounds().contains(e.getPosition()))
     {
-        Component::mouseWheelMove(e, wheel);   // Ctrl なしのホイールは親に渡す
+        Component::mouseWheelMove(e, wheel);   // 波形の外（下の段）のホイールは親に渡す
         return;
     }
-    // マウスの下の位置が動かないように拡大縮小する
     const auto inner = waveBounds().reduced(layout::space, 0);
-    const float frac = juce::jlimit(0.0f, 1.0f, (float) (e.x - inner.getX()) / (float) inner.getWidth());
-    const float anchor = viewStart + frac * viewLength;
-    const float newLength = juce::jlimit(minViewLength, 1.0f, viewLength * std::pow(2.0f, -wheel.deltaY * 4.0f));
-    setView(anchor - frac * newLength, newLength);
+    const auto view = waveview::applyWheel({ viewStart, viewLength }, (float) (e.x - inner.getX()) / (float) inner.getWidth(), wheel,
+                                           e.mods.isShiftDown(), minViewLength);
+    setView(view.start, view.length);
+}
+
+int WaveformView::xOf(float t) const
+{
+    return juce::roundToInt(toX(t));
+}
+
+int WaveformView::sliceAt(juce::Point<int> p) const
+{
+    if (model.isWhole() || !waveBounds().contains(p))
+        return -1;
+    return model.regionAt(toTime(p.x));
+}
+
+void WaveformView::setHoveredSlice(int index)
+{
+    if (index == hoveredSlice)
+        return;
+    hoveredSlice = index;
+    repaint(waveBounds());
+}
+
+void WaveformView::mouseExit(const juce::MouseEvent&)
+{
+    setHoveredSlice(-1);
 }
 
 void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
@@ -490,6 +514,14 @@ void WaveformView::paint(juce::Graphics& g)
         g.setGradientFill(juce::ColourGradient(palette::accent.withAlpha(0.18f), selArea.getTopLeft(),
                                                palette::accent.withAlpha(0.04f), selArea.getBottomLeft(), false));
         g.fillRect(selArea);
+    }
+
+    // カーソルの下のスライス（選んでいないもの）：クリックで選べることがわかるよう、うっすら明るくする（2026-12-09）
+    if (hoveredSlice >= 0 && hoveredSlice != sel && hoveredSlice < model.size())
+    {
+        const auto& h = model.region(hoveredSlice);
+        g.setColour(palette::accent.withAlpha(0.06f));
+        g.fillRect(juce::Rectangle<float>(toX(h.start), waveTop, toX(h.end) - toX(h.start), (float) area.getBottom() - waveTop));
     }
 
     // ループを探す範囲（D-067）：青く薄く塗り、両端に点線。リージョン全体のとき（まだ引いていない）は描かない
@@ -645,7 +677,7 @@ void WaveformView::paint(juce::Graphics& g)
             }
             else
             {
-                g.setColour(palette::raised);
+                g.setColour(i == hoveredSlice ? skin::hoverLift(palette::raised) : palette::raised);
                 g.fillRoundedRectangle(tag, 3.0f);
             }
             g.setColour(isSel ? juce::Colours::white : palette::text);
@@ -834,6 +866,7 @@ void WaveformView::setSearchRange(float a, float b)
 
 void WaveformView::mouseMove(const juce::MouseEvent& e)
 {
+    setHoveredSlice(sliceAt(e.getPosition()));
     if (candidateAt(e.getPosition()) >= 0)
     {
         setMouseCursor(juce::MouseCursor::PointingHandCursor);

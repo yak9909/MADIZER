@@ -97,7 +97,8 @@ private:
 };
 
 // ANALYSIS：素材全体の波形（処理前を薄く、処理後を重ねる）とピッチ曲線。
-// Ctrl ＋ホイールで拡大縮小、ミドルクリック＋ドラッグでスクロール（MAIN の SAMPLE と同じ）
+// ホイールで拡大縮小、Shift ＋ホイールとミドルクリック＋ドラッグでスクロール（MAIN の SAMPLE と同じ）。
+// カーソルの下のスライスをうっすら明るくし、左クリックでそのスライスを選ぶ（2026-12-09）
 class AnalysisView : public Panel
 {
 public:
@@ -106,6 +107,8 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
@@ -115,16 +118,23 @@ public:
     void setView(float start, float length);
     float getViewStart() const { return viewStart; }
     float getViewLength() const { return viewLength; }
+    int xOf(float t) const;                                  // 素材の位置 t（0〜1）の x
+    int getHoveredSlice() const { return hoveredSlice; }     // カーソルの下のスライス（なければ -1。分けないときも -1）
     static constexpr float minViewLength = 1.0f / 32.0f;
+
+    std::function<void(int)> onSliceClicked;   // 左クリックしたスライス（分けないときは呼ばない）
 
 private:
     juce::Rectangle<int> plotBounds() const;   // 波形とピッチの欄を合わせた範囲
     float toX(float t) const;
+    int sliceAt(juce::Point<int> p) const;
+    void setHoveredSlice(int index);
 
     SampleModel& model;
     std::vector<float> peaks;
     bool hasFlatten = false, normalized = false, scrolling = false;
     pitchflatten::Params flatten;
     float viewStart = 0.0f, viewLength = 1.0f, scrollStartView = 0.0f;
+    int hoveredSlice = -1;
 };
 } // namespace madizer::gui

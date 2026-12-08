@@ -855,3 +855,83 @@ TEST_CASE("chain rows and strip headers light up under the mouse")
     strip.mouseMove(mouseAt(strip, { strip.getWidth() / 2, strip.getHeight() - layout::pad - 2 }));   // 中身の上：見出しではない
     REQUIRE_FALSE(stack.isStripHeaderHovered(2));
 }
+
+// ---- ホイールで拡大縮小、波形のスライスのホバー、ANALYSIS でスライスを選ぶ（§3.1、§3.2、§3.3） ----
+TEST_CASE("the mouse wheel zooms the waveform without Ctrl, and Shift + wheel scrolls it")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& waveform = *dynamic_cast<WaveformView*>(findById(editor, "waveform"));
+    const juce::Point<int> centre { waveform.getWidth() / 2, 140 };   // 波形の欄の中
+    waveform.mouseWheelMove(mouseAt(waveform, centre), wheel(0.5f));
+    REQUIRE(waveform.getViewLength() < 1.0f);
+    const float length = waveform.getViewLength(), start = waveform.getViewStart();
+    waveform.mouseWheelMove(mouseAt(waveform, centre, juce::ModifierKeys::shiftModifier), wheel(-0.2f));
+    REQUIRE(waveform.getViewLength() == length);
+    REQUIRE(waveform.getViewStart() != start);
+    waveform.mouseWheelMove(mouseAt(waveform, centre), wheel(0.0f, 0.2f));   // タッチパッドの横の動き
+    REQUIRE(waveform.getViewLength() == length);
+    for (int i = 0; i < 40; ++i)   // 拡大しきってもさらに回す
+        waveform.mouseWheelMove(mouseAt(waveform, centre), wheel(0.5f));
+    REQUIRE(waveform.getViewLength() == WaveformView::minViewLength);
+    for (int i = 0; i < 400; ++i)   // 端を越えて送る
+        waveform.mouseWheelMove(mouseAt(waveform, centre, juce::ModifierKeys::shiftModifier), wheel(-0.5f));
+    REQUIRE(waveform.getViewStart() == Catch::Approx(1.0f - WaveformView::minViewLength));
+}
+
+TEST_CASE("the waveform lights the slice under the mouse")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& waveform = *dynamic_cast<WaveformView*>(findById(editor, "waveform"));
+    auto& model = mainPageOf(editor).getModel();
+    const auto& r = model.region(4);
+    waveform.mouseMove(mouseAt(waveform, { waveform.xOf((r.start + r.end) * 0.5f), 160 }));
+    REQUIRE(waveform.getHoveredSlice() == 4);
+    waveform.mouseExit(mouseAt(waveform, { -5, -5 }));
+    REQUIRE(waveform.getHoveredSlice() == -1);
+}
+
+TEST_CASE("the analysis view zooms with the wheel, lights the slice under the mouse and selects it on click")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& analysis = *dynamic_cast<AnalysisView*>(findById(editor, "pre-analysis"));
+    auto& model = mainPageOf(editor).getModel();
+    // スライス 5（番号 4）の真ん中、波形の欄の高さ
+    const auto& r = model.region(4);
+    const juce::Point<int> p { analysis.xOf((r.start + r.end) * 0.5f), analysis.getHeight() / 2 };
+
+    analysis.mouseMove(mouseAt(analysis, p));
+    REQUIRE(analysis.getHoveredSlice() == 4);
+    analysis.mouseExit(mouseAt(analysis, { -5, -5 }));
+    REQUIRE(analysis.getHoveredSlice() == -1);
+
+    analysis.mouseDown(mouseAt(analysis, p, juce::ModifierKeys::middleButtonModifier));   // ミドルクリックは選ばない
+    analysis.mouseUp(mouseAt(analysis, p));
+    REQUIRE(model.getSelected() == 2);
+    analysis.mouseDown(mouseAt(analysis, p, juce::ModifierKeys::leftButtonModifier));
+    analysis.mouseUp(mouseAt(analysis, p));
+    REQUIRE(model.getSelected() == 4);
+    REQUIRE(mainPageOf(editor).getModel().getSelected() == 4);
+    REQUIRE(chainSize(editor, "slice-chain") == 0);   // スライス 5 のチェーン（空）に変わった
+
+    analysis.mouseWheelMove(mouseAt(analysis, p), wheel(0.5f));
+    REQUIRE(analysis.getViewLength() < 1.0f);
+
+    // 分けないとき（REGION）はホバーも選択もしない
+    model.reslice(SampleModel::none);
+    analysis.mouseMove(mouseAt(analysis, p));
+    REQUIRE(analysis.getHoveredSlice() == -1);
+    bool clicked = false;
+    analysis.onSliceClicked = [&](int) { clicked = true; };
+    analysis.mouseDown(mouseAt(analysis, p, juce::ModifierKeys::leftButtonModifier));
+    REQUIRE_FALSE(clicked);
+}

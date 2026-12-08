@@ -3,6 +3,7 @@
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/Palette.h"
 #include "gui/Skin.h"
+#include "gui/WaveView.h"
 
 #include <cmath>
 
@@ -476,34 +477,73 @@ float AnalysisView::toX(float t) const
 
 void AnalysisView::setView(float start, float length)
 {
-    viewLength = juce::jlimit(minViewLength, 1.0f, length);
-    viewStart = juce::jlimit(0.0f, 1.0f - viewLength, start);
+    const auto v = waveview::clamp({ start, length }, minViewLength);
+    viewStart = v.start;
+    viewLength = v.length;
     repaint();
 }
 
 void AnalysisView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (! e.mods.isCtrlDown() || ! plotBounds().contains(e.getPosition()))
+    if (! plotBounds().contains(e.getPosition()))
     {
         Component::mouseWheelMove(e, wheel);
         return;
     }
-    // マウスの下の位置が動かないように拡大縮小する（WaveformView と同じ式）
+    // WaveformView と同じ式
     const auto inner = plotBounds().reduced(layout::space, 0);
-    const float frac = juce::jlimit(0.0f, 1.0f, (float) (e.x - inner.getX()) / (float) inner.getWidth());
-    const float anchor = viewStart + frac * viewLength;
-    const float newLength = juce::jlimit(minViewLength, 1.0f, viewLength * std::pow(2.0f, -wheel.deltaY * 4.0f));
-    setView(anchor - frac * newLength, newLength);
+    const auto view = waveview::applyWheel({ viewStart, viewLength }, (float) (e.x - inner.getX()) / (float) inner.getWidth(), wheel,
+                                           e.mods.isShiftDown(), minViewLength);
+    setView(view.start, view.length);
+}
+
+int AnalysisView::xOf(float t) const
+{
+    return juce::roundToInt(toX(t));
+}
+
+int AnalysisView::sliceAt(juce::Point<int> p) const
+{
+    const auto inner = plotBounds().reduced(layout::space, 0);
+    if (model.isWhole() || ! plotBounds().contains(p) || inner.getWidth() <= 0)
+        return -1;
+    const float t = juce::jlimit(0.0f, 1.0f, viewStart + (float) (p.x - inner.getX()) / (float) inner.getWidth() * viewLength);
+    return model.regionAt(t);
+}
+
+void AnalysisView::setHoveredSlice(int index)
+{
+    if (index == hoveredSlice)
+        return;
+    hoveredSlice = index;
+    repaint(plotBounds());
+}
+
+void AnalysisView::mouseMove(const juce::MouseEvent& e)
+{
+    setHoveredSlice(sliceAt(e.getPosition()));
+}
+
+void AnalysisView::mouseExit(const juce::MouseEvent&)
+{
+    setHoveredSlice(-1);
 }
 
 void AnalysisView::mouseDown(const juce::MouseEvent& e)
 {
-    if (e.mods.isMiddleButtonDown() && plotBounds().contains(e.getPosition()))
+    if (! plotBounds().contains(e.getPosition()))
+        return;
+    if (e.mods.isMiddleButtonDown())
     {
         scrolling = true;
         scrollStartView = viewStart;
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        return;
     }
+    // 左クリック：その位置のスライスを選ぶ（MAIN の選択と SLICE CHAIN も変わる。分けないときは何もしない）
+    if (e.mods.isLeftButtonDown())
+        if (const int i = sliceAt(e.getPosition()); i >= 0 && onSliceClicked)
+            onSliceClicked(i);
 }
 
 void AnalysisView::mouseDrag(const juce::MouseEvent& e)
@@ -564,6 +604,13 @@ void AnalysisView::paint(juce::Graphics& g)
             g.setColour(palette::accent.withAlpha(0.6f));
             g.drawVerticalLine(juce::roundToInt(selArea.getX()), (float) r.getY(), (float) r.getBottom());
             g.drawVerticalLine(juce::roundToInt(selArea.getRight()), (float) r.getY(), (float) r.getBottom());
+        }
+        // カーソルの下のスライス（選んでいないもの）：クリックで選べることがわかるよう、うっすら明るくする（SAMPLE と同じ）
+        if (hoveredSlice >= 0 && hoveredSlice != sel && hoveredSlice < model.size())
+        {
+            const auto& h = model.region(hoveredSlice);
+            g.setColour(palette::accent.withAlpha(0.06f));
+            g.fillRect(juce::Rectangle<float>(toX(h.start), (float) r.getY(), toX(h.end) - toX(h.start), (float) r.getHeight()));
         }
     }
 
