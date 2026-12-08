@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "gui/Palette.h"
+#include "gui/PrePanels.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 
@@ -331,4 +332,59 @@ TEST_CASE("panel edges and gaps are multiples of 8 (D-063)")
     REQUIRE(lfo.getX() - env.getRight() == 8);
     REQUIRE(lfo.getY() == env.getY());
     REQUIRE(lfo.getRight() == waveform.getRight());
+}
+
+TEST_CASE("the chain panel adds a process, selects it and removes the selection with it")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreChain chain;
+    ChainPanel panel("source-chain", "SOURCE CHAIN", PreStage::source);
+    panel.setBounds(0, 0, 240, 400);
+    panel.setChain(&chain);
+
+    int changes = 0;
+    panel.onChanged = [&changes] { ++changes; };
+    panel.addOp(PreOp::normalize);
+    panel.addOp(PreOp::reverse);
+    REQUIRE(chain.size() == 2);
+    REQUIRE(panel.getSelected() == 1);
+    REQUIRE(changes == 2);
+
+    panel.removeStep(1);
+    REQUIRE(chain.size() == 1);
+    REQUIRE(panel.getSelected() == -1);
+}
+
+TEST_CASE("a slice chain does not offer DC Remove")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreChain chain;
+    ChainPanel panel("slice-chain", "SLICE CHAIN", PreStage::slice);
+    panel.setBounds(0, 0, 264, 400);
+    panel.setChain(&chain);
+    panel.addOp(PreOp::dcRemove);
+    REQUIRE(chain.size() == 0);
+    REQUIRE(panel.getSelected() == -1);
+}
+
+TEST_CASE("dropping a dragged row outside the list puts it at an end")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreChain chain;
+    ChainPanel panel("source-chain", "SOURCE CHAIN", PreStage::source);
+    panel.setBounds(0, 0, 240, 400);
+    panel.setChain(&chain);
+    panel.addOp(PreOp::normalize);
+    panel.addOp(PreOp::reverse);
+    panel.addOp(PreOp::fade);
+
+    // 差し込む位置：一覧より上は 0、下は末尾
+    REQUIRE(panel.insertIndexAt(-100) == 0);
+    REQUIRE(panel.insertIndexAt(9999) == 3);
+    panel.moveStep(0, panel.insertIndexAt(9999));
+    REQUIRE(chain.step(2).op == PreOp::normalize);
+    REQUIRE(chain.size() == 3);
 }
