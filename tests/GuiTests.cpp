@@ -1382,3 +1382,41 @@ TEST_CASE("the PRE keys are given back on Escape, on leaving the page and on a c
     page.releaseKeysIfOutside(mouseAt(*knob, knob->getLocalBounds().getCentre()));
     REQUIRE_FALSE(page.isTakingKeys());
 }
+
+TEST_CASE("dragging a chain row by its name reorders it after a small move")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& chain = chainPanel(editor, "source-chain");
+    const auto press = chain.rowBounds(0).getCentre();   // ≡ の右、名前の上
+    chain.mouseDown(mouseAt(chain, press, juce::ModifierKeys::leftButtonModifier));
+    chain.mouseDrag(mouseAt(chain, press.translated(0, 3), juce::ModifierKeys::leftButtonModifier, press));
+    REQUIRE_FALSE(chain.getGhost().isVisible());   // 小さな動きはクリックのうち
+    const auto to = press.translated(0, layout::layerRow + layout::space + 20);
+    chain.mouseDrag(mouseAt(chain, to, juce::ModifierKeys::leftButtonModifier, press));
+    REQUIRE(chain.getGhost().isVisible());
+    chain.mouseUp(mouseAt(chain, to, {}, press));
+    REQUIRE(chain.getChain()->step(0).op == PreOp::dcRemove);
+}
+
+TEST_CASE("dragging a strip by its header title reorders it")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& stack = prePageOf(editor).getProcessStack();
+    auto* strip = stack.stripComponent(0);
+    const juce::Point<int> press { strip->getWidth() / 2, layout::pad + layout::row / 2 };
+    strip->mouseDown(mouseAt(*strip, press, juce::ModifierKeys::leftButtonModifier));
+    strip->mouseDrag(mouseAt(*strip, press.translated(0, 3), juce::ModifierKeys::leftButtonModifier, press));
+    REQUIRE(stack.getDropIndex() == -1);
+    const juce::Point<int> to { press.x, stack.stripBounds(1).getBottom() - 2 - strip->getY() };
+    strip->mouseDrag(mouseAt(*strip, to, juce::ModifierKeys::leftButtonModifier, press));
+    REQUIRE(stack.getDropIndex() == 2);
+    REQUIRE(stack.getGhost().isVisible());
+}

@@ -71,6 +71,7 @@ private:
     int selected = -1;
     int hovered = -1;
     int dragFrom = -1, dropIndex = -1;
+    int pressedRow = -1;   // 名前の上で押した行（layout::dragStart 動いたら並べ替えを始める）
     void endDrag();   // 写しを消し、元の行の薄さを戻す
     std::vector<std::unique_ptr<IconButton>> powerButtons;
     DragGhost ghost;

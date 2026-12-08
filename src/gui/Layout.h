@@ -8,6 +8,7 @@ inline constexpr int margin = 8;    // 窓の端とパネルの間
 inline constexpr int gap = 8;       // パネルどうしの間
 inline constexpr int pad = 8;       // パネルの内側の余白
 inline constexpr int space = 8;     // 部品どうしの間
+inline constexpr int dragStart = 4; // 行・帯の見出しを押してから、並べ替えを始めるまでの縦の動き（それより小さければクリック）
 inline constexpr int row = 24;      // ボタン・ドロップダウンの高さ
 inline constexpr int titleBar = 32; // パネルの見出しの行（上の余白を含む）
 inline constexpr int label = 16;    // 小さな見出し・つまみの名前と値の行

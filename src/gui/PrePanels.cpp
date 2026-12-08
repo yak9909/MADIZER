@@ -261,7 +261,7 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e)
 {
     if (e.eventComponent != this)
         return;   // 電源ボタンのクリック（ホバーのために通知を受け取っている）では行を選ばない
-    dragFrom = dropIndex = -1;
+    dragFrom = dropIndex = pressedRow = -1;
     for (int i = 0; i < size(); ++i)
     {
         if (! rowBounds(i).contains(e.getPosition()))
@@ -276,14 +276,20 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e)
                 showRowMenu(i);
         }
         else if (gripBounds(i).contains(e.getPosition()))
-            dragFrom = i;
+            dragFrom = i;   // ≡ はすぐに並べ替えを始める
+        else
+            pressedRow = i;   // 名前の上：少し動いたら並べ替え（2026-12-09 の要望）
         return;
     }
 }
 
 void ChainPanel::mouseDrag(const juce::MouseEvent& e)
 {
-    if (e.eventComponent != this || dragFrom < 0 || dragFrom >= size())
+    if (e.eventComponent != this)
+        return;
+    if (dragFrom < 0 && pressedRow >= 0 && std::abs(e.getDistanceFromDragStartY()) >= layout::dragStart)
+        dragFrom = pressedRow;
+    if (dragFrom < 0 || dragFrom >= size())
         return;
     if (! ghost.isVisible())
     {
@@ -311,7 +317,7 @@ void ChainPanel::mouseUp(const juce::MouseEvent& e)
         return;
     const int from = dragFrom, to = dropIndex;
     endDrag();
-    dragFrom = dropIndex = -1;
+    dragFrom = dropIndex = pressedRow = -1;
     if (from >= 0 && to >= 0)
         moveStep(from, to);
     repaint();

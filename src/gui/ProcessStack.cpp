@@ -149,30 +149,46 @@ public:
     {
         if (e.eventComponent != this || ! isHeaderPoint(e.getPosition()))
             return;   // 電源・RESET のクリック（ホバーのために通知を受け取っている）と中身では選ばない
-        const bool onGrip = gripBounds().contains(e.getPosition()) && ! e.mods.isPopupMenu();
-        // 取っ手をつかんだときはスクロールしない（一部だけ見えている帯が、つかんだ瞬間にカーソルの下から逃げるため）
-        owner.clickHeader(position, ! onGrip);
-        if (e.mods.isPopupMenu())
+        const bool popup = e.mods.isPopupMenu();
+        const bool onGrip = gripBounds().contains(e.getPosition()) && ! popup;
+        // 左クリックではスクロールしない（一部だけ見えている帯が、つかんだ瞬間にカーソルの下から逃げるため）。
+        // 見出しの名前の上をクリックして離したときは、mouseUp で見える位置までスクロールする
+        owner.clickHeader(position, popup);
+        pressedHeader = false;
+        if (popup)
         {
             if (owner.onHeaderMenu)
                 owner.onHeaderMenu(stage, index);
             return;
         }
         if (onGrip)
-        {
-            owner.beginStripDrag(position, getY() + e.y);   // 帯は中身（content）の子なので、getY() を足すと中身の座標
-            beginDragAutoRepeat(50);   // 欄の端でマウスを止めても、自動のスクロールが続くように
-        }
+            startDrag(e.y);
+        else
+            pressedHeader = true;   // 名前の上：少し動いたら並べ替え（2026-12-09 の要望）
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (e.eventComponent == this && owner.dragStrip == position)
+        if (e.eventComponent != this)
+            return;
+        if (pressedHeader && std::abs(e.getDistanceFromDragStartY()) >= layout::dragStart)
+        {
+            pressedHeader = false;
+            startDrag(e.getMouseDownY());
+        }
+        if (owner.dragStrip == position)
             owner.dragStripTo(getY() + e.y);
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (e.eventComponent == this && pressedHeader)
+        {
+            // 動かさずに離した：クリック。選んだ帯を見える位置までスクロールする
+            pressedHeader = false;
+            owner.setSelected(stage, index, true);
+            return;
+        }
         if (e.eventComponent != this || owner.dragStrip != position)
             return;
         // 離したら並べ替える。並べ替えると帯を作り直す（この帯も消える）ので、このマウスの処理が終わってから行う
@@ -206,6 +222,14 @@ public:
     bool headerHovered = false;
 
 private:
+    void startDrag(int grabY)
+    {
+        owner.beginStripDrag(position, getY() + grabY);   // 帯は中身（content）の子なので、getY() を足すと中身の座標
+        beginDragAutoRepeat(50);   // 欄の端でマウスを止めても、自動のスクロールが続くように
+    }
+
+    bool pressedHeader = false;   // 見出しの名前の上で押した（layout::dragStart 動いたら並べ替え）
+
     void storeFlatten()
     {
         if (loading)
