@@ -96,14 +96,16 @@ public:
         setRepaintsOnMouseActivity(false);
     }
 
+    // 輪の線の上だけではつかみにくい（2026-12-09 の指摘）ので、本体の円の外なら、名前の行より上のどこでもつかめる（D-074）
     bool hitTest(int x, int y) override
     {
         if (knob.hub == nullptr || knob.ringSource().isEmpty())
             return false;
         const DialGeometry geo(knob.slider.getBounds());
         const auto p = juce::Point<float>((float) x, (float) y) + getPosition().toFloat();
-        const float d = p.getDistanceFrom(geo.centre);
-        return d >= geo.trackRadius - geo.thickness * 0.5f && d <= geo.ringRadius + 3.0f;
+        if (p.y >= (float) knob.nameLabel.getY())
+            return false;   // 名前と値の行（値はダブルクリックで入力する）
+        return p.getDistanceFrom(geo.centre) >= geo.trackRadius - geo.thickness * 0.5f;
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -122,11 +124,7 @@ public:
     {
         if (source.isEmpty() || e.mods.isPopupMenu())
             return;
-        const double perPixel = e.mods.isShiftDown() ? 1.0 / 600.0 : 1.0 / 120.0;   // Shift で細かく
-        knob.hub->matrix.setAmount(source, knob.modTarget, startAmount - perPixel * e.getDistanceFromDragStartY());
-        if (auto* link = knob.hub->matrix.find(source, knob.modTarget))
-            knob.valueLabel.setText(source + " " + percent(link->amount), juce::dontSendNotification);
-        knob.hub->changed();
+        knob.dragAmount(source, startAmount, e);
     }
 
     void mouseUp(const juce::MouseEvent&) override
@@ -193,6 +191,63 @@ Knob::Knob(const juce::String& n, double min, double max, double initial, const 
 
     ring = std::make_unique<ModRing>(*this);
     addAndMakeVisible(*ring);
+
+    // Alt ＋本体のドラッグ：輪に出ている接続の量を変える（D-074）。つないでいなければふつうのドラッグ
+    slider.onAltDown = [this](const juce::MouseEvent&) {
+        altSource = ringSource();
+        const auto* link = altSource.isNotEmpty() ? hub->matrix.find(altSource, modTarget) : nullptr;
+        if (link == nullptr)
+            return false;
+        altStartAmount = link->amount;
+        return true;
+    };
+    slider.onAltDrag = [this](const juce::MouseEvent& e) { dragAmount(altSource, altStartAmount, e); };
+    slider.onAltUp = [this](const juce::MouseEvent&) {
+        altSource = {};
+        updateValueText();
+    };
+}
+
+void Knob::dragAmount(const juce::String& source, double startAmount, const juce::MouseEvent& e)
+{
+    if (hub == nullptr || source.isEmpty())
+        return;
+    const double perPixel = e.mods.isShiftDown() ? 1.0 / 600.0 : 1.0 / 120.0;   // Shift で細かく
+    hub->matrix.setAmount(source, modTarget, startAmount - perPixel * e.getDistanceFromDragStartY());
+    if (auto* link = hub->matrix.find(source, modTarget))
+        valueLabel.setText(source + " " + percent(link->amount), juce::dontSendNotification);
+    hub->changed();
+}
+
+// ---- KnobSlider ----
+void KnobSlider::mouseDown(const juce::MouseEvent& e)
+{
+    altDragging = e.mods.isAltDown() && ! e.mods.isPopupMenu() && onAltDown && onAltDown(e);
+    if (! altDragging)
+        juce::Slider::mouseDown(e);
+}
+
+void KnobSlider::mouseDrag(const juce::MouseEvent& e)
+{
+    if (altDragging)
+    {
+        if (onAltDrag)
+            onAltDrag(e);
+        return;
+    }
+    juce::Slider::mouseDrag(e);
+}
+
+void KnobSlider::mouseUp(const juce::MouseEvent& e)
+{
+    if (altDragging)
+    {
+        altDragging = false;
+        if (onAltUp)
+            onAltUp(e);
+        return;
+    }
+    juce::Slider::mouseUp(e);
 }
 
 Knob::~Knob()

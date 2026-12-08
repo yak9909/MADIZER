@@ -1446,3 +1446,41 @@ TEST_CASE("ENV and SLICE knobs are centred in their panels")
         REQUIRE(std::abs(gapLeft - gapRight) <= 1);
     }
 }
+
+TEST_CASE("Alt-dragging a modulated knob changes the amount, not the value")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& matrix = editor.getModulationHub().matrix;
+    auto* shift = findKnob(editor, "layer1.shift");
+    REQUIRE(shift != nullptr);
+    dropSource(*shift, "ENV 2");
+    const double before = matrix.find("ENV 2", "layer1.shift")->amount;
+    auto& slider = shift->getSlider();
+    const double value = slider.getValue();
+    const auto alt = juce::ModifierKeys(juce::ModifierKeys::altModifier | juce::ModifierKeys::leftButtonModifier);
+    const auto press = slider.getLocalBounds().getCentre();
+    slider.mouseDown(mouseAt(slider, press, alt));
+    slider.mouseDrag(mouseAt(slider, press.translated(0, 60), alt, press));
+    slider.mouseUp(mouseAt(slider, press.translated(0, 60), juce::ModifierKeys::altModifier, press));
+    REQUIRE(matrix.find("ENV 2", "layer1.shift")->amount == Catch::Approx(before - 0.5));
+    REQUIRE(slider.getValue() == Catch::Approx(value));
+}
+
+TEST_CASE("the modulation ring can be grabbed anywhere outside the dial")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto* shift = findKnob(editor, "layer1.shift");
+    REQUIRE(shift != nullptr);
+    const auto corner = shift->getSlider().getBounds().getTopLeft().translated(1, 1);   // 本体の四角の角：輪の外
+    REQUIRE(shift->getComponentAt(corner) == &shift->getSlider());   // つないでいなければ本体
+    dropSource(*shift, "ENV 2");
+    auto* hit = shift->getComponentAt(corner);
+    REQUIRE(hit != &shift->getSlider());
+    REQUIRE(hit != shift);
+}

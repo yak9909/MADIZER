@@ -28,6 +28,20 @@ private:
 // 親の paint() から呼ぶ：子のうち Panel の面と影を描く
 void paintPanelSurfaces(juce::Graphics& g, juce::Component& parent);
 
+// つまみの本体。Alt を押しながらのドラッグは値を動かさず、onAlt… に回す（モジュレーションの量。D-074、Serum と同じ）
+class KnobSlider : public juce::Slider
+{
+public:
+    std::function<bool(const juce::MouseEvent&)> onAltDown;   // true なら、離すまで Alt のドラッグとして扱う
+    std::function<void(const juce::MouseEvent&)> onAltDrag, onAltUp;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+
+private:
+    bool altDragging = false;
+};
+
 // つまみ：上に本体、下に名前と値。値はダブルクリックで数値を入力できる。
 // 小さな形（setCompact）では値の行を持たず、触っている間だけ名前の位置に値を出す（MACRO。10 §3.6）。
 // setModTarget で名前を付けたつまみは、モジュレーションのソースを落としてつなげる（10 §3.10）。
@@ -71,8 +85,12 @@ private:
     juce::String ringSource() const;   // 輪に出す・輪で量を変える接続のソース
     void showModMenu();
     bool reservesRing() const { return !compact || modTarget.isNotEmpty(); }
+    // 輪のドラッグと Alt ＋本体のドラッグで共通：押したときの量から、縦の動きで量を変える（Shift で細かく）
+    void dragAmount(const juce::String& source, double startAmount, const juce::MouseEvent& e);
 
-    juce::Slider slider;
+    KnobSlider slider;
+    juce::String altSource;   // Alt ＋ドラッグで量を変えている接続のソース
+    double altStartAmount = 0.0;
     juce::Label nameLabel, valueLabel;
     juce::String name, suffix;
     int decimals;
