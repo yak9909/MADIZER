@@ -92,8 +92,11 @@ public:
     explicit Segmented(const juce::StringArray& options, int selected = 0);
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
     void setSelected(int index, bool notify = false);
     int getSelected() const { return selected; }
+    int getHovered() const { return hovered; }   // カーソルの下の項目（なければ -1）
     std::function<void(int)> onChange;
     float fontHeight = 11.5f;
 
@@ -101,8 +104,10 @@ private:
     float slant() const;
     juce::Path segmentShape(int index) const;
     juce::Rectangle<float> segmentBounds(int index) const;
+    int segmentAt(juce::Point<float> p) const;
     juce::StringArray options;
     int selected;
+    int hovered = -1;
 };
 
 // 図形で描くアイコンのボタン

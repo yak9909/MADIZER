@@ -541,10 +541,10 @@ void Segmented::paint(juce::Graphics& g)
         }
         else
         {
-            g.setColour(palette::raised);
+            g.setColour(i == hovered ? skin::hoverLift(palette::raised) : palette::raised);
             g.fillPath(shape);
         }
-        g.setColour(on ? palette::textOnTab() : palette::textDim());
+        g.setColour(on ? palette::textOnTab() : (i == hovered ? palette::text : palette::textDim()));
         g.drawText(options[i], segmentBounds(i).toNearestInt(), juce::Justification::centred);
     }
 
@@ -563,9 +563,34 @@ void Segmented::paint(juce::Graphics& g)
 
 void Segmented::mouseDown(const juce::MouseEvent& e)
 {
+    if (const int i = segmentAt(e.position); i >= 0)
+        setSelected(i, true);
+}
+
+int Segmented::segmentAt(juce::Point<float> p) const
+{
     for (int i = 0; i < options.size(); ++i)
-        if (segmentBounds(i).contains(e.position))
-            setSelected(i, true);
+        if (segmentBounds(i).contains(p))
+            return i;
+    return -1;
+}
+
+void Segmented::mouseMove(const juce::MouseEvent& e)
+{
+    if (const int i = segmentAt(e.position); i != hovered)
+    {
+        hovered = i;
+        repaint();
+    }
+}
+
+void Segmented::mouseExit(const juce::MouseEvent&)
+{
+    if (hovered >= 0)
+    {
+        hovered = -1;
+        repaint();
+    }
 }
 
 void Segmented::setSelected(int index, bool notify)
@@ -592,7 +617,13 @@ void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
         if (down || getToggleState())
             skin::drawInset(g, shape, 8.0f, palette::well(), 0.5f);
         else
-            skin::drawRaised(g, shape, 8.0f, palette::raised, 0.3f);
+            skin::drawRaised(g, shape, 8.0f, highlighted ? skin::hoverLift(palette::raised) : palette::raised, 0.3f);
+    }
+    else if (highlighted && !down)
+    {
+        // 面のないアイコン（電源、◀ ▶ など）も、押せることがわかるよう薄い面を出す（2026-12-09）
+        g.setColour(skin::hoverLift(palette::raised).withAlpha(0.8f));
+        g.fillRoundedRectangle(box.reduced(2.0f), 4.0f);
     }
 
     const auto area = box.reduced(raisedStyle ? 10.0f : 6.0f);

@@ -25,6 +25,9 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
+    int getHoveredRow() const { return hovered; }   // カーソルの下の行（なければ -1）
 
     void setChain(PreChain* newChain);   // nullptr なら空の一覧。同じチェーンなら選択を保つ
     PreChain* getChain() const { return chain; }
@@ -54,7 +57,11 @@ private:
 
     PreStage stage;
     PreChain* chain = nullptr;
+    int rowAt(juce::Point<int> p) const;
+    void setHovered(int index);
+
     int selected = -1;
+    int hovered = -1;
     int dragFrom = -1, dropIndex = -1;
     std::vector<std::unique_ptr<IconButton>> powerButtons;
     juce::TextButton addButton { "+ ADD" };

@@ -76,7 +76,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        skin::drawListRow(g, getLocalBounds(), selected);
+        skin::drawListRow(g, getLocalBounds(), selected, headerHovered);
 
         auto header = headerBounds();
         header.removeFromLeft(layout::space);
@@ -132,12 +132,29 @@ public:
             owner.clickHeader(position);
     }
 
+    // クリックできるのは見出しの行だけなので、ホバーの印もその上にいるときだけ
+    void mouseMove(const juce::MouseEvent& e) override { setHeaderHovered(headerBounds().contains(e.getPosition())); }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        // 見出しの行の電源ボタンに移ったときも mouseExit が来る。まだこの帯の上なら見出しの行かを見直す
+        setHeaderHovered(isMouseOver(true) && headerBounds().contains(getMouseXYRelative()));
+    }
+
+    void setHeaderHovered(bool shouldBeHovered)
+    {
+        if (shouldBeHovered == headerHovered)
+            return;
+        headerHovered = shouldBeHovered;
+        repaint();
+    }
+
     ProcessStack& owner;
     PreStep& step;
     const PreStage stage;
     const int index;
     int position = 0;   // 欄の中の何番目の帯か
     bool selected = false;
+    bool headerHovered = false;
 
 private:
     void storeFlatten()
@@ -335,6 +352,11 @@ int ProcessStack::stripStepIndex(int strip) const
 bool ProcessStack::isStripSelected(int strip) const
 {
     return strip >= 0 && strip < stripCount() && strips[(size_t) strip]->selected;
+}
+
+bool ProcessStack::isStripHeaderHovered(int strip) const
+{
+    return strip >= 0 && strip < stripCount() && strips[(size_t) strip]->headerHovered;
 }
 
 juce::Rectangle<int> ProcessStack::stripBounds(int strip) const

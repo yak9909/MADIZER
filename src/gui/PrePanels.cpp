@@ -205,7 +205,7 @@ void ChainPanel::paint(juce::Graphics& g)
         auto row = rowBounds(i);
         const bool isSelected = i == selected;
         const auto& step = chain->step(i);
-        skin::drawListRow(g, row, isSelected);
+        skin::drawListRow(g, row, isSelected, i == hovered);
 
         // 並べ替えの取っ手（≡）
         const auto grip = row.removeFromLeft(layout::layerRow).toFloat().withSizeKeepingCentre(12.0f, 9.0f);
@@ -280,6 +280,33 @@ void ChainPanel::mouseUp(const juce::MouseEvent&)
     if (from >= 0 && to >= 0)
         moveStep(from, to);
     repaint();
+}
+
+int ChainPanel::rowAt(juce::Point<int> p) const
+{
+    for (int i = 0; i < size(); ++i)
+        if (rowBounds(i).contains(p))
+            return i;
+    return -1;
+}
+
+void ChainPanel::setHovered(int index)
+{
+    if (index == hovered)
+        return;
+    hovered = index;
+    repaint();
+}
+
+void ChainPanel::mouseMove(const juce::MouseEvent& e)
+{
+    setHovered(rowAt(e.getPosition()));
+}
+
+void ChainPanel::mouseExit(const juce::MouseEvent&)
+{
+    // 行の中の電源ボタンに移ったときも mouseExit が来る。まだこの部品の上なら、その行のままにする
+    setHovered(isMouseOver(true) ? rowAt(getMouseXYRelative()) : -1);
 }
 
 // ---- HarmonicEqEditor ----

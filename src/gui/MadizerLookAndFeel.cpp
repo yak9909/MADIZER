@@ -111,9 +111,9 @@ void MadizerLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b
     // reference-4 の SYNC：暗い面に細い縁。オンのときは縁と文字を明るくする
     const auto area = button.getLocalBounds().toFloat().reduced(1.0f);
     const bool on = down || button.getToggleState();
-    g.setColour(on ? palette::selection : (highlighted ? palette::raised.brighter(0.15f) : palette::raised));
+    g.setColour(on ? palette::selection : (highlighted ? skin::hoverLift(palette::raised) : palette::raised));
     g.fillRect(area);
-    g.setColour(on ? palette::line.withAlpha(0.8f) : palette::edge());
+    g.setColour(on ? palette::line.withAlpha(0.8f) : (highlighted ? palette::edge().brighter(0.3f) : palette::edge()));
     g.drawRect(area, 1.0f);
 }
 
@@ -128,9 +128,10 @@ void MadizerLookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, 
     // reference-4 のドロップダウン：暗い面、細い縁、右に細い山形の矢印
     const auto area = juce::Rectangle<int>(0, 0, width, height).toFloat().reduced(0.5f);
     const bool active = isButtonDown || box.isPopupActive();
-    g.setColour(active ? palette::selection : (box.isMouseOver(true) ? palette::raised.brighter(0.12f) : palette::raised));
+    const bool hovered = box.isMouseOver(true);
+    g.setColour(active ? palette::selection : (hovered ? skin::hoverLift(palette::raised) : palette::raised));
     g.fillRect(area);
-    g.setColour(active ? palette::line.withAlpha(0.6f) : palette::edge());
+    g.setColour(active ? palette::line.withAlpha(0.6f) : (hovered ? palette::edge().brighter(0.3f) : palette::edge()));
     g.drawRect(area, 1.0f);
 
     const juce::Point<float> c(area.getRight() - 12.0f, area.getCentreY());

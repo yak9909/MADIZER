@@ -19,17 +19,23 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
     std::function<void(int)> onSelect;
     juce::String getName(int index) const { return rows[(size_t) index].name; }
+    juce::Rectangle<int> rowBounds(int index) const;
+    int getHoveredRow() const { return hovered; }   // カーソルの下の行（なければ -1）
 
 private:
-    juce::Rectangle<int> rowBounds(int index) const;
+    void setHovered(int index);
+    int rowAt(juce::Point<int> p) const;
 
     struct Row { juce::String name, detail; bool used; };
     std::array<Row, 4> rows {{ { "Voice", "PSOLA", true }, { "Voice -1 oct", "PSOLA", true },
                                { "Saw", "Wavetable", true }, { "(empty)", "", false } }};
     std::array<std::unique_ptr<IconButton>, 4> powerButtons;
     int selected = 0;
+    int hovered = -1;
 };
 
 // LAYER：選んでいるレイヤーの再生方式と方式ごとのつまみ、ピッチ、フォルマント、音量・パン、ユニゾン
@@ -275,10 +281,15 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
+    int getHoveredRow() const { return hovered; }
 
 private:
     juce::Rectangle<int> listBounds() const;
     juce::Rectangle<int> stepRow(int index) const;
+    int stepAt(juce::Point<int> p) const;   // 見えているステップの行の上なら番号、なければ -1
+    int hovered = -1;
     juce::ComboBox mode;
     juce::StringArray steps { "L1:3 + L2:7", "L3:2", "L1:4 + L2:8", "L1:5 + L2:9", "L3:6", "L1:6 + L2:10" };
     int current = 1;

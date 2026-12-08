@@ -23,8 +23,11 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area);
 void drawSectionHeading(juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area);
 
 // 一覧の行の箱（LAYERS、PRE のチェーン）：パネルと同じく左上と右下を斜めに落とした形。
-// 選んだ行は明るい面と縁、左端に光る銀色の帯
-void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected);
+// 選んだ行は明るい面と、縁全体の光る銀色の線。hovered はカーソルが上にある行（選んでいなければ面を少し明るく）
+void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected, bool hovered = false);
+
+// クリックできるものにカーソルを合わせたときの面の色（明るくする量はここだけで決める。2026-12-09）
+juce::Colour hoverLift(juce::Colour surface);
 
 // 光（グロー）：ぼかしの代わりに、太く薄い線を 4 回重ねる。部品ごとの画像を作らないので軽い
 // strokeGlow は線を光らせて描く。fillGlow は形を塗り、周りに光を付ける。

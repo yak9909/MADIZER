@@ -72,7 +72,7 @@ void LayerList::paint(juce::Graphics& g)
     for (int i = 0; i < (int) rows.size(); ++i)
     {
         auto row = rowBounds(i);
-        skin::drawListRow(g, row, i == selected);
+        skin::drawListRow(g, row, i == selected, i == hovered);
         const bool isSelected = i == selected;
         const auto& info = rows[(size_t) i];
 
@@ -107,6 +107,33 @@ void LayerList::mouseDown(const juce::MouseEvent& e)
                 onSelect(i);
             repaint();
         }
+}
+
+int LayerList::rowAt(juce::Point<int> p) const
+{
+    for (int i = 0; i < (int) rows.size(); ++i)
+        if (rowBounds(i).contains(p))
+            return i;
+    return -1;
+}
+
+void LayerList::mouseMove(const juce::MouseEvent& e)
+{
+    setHovered(rowAt(e.getPosition()));
+}
+
+void LayerList::mouseExit(const juce::MouseEvent&)
+{
+    // 行の中の電源ボタンに移ったときも mouseExit が来る。まだこの部品の上なら、その行のままにする
+    setHovered(isMouseOver(true) ? rowAt(getMouseXYRelative()) : -1);
+}
+
+void LayerList::setHovered(int index)
+{
+    if (index == hovered)
+        return;
+    hovered = index;
+    repaint();
 }
 
 // ---- LayerPanel ----
@@ -1633,9 +1660,9 @@ void SequencePanel::paint(juce::Graphics& g)
         auto row = stepRow(i);
         if (row.getBottom() > list.getBottom())
             break;
-        if (i == current)
+        if (i == current || i == hovered)
         {
-            g.setColour(palette::selection);
+            g.setColour(i == current ? palette::selection : skin::hoverLift(palette::well()));
             g.fillRoundedRectangle(row.toFloat(), 6.0f);
         }
         g.setColour(i == current ? palette::accent.brighter(0.3f) : palette::textDim());
@@ -1657,14 +1684,39 @@ void SequencePanel::resized()
 
 void SequencePanel::mouseDown(const juce::MouseEvent& e)
 {
+    if (const int i = stepAt(e.getPosition()); i >= 0)
+    {
+        current = i;
+        repaint();
+    }
+}
+
+int SequencePanel::stepAt(juce::Point<int> p) const
+{
     if (mode.getSelectedItemIndex() != 1)
-        return;
+        return -1;
     for (int i = 0; i < steps.size(); ++i)
-        if (stepRow(i).contains(e.getPosition()) && stepRow(i).getBottom() <= listBounds().getBottom())
-        {
-            current = i;
-            repaint();
-        }
+        if (stepRow(i).contains(p) && stepRow(i).getBottom() <= listBounds().getBottom())
+            return i;
+    return -1;
+}
+
+void SequencePanel::mouseMove(const juce::MouseEvent& e)
+{
+    if (const int i = stepAt(e.getPosition()); i != hovered)
+    {
+        hovered = i;
+        repaint(listBounds());
+    }
+}
+
+void SequencePanel::mouseExit(const juce::MouseEvent&)
+{
+    if (hovered >= 0)
+    {
+        hovered = -1;
+        repaint(listBounds());
+    }
 }
 
 // ---- MacroStrip ----

@@ -32,6 +32,7 @@ public:
     PreStage stripStage(int strip) const;
     int stripStepIndex(int strip) const;   // チェーンの中の番号
     bool isStripSelected(int strip) const;
+    bool isStripHeaderHovered(int strip) const;   // カーソルがその帯の見出しの行の上にあるか
     juce::Rectangle<int> stripBounds(int strip) const;   // スクロールする中身の座標
     juce::Component* stripComponent(int strip) const;
     juce::Viewport& getViewport() { return viewport; }

@@ -76,12 +76,18 @@ void drawSectionHeading(juce::Graphics& g, const juce::String& text, juce::Recta
     }
 }
 
-void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected)
+juce::Colour hoverLift(juce::Colour surface)
+{
+    // クリックできるものにカーソルを合わせたときの明るさ（2026-12-09 の要望「押せることがわかるように」）。量はここだけで決める
+    return surface.brighter(0.1f);
+}
+
+void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected, bool hovered)
 {
     const float corner = 6.0f;
     const auto box = row.toFloat();
     const auto shape = panelShape(box, corner);
-    const auto surface = selected ? palette::selection : palette::raised;
+    const auto surface = selected ? palette::selection : (hovered ? hoverLift(palette::raised) : palette::raised);
     g.setGradientFill(juce::ColourGradient(surface.brighter(0.08f), 0.0f, box.getY(), surface.darker(0.08f), 0.0f, box.getBottom(), false));
     g.fillPath(shape);
     if (selected)
@@ -90,15 +96,12 @@ void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected)
         g.setGradientFill(juce::ColourGradient(palette::accent.withAlpha(0.16f), box.getX(), 0.0f, palette::accent.withAlpha(0.0f),
                                                box.getX() + box.getWidth() * 0.6f, 0.0f, false));
         g.fillPath(shape);
+        // 選んだ印は縁全体を光らせる。左端の帯は斜めの角で途切れて見えたのでやめた（2026-12-09 にユーザーが選んだ）
+        strokeGlow(g, shape, palette::line.withAlpha(0.85f), 1.0f, 4.0f);
+        return;
     }
-    g.setColour(selected ? palette::accent.withAlpha(0.7f) : palette::edge());
+    g.setColour(hovered ? palette::edge().brighter(0.3f) : palette::edge());
     g.strokePath(shape, juce::PathStrokeType(1.0f));
-    if (selected)
-    {
-        juce::Path bar;
-        bar.addRectangle(box.getX() + 1.0f, box.getY() + corner + 1.0f, 2.0f, box.getHeight() - corner - 2.0f);
-        fillGlow(g, bar, palette::line, 4.0f);
-    }
 }
 
 void glowOnly(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width, float radius)

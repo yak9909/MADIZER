@@ -466,6 +466,24 @@ madizer::gui::PrePage& prePageOf(juce::Component& editor)
     REQUIRE(page != nullptr);
     return *page;
 }
+
+// c の座標 p にマウスがある MouseEvent（mouseMove・mouseDown・mouseWheelMove を直接呼ぶため）
+juce::MouseEvent mouseAt(juce::Component& c, juce::Point<int> p, juce::ModifierKeys mods = {}, juce::Point<int> downAt = { -1, -1 })
+{
+    if (downAt.x < 0)
+        downAt = p;
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(), mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &c, &c, now, downAt.toFloat(), now, 1, p != downAt);
+}
+
+juce::MouseWheelDetails wheel(float deltaY, float deltaX = 0.0f)
+{
+    juce::MouseWheelDetails d {};
+    d.deltaX = deltaX;
+    d.deltaY = deltaY;
+    return d;
+}
 } // namespace
 
 TEST_CASE("re-slicing clears the slice chains on the PRE page")
@@ -793,4 +811,47 @@ TEST_CASE("analysis draws the slice's pitch flatten without a selection")
     auto* analysis = dynamic_cast<madizer::gui::AnalysisView*>(findById(editor, "pre-analysis"));
     REQUIRE(analysis != nullptr);
     REQUIRE(analysis->showsFlatten());
+}
+
+// ---- ホバーの印（docs/superpowers/specs/2026-12-09-pre-layout-hover-design.md §3.2） ----
+TEST_CASE("list rows and segments know which item is under the mouse, and forget it on exit")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto* layers = dynamic_cast<LayerList*>(findById(editor, "layers"));
+    REQUIRE(layers != nullptr);
+    layers->mouseMove(mouseAt(*layers, layers->rowBounds(1).getCentre()));   // 2 行目の真ん中
+    REQUIRE(layers->getHoveredRow() == 1);
+    layers->mouseExit(mouseAt(*layers, { -5, -5 }));
+    REQUIRE(layers->getHoveredRow() == -1);
+
+    Segmented seg { { "GATE", "TRIGGER" } };
+    seg.setBounds(0, 0, 160, 24);
+    seg.mouseMove(mouseAt(seg, { 120, 12 }));
+    REQUIRE(seg.getHovered() == 1);
+    seg.mouseExit(mouseAt(seg, { -5, -5 }));
+    REQUIRE(seg.getHovered() == -1);
+}
+
+TEST_CASE("chain rows and strip headers light up under the mouse")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& chain = chainPanel(editor, "source-chain");
+    chain.mouseMove(mouseAt(chain, chain.rowBounds(1).getCentre()));
+    REQUIRE(chain.getHoveredRow() == 1);
+    chain.mouseExit(mouseAt(chain, { -5, -5 }));
+    REQUIRE(chain.getHoveredRow() == -1);
+
+    auto& stack = prePageOf(editor).getProcessStack();
+    auto& strip = *stack.stripComponent(2);   // Pitch Flatten（中身あり）
+    strip.mouseMove(mouseAt(strip, { strip.getWidth() / 2, layout::pad + layout::row / 2 }));
+    REQUIRE(stack.isStripHeaderHovered(2));
+    strip.mouseMove(mouseAt(strip, { strip.getWidth() / 2, strip.getHeight() - layout::pad - 2 }));   // 中身の上：見出しではない
+    REQUIRE_FALSE(stack.isStripHeaderHovered(2));
 }
