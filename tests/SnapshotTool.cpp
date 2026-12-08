@@ -60,4 +60,12 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         waveform->stepCandidate(+1);
     }
     write("page-0-search");
+
+    // 波形を拡大した状態（Ctrl ＋ホイール。10 §3.5.1）
+    if (auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findWaveform(editor)))
+    {
+        waveform->setView(0.30f, 0.20f);
+        write("page-0-zoomed");
+        waveform->setView(0.0f, 1.0f);
+    }
 }

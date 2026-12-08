@@ -150,6 +150,32 @@ TEST_CASE("A/B restores the slices and their loops")
     REQUIRE(juce::JSON::toString(editor.captureState()) == juce::JSON::toString(b));
 }
 
+TEST_CASE("the waveform view zooms within the whole sample and cannot scroll past either end")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findById(editor, "waveform"));
+    REQUIRE(waveform != nullptr);
+
+    REQUIRE(waveform->getViewStart() == 0.0f);
+    REQUIRE(waveform->getViewLength() == 1.0f);
+
+    waveform->setView(0.9f, 0.25f);   // 右の端を越える → 端に寄せる
+    REQUIRE(waveform->getViewLength() == 0.25f);
+    REQUIRE(waveform->getViewStart() == 0.75f);
+
+    waveform->setView(-0.5f, 0.25f);  // 左の端を越える
+    REQUIRE(waveform->getViewStart() == 0.0f);
+
+    waveform->setView(0.5f, 0.0001f); // 拡大しすぎ → 一番拡大した大きさで止まる
+    REQUIRE(waveform->getViewLength() == madizer::gui::WaveformView::minViewLength);
+
+    waveform->setView(0.3f, 5.0f);    // 縮小しすぎ → 全体
+    REQUIRE(waveform->getViewStart() == 0.0f);
+    REQUIRE(waveform->getViewLength() == 1.0f);
+}
+
 TEST_CASE("macros sit in two rows of four and the keyboard gets the freed width")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;

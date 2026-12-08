@@ -74,7 +74,14 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseMove(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    // Ctrl ＋ホイールで拡大縮小（マウスの位置を中心に）。ミドルクリック＋ドラッグで左右にスクロール（10 §3.5.1）
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void setLayerName(const juce::String& name);
+    void setView(float start, float length);   // 表示する範囲（0〜1 の中の位置と長さ）
+    float getViewStart() const { return viewStart; }
+    float getViewLength() const { return viewLength; }
+    static constexpr float minViewLength = 1.0f / 32.0f;   // 一番拡大したとき：全体の 1/32
     void refresh();
     std::function<void(int)> onSliceSelected;   // スライスを選んだ・分け直した
     std::function<void()> onRegionEdited;       // 開始位置・ループを動かした
@@ -85,7 +92,7 @@ public:
     void setSearchRange(float a, float b);
 
 private:
-    enum class Drag { none, playStart, searchNew, loopStart, loopEnd };
+    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll };
     juce::Rectangle<int> waveBounds() const;
     juce::Rectangle<int> cursorLane() const;   // 開始位置のカーソルを置く帯
     float toTime(int x) const;
@@ -99,6 +106,8 @@ private:
     std::vector<float> peaks;                 // 見本用の波形（決まった式で作る）
     Drag drag = Drag::none;
     float dragAnchor = 0.0f, dragCurrent = 0.0f;   // 探す範囲を引いている間の両端
+    float viewStart = 0.0f, viewLength = 1.0f;     // 表示している範囲
+    float scrollStartView = 0.0f;                  // ミドルクリックでスクロールを始めたときの viewStart
     juce::ComboBox sliceMethod;
     std::unique_ptr<Knob> sensitivity;
     juce::TextButton resliceButton { "RE-SLICE" }, autoLoopButton { "AUTO LOOP ALL" };

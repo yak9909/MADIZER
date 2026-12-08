@@ -375,13 +375,41 @@ juce::Rectangle<int> WaveformView::cursorLane() const
 float WaveformView::toX(float t) const
 {
     const auto inner = waveBounds().reduced(layout::space, 0);
-    return (float) inner.getX() + t * (float) inner.getWidth();
+    return (float) inner.getX() + (t - viewStart) / viewLength * (float) inner.getWidth();
 }
 
 float WaveformView::toTime(int x) const
 {
     const auto inner = waveBounds().reduced(layout::space, 0);
-    return juce::jlimit(0.0f, 1.0f, (float) (x - inner.getX()) / (float) inner.getWidth());
+    return juce::jlimit(0.0f, 1.0f, viewStart + (float) (x - inner.getX()) / (float) inner.getWidth() * viewLength);
+}
+
+void WaveformView::setView(float start, float length)
+{
+    viewLength = juce::jlimit(minViewLength, 1.0f, length);
+    viewStart = juce::jlimit(0.0f, 1.0f - viewLength, start);
+    repaint();
+}
+
+void WaveformView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (!e.mods.isCtrlDown() || !waveBounds().contains(e.getPosition()))
+    {
+        Component::mouseWheelMove(e, wheel);   // Ctrl なしのホイールは親に渡す
+        return;
+    }
+    // マウスの下の位置が動かないように拡大縮小する
+    const auto inner = waveBounds().reduced(layout::space, 0);
+    const float frac = juce::jlimit(0.0f, 1.0f, (float) (e.x - inner.getX()) / (float) inner.getWidth());
+    const float anchor = viewStart + frac * viewLength;
+    const float newLength = juce::jlimit(minViewLength, 1.0f, viewLength * std::pow(2.0f, -wheel.deltaY * 4.0f));
+    setView(anchor - frac * newLength, newLength);
+}
+
+void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (e.mods.isMiddleButtonDown())
+        setView(0.0f, 1.0f);   // ミドルクリックのダブルクリックで全体の表示に戻す
 }
 
 WaveformView::Drag WaveformView::hitTest(juce::Point<int> p) const
@@ -542,14 +570,19 @@ void WaveformView::paint(juce::Graphics& g)
     g.setColour(palette::outline.withAlpha(0.6f));
     g.drawHorizontalLine((int) midY, (float) area.getX(), (float) area.getRight());
     // 縦線を 1 本ずつ描くと遅い（約 900 回の描画）ので、色ごとに長方形の一覧にまとめて 1 回で塗る
+    // 拡大しているときは、1 つの山の幅を広げ（隙間なく並べる）、見えていない山は描かない
     juce::RectangleList<float> inside, outside;
     inside.ensureStorageAllocated((int) peaks.size());
+    const float peakWidth = juce::jmax(1.0f, toX(1.0f / (float) peaks.size()) - toX(0.0f));
     for (size_t i = 0; i < peaks.size(); ++i)
     {
         const float t = (float) i / (float) peaks.size();
+        const float x = (float) juce::roundToInt(toX(t));
+        if (x + peakWidth < (float) area.getX() || x > (float) area.getRight())
+            continue;
         const bool inSelection = model.isWhole() || (t >= region.start && t < region.end);
         const float h = juce::jmax(1.0f, peaks[i] * half * 2.0f);
-        (inSelection ? inside : outside).addWithoutMerging({ (float) juce::roundToInt(toX(t)), midY - h * 0.5f, 1.0f, h });
+        (inSelection ? inside : outside).addWithoutMerging({ x, midY - h * 0.5f, peakWidth > 1.0f ? std::ceil(peakWidth) : 1.0f, h });
     }
     g.setColour(palette::line.brighter(0.15f));
     g.fillRectList(inside);
@@ -598,7 +631,7 @@ void WaveformView::paint(juce::Graphics& g)
         marker.addTriangle(x - w, lane.getY() + 3.0f, x + w, lane.getY() + 3.0f, x, lane.getBottom() - 2.0f);
         g.setColour(isSel ? palette::accent.brighter(0.4f) : palette::textDim());
         g.fillPath(marker);
-        if (isSel)
+        if (isSel && x >= (float) area.getX() && x <= (float) area.getRight())   // 拡大して外に出たときは描かない（文字の切れ端が残る）
         {
             juce::Path line, dashed;
             line.startNewSubPath(x, lane.getBottom());
@@ -610,6 +643,17 @@ void WaveformView::paint(juce::Graphics& g)
             g.drawText("START", juce::Rectangle<float>(x + 8.0f, lane.getY(), 48.0f, lane.getHeight()),
                        juce::Justification::centredLeft);
         }
+    }
+
+    // 拡大しているとき：下の端に、全体のどこを見ているかを細い帯で出す
+    if (viewLength < 0.999f)
+    {
+        const auto track = juce::Rectangle<float>((float) area.getX() + 4.0f, (float) area.getBottom() - 6.0f,
+                                                  (float) area.getWidth() - 8.0f, 3.0f);
+        g.setColour(palette::outline.brighter(0.2f));
+        g.fillRect(track);
+        g.setColour(palette::line.withAlpha(0.7f));
+        g.fillRect(track.withX(track.getX() + viewStart * track.getWidth()).withWidth(juce::jmax(4.0f, viewLength * track.getWidth())));
     }
 }
 
@@ -644,6 +688,14 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
 {
     if (!waveBounds().contains(e.getPosition()))
         return;
+    // ミドルクリック＋ドラッグ：左右にスクロールする（ほかの操作はしない）
+    if (e.mods.isMiddleButtonDown())
+    {
+        drag = Drag::scroll;
+        scrollStartView = viewStart;
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
     const float t = toTime(e.x);
     const int before = model.getSelected();
 
@@ -687,6 +739,13 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
 
 void WaveformView::mouseDrag(const juce::MouseEvent& e)
 {
+    if (drag == Drag::scroll)
+    {
+        // 波形をつかんで動かす向き：右へドラッグすると、前（左）の部分が見える
+        const float width = (float) waveBounds().reduced(layout::space, 0).getWidth();
+        setView(scrollStartView - (float) e.getDistanceFromDragStartX() / width * viewLength, viewLength);
+        return;
+    }
     const float t = toTime(e.x);
     const int i = model.getSelected();
     const auto& s = model.region(i).settings;
@@ -696,6 +755,7 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
         case Drag::searchNew: dragCurrent = t; repaint(); return;
         case Drag::loopStart: model.setLoop(i, t, s.loopEnd); break;
         case Drag::loopEnd:   model.setLoop(i, s.loopStart, t); break;
+        case Drag::scroll:
         case Drag::none:      return;
     }
     if (onRegionEdited)
@@ -712,6 +772,8 @@ void WaveformView::mouseUp(const juce::MouseEvent&)
         setSearchRange(dragAnchor, dragCurrent);
         return;
     }
+    if (drag == Drag::scroll)
+        setMouseCursor(juce::MouseCursor::NormalCursor);
     drag = Drag::none;
 }
 
