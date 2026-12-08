@@ -1,6 +1,7 @@
 #include "gui/Modulation.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/Palette.h"
+#include "gui/Skin.h"
 
 namespace madizer::gui
 {
@@ -76,7 +77,10 @@ void ModSourceHandle::paint(juce::Graphics& g)
         p.lineTo(tip);
         p.lineTo(tip - dir * head - side * head);
     }
-    g.strokePath(p, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (active || linked)
+        skin::strokeGlow(g, p, colour, 1.4f);   // つないでいる取っ手は光らせる
+    else
+        g.strokePath(p, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void ModSourceHandle::mouseEnter(const juce::MouseEvent&)

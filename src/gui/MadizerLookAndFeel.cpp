@@ -66,10 +66,7 @@ void MadizerLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
         juce::Path value;
         value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f,
                             juce::jmin(fromAngle, angle), juce::jmax(fromAngle, angle), true);
-        g.setColour(palette::line.withAlpha(0.18f));
-        g.strokePath(value, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(palette::line);
-        g.strokePath(value, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        skin::strokeGlow(g, value, palette::line, 1.8f);
     }
 
     // 本体：暗い丸と細い縁
@@ -82,9 +79,16 @@ void MadizerLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
     g.drawEllipse(body, 1.0f);
 
     // 針
-    g.setColour(slider.isEnabled() ? palette::line : palette::textDim());
-    g.drawLine({ centre.getPointOnCircumference(bodyRadius * 0.3f, angle), centre.getPointOnCircumference(bodyRadius * 0.95f, angle) },
-               1.6f);
+    juce::Path needle;
+    needle.startNewSubPath(centre.getPointOnCircumference(bodyRadius * 0.3f, angle));
+    needle.lineTo(centre.getPointOnCircumference(bodyRadius * 0.95f, angle));
+    if (slider.isEnabled())
+        skin::strokeGlow(g, needle, palette::line, 1.6f);
+    else
+    {
+        g.setColour(palette::textDim());
+        g.strokePath(needle, juce::PathStrokeType(1.6f));
+    }
 }
 
 void MadizerLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float sliderPos,

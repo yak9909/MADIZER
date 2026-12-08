@@ -397,14 +397,14 @@ void Knob::paintOverChildren(juce::Graphics& g)
     {
         juce::Path arc;
         arc.addCentredArc(c.x, c.y, geo.ringRadius, geo.ringRadius, 0.0f, angleOf(range.getStart()), angleOf(range.getEnd()), true);
-        g.setColour(colour);
-        g.strokePath(arc, juce::PathStrokeType(2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        skin::strokeGlow(g, arc, colour, 2.5f);
     }
     // 量の向きの印：値の位置から、動く先の端に小さな点
     const auto tipAngle = angleOf(link->bipolar ? range.getEnd() : juce::jlimit(0.0, 1.0, value + link->amount));
     const auto tip = c.getPointOnCircumference(geo.ringRadius, tipAngle);
-    g.setColour(colour);
-    g.fillEllipse(tip.x - 2.5f, tip.y - 2.5f, 5.0f, 5.0f);
+    juce::Path tipDot;
+    tipDot.addEllipse(tip.x - 2.5f, tip.y - 2.5f, 5.0f, 5.0f);
+    skin::fillGlow(g, tipDot, colour, 4.0f);
 
     // 2 つ以上つないでいるときは数を右上に出す
     if (links.size() > 1)
@@ -527,6 +527,18 @@ void Segmented::paint(juce::Graphics& g)
         g.setColour(on ? palette::textOnTab() : palette::textDim());
         g.drawText(options[i], segmentBounds(i).toNearestInt(), juce::Justification::centred);
     }
+
+    // 選んでいる項目の下の線を光らせる（光は部品の中に収まるよう、上に向かって広がる）
+    if (juce::isPositiveAndBelow(selected, options.size()))
+    {
+        const float s = slant();
+        const float step = (area.getWidth() - s) / (float) options.size();
+        const float y = area.getBottom() - 0.5f;
+        juce::Path underline;
+        underline.startNewSubPath(area.getX() + step * (float) selected + 1.0f, y);
+        underline.lineTo(area.getX() + step * (float) (selected + 1) - 1.0f, y);
+        skin::strokeGlow(g, underline, palette::line, 1.0f);
+    }
 }
 
 void Segmented::mouseDown(const juce::MouseEvent& e)
@@ -623,8 +635,12 @@ void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
         case Icon::power:
         {
             p.addCentredArc(c.x, c.y, r * 0.75f, r * 0.75f, 0.0f, 0.6f, juce::MathConstants<float>::twoPi - 0.6f, true);
-            g.strokePath(p, stroke);
-            g.drawLine(c.x, c.y - r * 0.95f, c.x, c.y - r * 0.15f, 1.6f);
+            p.startNewSubPath(c.x, c.y - r * 0.95f);
+            p.lineTo(c.x, c.y - r * 0.15f);
+            if (getToggleState())
+                skin::strokeGlow(g, p, colour, 1.6f);   // オンの電源は光らせる
+            else
+                g.strokePath(p, stroke);
             break;
         }
         case Icon::lock:

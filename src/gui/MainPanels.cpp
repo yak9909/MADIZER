@@ -37,6 +37,30 @@ juce::String noteName(int note)
 {
     return juce::MidiMessage::getMidiNoteName(note, true, true, 3);
 }
+
+// 段の見出し：文字のあとに細い横線を引いて、段を区切る（LAYER と SLICE で同じ形）
+void drawSectionHeading(juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area)
+{
+    const auto font = uiFont(10.5f).withExtraKerningFactor(0.14f);
+    g.setFont(font);
+    const float textWidth = juce::GlyphArrangement::getStringWidth(font, text);
+    g.setColour(palette::textDim());
+    g.drawText(text, area, juce::Justification::centredLeft);
+    const float x = (float) area.getX() + textWidth + (float) layout::space;
+    if (x < (float) area.getRight())
+    {
+        g.setColour(palette::outline.brighter(0.3f));
+        g.drawHorizontalLine(area.getCentreY(), x, (float) area.getRight());
+    }
+}
+
+// つまみを layerColumn（56 px）の列に左から置く。どのパネルでもつまみの間隔をそろえる（2026-12-08）
+void placeInColumns(juce::Rectangle<int> rowArea, std::initializer_list<Knob*> knobs)
+{
+    int col = 0;
+    for (auto* k : knobs)
+        k->setBounds(rowArea.getX() + col++ * layout::layerColumn, rowArea.getY(), layout::layerColumn, layout::knobH);
+}
 } // namespace
 
 // ---- LayerList ----
@@ -61,20 +85,10 @@ void LayerList::paint(juce::Graphics& g)
     Panel::paint(g);
     for (int i = 0; i < (int) rows.size(); ++i)
     {
-        // どの行も同じ大きさの箱（reference-4 の右の FX の一覧と同じ形）。選んだ行は明るい面と縁、左端に銀色の帯
         auto row = rowBounds(i);
+        skin::drawListRow(g, row, i == selected);
         const bool isSelected = i == selected;
         const auto& info = rows[(size_t) i];
-        const auto box = row.toFloat().reduced(0.5f);
-        g.setColour(isSelected ? palette::selection : palette::raised);
-        g.fillRect(box);
-        g.setColour(isSelected ? palette::accent.withAlpha(0.7f) : palette::edge());
-        g.drawRect(box, 1.0f);
-        if (isSelected)
-        {
-            g.setColour(palette::line);
-            g.fillRect(box.withWidth(2.0f));
-        }
 
         auto numberBox = row.removeFromLeft(layout::layerRow);
         g.setColour(isSelected ? palette::line : palette::textDim());
@@ -194,9 +208,10 @@ void LayerPanel::resized()
         if (k->isVisible())
             placeInColumns(playRow, { { k, col++ } });
     methodNote.setBounds(playRow.withWidth(2 * layerColumn).withTrimmedBottom(label));
-    auto stage = playRow.withTrimmedLeft(2 * layerColumn);
-    formantStage.setBounds(stage.withHeight(knobH - 2 * label).withSizeKeepingCentre(stage.getWidth() - space, row));
-    formantStageName = stage.withTrimmedTop(knobH - 2 * label).withHeight(label);
+    // 切り替えと名前（STAGE）をひとまとまりにして、つまみの段の上下の真ん中に置く（上に寄って見えた。2026-12-08）
+    auto stage = playRow.withTrimmedLeft(2 * layerColumn).withSizeKeepingCentre(2 * layerColumn - space, captionedH);
+    formantStage.setBounds(stage.removeFromTop(row));
+    formantStageName = stage.withTrimmedTop(space);
     area.removeFromTop(sectionGap);
 
     // PITCH
@@ -223,21 +238,8 @@ void LayerPanel::paint(juce::Graphics& g)
 {
     Panel::paint(g);
 
-    // 段の見出し：文字のあとに細い横線を引いて、段を区切る
-    const auto font = uiFont(10.5f).withExtraKerningFactor(0.14f);
-    g.setFont(font);
     for (auto& h : headings)
-    {
-        const float textWidth = juce::GlyphArrangement::getStringWidth(font, h.text);
-        g.setColour(palette::textDim());
-        g.drawText(h.text, h.area, juce::Justification::centredLeft);
-        const float x = (float) h.area.getX() + textWidth + (float) layout::space;
-        if (x < (float) h.area.getRight())
-        {
-            g.setColour(palette::outline.brighter(0.3f));
-            g.drawHorizontalLine(h.area.getCentreY(), x, (float) h.area.getRight());
-        }
-    }
+        drawSectionHeading(g, h.text, h.area);
 
     // フォルマントの前段・後段の切り替えの下に、つまみの名前と同じ形で名前を書く
     g.setColour(palette::text);
@@ -256,6 +258,13 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     sourceLabel.setColour(juce::Label::textColourId, palette::textDim());
     sourceLabel.setJustificationType(juce::Justification::centredRight);
     setupCaption(loopLabel, "LOOP CANDIDATE");
+    // 部品の下の名前は、つまみの名前と同じ文字・色・中央ぞろえ
+    for (auto* l : { &sliceByLabel, &loopLabel })
+    {
+        l->setFont(uiFont(10.5f).withExtraKerningFactor(0.12f));
+        l->setColour(juce::Label::textColourId, palette::text);
+        l->setJustificationType(juce::Justification::centred);
+    }
     candidateLabel.setFont(uiFont(12.0f, true));
     candidateLabel.setJustificationType(juce::Justification::centred);
     candidateLabel.setColour(juce::Label::textColourId, palette::modulation.interpolatedWith(palette::text, 0.6f));
@@ -513,8 +522,9 @@ void WaveformView::paint(juce::Graphics& g)
         g.fillRect(bar);
         for (float x : { x1, x2 })
         {
-            g.setColour(palette::accent);
-            g.fillRoundedRectangle(juce::Rectangle<float>(x - 3.0f, bar.getY(), 6.0f, bar.getHeight()), 2.0f);
+            juce::Path grip;
+            grip.addRoundedRectangle(juce::Rectangle<float>(x - 3.0f, bar.getY(), 6.0f, bar.getHeight()), 2.0f);
+            skin::fillGlow(g, grip, palette::accent, 5.0f);
         }
         g.setColour(juce::Colours::white);
         g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.08f));
@@ -541,10 +551,22 @@ void WaveformView::paint(juce::Graphics& g)
             const auto& c = list[(size_t) k];
             const float cx = toX((c.start + c.end) * 0.5f);
             const bool inUse = k == s.candidate;
-            g.setColour(palette::modulation.withAlpha(inUse ? 1.0f : 0.25f + 0.6f * (c.score - 0.6f) / 0.4f));
-            g.fillEllipse(cx - 3.0f, y - 3.0f, 6.0f, 6.0f);
+            const auto colour = palette::modulation.withAlpha(inUse ? 1.0f : 0.25f + 0.6f * (c.score - 0.6f) / 0.4f);
+            juce::Path dot;
+            dot.addEllipse(cx - 3.0f, y - 3.0f, 6.0f, 6.0f);
             if (inUse)
-                g.drawEllipse(cx - 6.0f, y - 6.0f, 12.0f, 12.0f, 1.5f);
+            {
+                // 使っている候補は青く光らせ、輪で囲む
+                skin::fillGlow(g, dot, colour, 6.0f);
+                juce::Path ring;
+                ring.addEllipse(cx - 6.0f, y - 6.0f, 12.0f, 12.0f);
+                skin::strokeGlow(g, ring, colour, 1.5f);
+            }
+            else
+            {
+                g.setColour(colour);
+                g.fillPath(dot);
+            }
         }
     }
 
@@ -565,6 +587,16 @@ void WaveformView::paint(juce::Graphics& g)
         const bool inSelection = model.isWhole() || (t >= region.start && t < region.end);
         const float h = juce::jmax(1.0f, peaks[i] * half * 2.0f);
         (inSelection ? inside : outside).addWithoutMerging({ x, midY - h * 0.5f, peakWidth > 1.0f ? std::ceil(peakWidth) : 1.0f, h });
+    }
+    // 選んでいるスライスの波形は光らせる：山を少し太らせた薄い面を下に 2 回重ねる（長方形の一覧のまま塗るので軽い）
+    for (auto [grow, alpha] : { std::pair { 4.0f, 0.025f }, { 2.0f, 0.04f } })   // 隣の山と重なって濃くなるので薄めに
+    {
+        juce::RectangleList<float> halo;
+        halo.ensureStorageAllocated(inside.getNumRectangles());
+        for (auto r : inside)
+            halo.addWithoutMerging(r.expanded(grow * 0.5f, grow));
+        g.setColour(palette::line.withAlpha(alpha));
+        g.fillRectList(halo);
     }
     g.setColour(palette::line.brighter(0.15f));
     g.fillRectList(inside);
@@ -592,8 +624,17 @@ void WaveformView::paint(juce::Graphics& g)
             g.setColour(isSel ? palette::accent : palette::text.withAlpha(0.35f));
             g.drawVerticalLine(juce::roundToInt(x), waveTop, (float) area.getBottom());
             const auto tag = juce::Rectangle<float>(x, waveTop + 4.0f, 22.0f, 16.0f);
-            g.setColour(isSel ? palette::accent : palette::raised);
-            g.fillRoundedRectangle(tag, 3.0f);
+            if (isSel)
+            {
+                juce::Path tagShape;
+                tagShape.addRoundedRectangle(tag, 3.0f);
+                skin::fillGlow(g, tagShape, palette::accent, 6.0f);
+            }
+            else
+            {
+                g.setColour(palette::raised);
+                g.fillRoundedRectangle(tag, 3.0f);
+            }
             g.setColour(isSel ? juce::Colours::white : palette::text);
             g.drawText(juce::String(i + 1), tag, juce::Justification::centred);
         }
@@ -611,8 +652,14 @@ void WaveformView::paint(juce::Graphics& g)
         juce::Path marker;
         const float w = isSel ? 6.0f : 4.0f;
         marker.addTriangle(x - w, lane.getY() + 3.0f, x + w, lane.getY() + 3.0f, x, lane.getBottom() - 2.0f);
+        if (isSel)
+            skin::fillGlow(g, marker, palette::accent.brighter(0.4f), 5.0f);
+        else
+        {
+            g.setColour(palette::textDim());
+            g.fillPath(marker);
+        }
         g.setColour(isSel ? palette::accent.brighter(0.4f) : palette::textDim());
-        g.fillPath(marker);
         if (isSel && x >= (float) area.getX() && x <= (float) area.getRight())   // 拡大して外に出たときは描かない（文字の切れ端が残る）
         {
             juce::Path line, dashed;
@@ -644,26 +691,31 @@ void WaveformView::resized()
     using namespace layout;
     sourceLabel.setBounds(getTitleRow().withTrimmedLeft(160));
 
+    // 下の段：LAYER の STAGE と同じ決まり。ドロップダウンとボタンは 1 本の線にそろえ、名前はその下に
+    // つまみの名前と同じ形で書く。ひとまとまり（captionedH）をつまみの段の上下の真ん中に置く
     auto bar = getContentBounds().removeFromBottom(knobH);
+    const auto controlLine = bar.withSizeKeepingCentre(bar.getWidth(), captionedH).withHeight(row);
+    const auto captionLine = controlLine.translated(0, row + space).withHeight(label);
+    const auto place = [&](juce::Component& c, int x, int width) { c.setBounds(controlLine.withX(x).withWidth(width)); };
+
     auto method = bar.removeFromLeft(144);
-    sliceByLabel.setBounds(method.removeFromTop(label));
-    method.removeFromTop(space);
-    sliceMethod.setBounds(method.removeFromTop(row));
+    place(sliceMethod, method.getX(), method.getWidth());
+    sliceByLabel.setBounds(captionLine.withX(method.getX()).withWidth(method.getWidth()));
     bar.removeFromLeft(space);
     sensitivity->setBounds(bar.removeFromLeft(knobW));
     bar.removeFromLeft(space);
-    const int buttonY = bar.getY() + label + space;
-    resliceButton.setBounds(bar.removeFromLeft(112).withY(buttonY).withHeight(row));
+    place(resliceButton, bar.getX(), 112);
+    bar.removeFromLeft(112);
 
     // 右端：ループ候補を送る ◀ 番号 ▶（04 §3.2.5.1）と、全スライスを自動に戻すボタン
     auto stepper = bar.removeFromRight(row + 96 + row);
-    loopLabel.setBounds(stepper.withHeight(label));
-    stepper = stepper.withY(buttonY).withHeight(row);
+    loopLabel.setBounds(captionLine.withX(stepper.getX()).withWidth(stepper.getWidth()));
+    stepper = controlLine.withX(stepper.getX()).withWidth(stepper.getWidth());
     prevLoop.setBounds(stepper.removeFromLeft(row));
     nextLoop.setBounds(stepper.removeFromRight(row));
     candidateLabel.setBounds(stepper);
     bar.removeFromRight(space);
-    autoLoopButton.setBounds(bar.removeFromRight(144).withY(buttonY).withHeight(row));
+    place(autoLoopButton, bar.getRight() - 144, 144);
 }
 
 void WaveformView::mouseDown(const juce::MouseEvent& e)
@@ -882,8 +934,18 @@ void SlicePanel::resized()
     placeLabelled(area.removeFromTop(row), noteOffLabel, noteOff, labelWidth);
     area.removeFromTop(space);
     placeLabelled(area.removeFromTop(row), keyLabel, key, labelWidth);
-    area.removeFromTop(pad);
-    placeKnobs(area.removeFromTop(knobH), { start.get(), tune.get(), vol.get(), pan.get() }, knobW);
+
+    // つまみは LAYER と同じ余白：段の間を 2 × space 空け、見出しと横線、56 px の列
+    area.removeFromTop(2 * space);
+    soundHeading = area.removeFromTop(label);
+    area.removeFromTop(space);
+    placeInColumns(area.removeFromTop(knobH), { start.get(), tune.get(), vol.get(), pan.get() });
+}
+
+void SlicePanel::paint(juce::Graphics& g)
+{
+    Panel::paint(g);
+    drawSectionHeading(g, "SOUND", soundHeading);
 }
 
 // ---- EnvGraph ----
@@ -1016,10 +1078,7 @@ void EnvGraph::paint(juce::Graphics& g)
     g.setGradientFill(juce::ColourGradient(palette::line.withAlpha(0.30f), 0.0f, inner.getY(),
                                            palette::line.withAlpha(0.02f), 0.0f, inner.getBottom(), false));
     g.fillPath(fill);
-    g.setColour(palette::line.withAlpha(0.25f));
-    g.strokePath(curve, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour(palette::line);
-    g.strokePath(curve, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    skin::strokeGlow(g, curve, palette::line, 2.0f);
 
     // ノートを離した位置
     juce::Path offLine;
@@ -1037,8 +1096,9 @@ void EnvGraph::paint(juce::Graphics& g)
     {
         g.setColour(palette::well());
         g.fillEllipse(p.x - 5.0f, p.y - 5.0f, 10.0f, 10.0f);
-        g.setColour(palette::line);
-        g.drawEllipse(p.x - 4.0f, p.y - 4.0f, 8.0f, 8.0f, 2.0f);
+        juce::Path ring;
+        ring.addEllipse(p.x - 4.0f, p.y - 4.0f, 8.0f, 8.0f);
+        skin::strokeGlow(g, ring, palette::line, 2.0f);
     }
 
     // 縮尺の状態（右上）
@@ -1167,10 +1227,8 @@ void EnvPanel::resized()
     area.removeFromBottom(space);
     graph.setBounds(area);
 
-    const int step = (knobs.getWidth() - knobW) / 3;
-    int i = 0;
-    for (auto* k : { a.get(), d.get(), s.get(), r.get() })
-        k->setBounds(knobs.getX() + step * i++, knobs.getY(), knobW, knobH);
+    // LAYER・LFO と同じ 56 px の列（以前は幅いっぱいに広げていて、間隔がほかの欄と違った）
+    placeInColumns(knobs, { a.get(), d.get(), s.get(), r.get() });
 }
 
 // ---- LfoEditor ----
@@ -1278,8 +1336,9 @@ void LfoEditor::paint(juce::Graphics& g)
         const bool hot = i == hoverPoint || i == dragPoint;
         g.setColour(palette::well());
         g.fillEllipse(s.x - pointRadius, s.y - pointRadius, pointRadius * 2.0f, pointRadius * 2.0f);
-        g.setColour(hot ? juce::Colours::white : palette::line);
-        g.drawEllipse(s.x - pointRadius, s.y - pointRadius, pointRadius * 2.0f, pointRadius * 2.0f, hot ? 2.0f : 1.5f);
+        juce::Path ring;
+        ring.addEllipse(s.x - pointRadius, s.y - pointRadius, pointRadius * 2.0f, pointRadius * 2.0f);
+        skin::strokeGlow(g, ring, hot ? juce::Colours::white : palette::line, hot ? 2.0f : 1.5f);
     }
 }
 

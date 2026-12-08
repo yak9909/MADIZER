@@ -34,9 +34,9 @@ void drawInset(juce::Graphics& g, juce::Rectangle<float> area, float radius, juc
     drawInset(g, p, well, depth);
 }
 
-juce::Path panelShape(juce::Rectangle<float> area)
+juce::Path panelShape(juce::Rectangle<float> area, float corner)
 {
-    const float c = 10.0f;   // 斜めに落とす角の大きさ
+    const float c = corner;   // 斜めに落とす角の大きさ
     const auto a = area.reduced(0.5f);
     juce::Path p;
     p.startNewSubPath(a.getX() + c, a.getY());
@@ -59,12 +59,55 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area)
     g.strokePath(shape, juce::PathStrokeType(1.0f));
 }
 
+void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected)
+{
+    const float corner = 6.0f;
+    const auto box = row.toFloat();
+    const auto shape = panelShape(box, corner);
+    const auto surface = selected ? palette::selection : palette::raised;
+    g.setGradientFill(juce::ColourGradient(surface.brighter(0.08f), 0.0f, box.getY(), surface.darker(0.08f), 0.0f, box.getBottom(), false));
+    g.fillPath(shape);
+    if (selected)
+    {
+        // 左から右へ薄れる銀色の光
+        g.setGradientFill(juce::ColourGradient(palette::accent.withAlpha(0.16f), box.getX(), 0.0f, palette::accent.withAlpha(0.0f),
+                                               box.getX() + box.getWidth() * 0.6f, 0.0f, false));
+        g.fillPath(shape);
+    }
+    g.setColour(selected ? palette::accent.withAlpha(0.7f) : palette::edge());
+    g.strokePath(shape, juce::PathStrokeType(1.0f));
+    if (selected)
+    {
+        juce::Path bar;
+        bar.addRectangle(box.getX() + 1.0f, box.getY() + corner + 1.0f, 2.0f, box.getHeight() - corner - 2.0f);
+        fillGlow(g, bar, palette::line, 4.0f);
+    }
+}
+
+void glowOnly(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width, float radius)
+{
+    // 外から内へ、太く薄い線から細く濃い線へ重ねる。重ねた所ほど明るくなり、ぼかしに近い見え方になる
+    // （2026-12-08：ユーザーの要望「光っている部分にグローを」。計測は bench の画面全体の描画で確かめる）
+    const float base = colour.getFloatAlpha();
+    const std::pair<float, float> layers[] = { { 2.0f * radius, 0.07f }, { 1.2f * radius, 0.12f }, { 0.5f * radius, 0.20f } };
+    for (auto [extra, alpha] : layers)
+    {
+        g.setColour(colour.withAlpha(base * alpha));
+        g.strokePath(path, juce::PathStrokeType(width + extra, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+}
+
 void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width)
 {
-    // 以前は太さを変えて 3 回描いていたが、重いので光は 1 回にした
-    g.setColour(colour.withAlpha(0.16f));
-    g.strokePath(path, juce::PathStrokeType(width + 4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    glowOnly(g, path, colour, width, 5.0f);
     g.setColour(colour);
     g.strokePath(path, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void fillGlow(juce::Graphics& g, const juce::Path& shape, juce::Colour colour, float radius)
+{
+    glowOnly(g, shape, colour, 0.0f, radius);
+    g.setColour(colour);
+    g.fillPath(shape);
 }
 } // namespace madizer::gui::skin

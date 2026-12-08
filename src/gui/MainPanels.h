@@ -120,6 +120,7 @@ class SlicePanel : public Panel
 {
 public:
     SlicePanel();
+    void paint(juce::Graphics& g) override;
     void resized() override;
     void showRegion(int index, Region* region, bool whole);
     std::function<void()> onEnvSetChanged;
@@ -133,6 +134,7 @@ private:
     Segmented end { { "GATE", "TRIGGER" } }, loopDir { { "FWD", "PING" } }, noteOff { { "STAY", "EXIT" } };
     juce::Label envSetLabel, endLabel, loopLabel, noteOffLabel, keyLabel;
     std::unique_ptr<Knob> start, tune, vol, pan;
+    juce::Rectangle<int> soundHeading;   // つまみの段の見出し（LAYER と同じ形）
     bool loading = false;
 };
 

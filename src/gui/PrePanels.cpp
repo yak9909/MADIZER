@@ -201,20 +201,11 @@ void ChainPanel::paint(juce::Graphics& g)
 
     for (int i = 0; i < size(); ++i)
     {
-        // LAYERS の行と同じ形の箱。選んだ行は明るい面と縁、左端に銀色の帯
+        // LAYERS の行と同じ形の箱
         auto row = rowBounds(i);
         const bool isSelected = i == selected;
         const auto& step = chain->step(i);
-        const auto box = row.toFloat().reduced(0.5f);
-        g.setColour(isSelected ? palette::selection : palette::raised);
-        g.fillRect(box);
-        g.setColour(isSelected ? palette::accent.withAlpha(0.7f) : palette::edge());
-        g.drawRect(box, 1.0f);
-        if (isSelected)
-        {
-            g.setColour(palette::line);
-            g.fillRect(box.withWidth(2.0f));
-        }
+        skin::drawListRow(g, row, isSelected);
 
         // 並べ替えの取っ手（≡）
         const auto grip = row.removeFromLeft(layout::layerRow).toFloat().withSizeKeepingCentre(12.0f, 9.0f);
@@ -405,9 +396,16 @@ void HarmonicEqEditor::paint(juce::Graphics& g)
         const auto bar = juce::Rectangle<float>(x + 2.0f, juce::jmin(y, zeroY), w - 4.0f, juce::jmax(1.5f, std::abs(y - zeroY)));
         g.setColour(db == 0.0f ? palette::text.withAlpha(0.25f) : palette::line.withAlpha(0.75f));
         g.fillRect(bar);
-        // 値の先に明るい横線（つまんでいる高さ）
-        g.setColour(palette::line);
-        g.fillRect(x + 2.0f, y - 1.0f, w - 4.0f, 2.0f);
+        // 値の先に明るい横線（つまんでいる高さ）。動かした棒は光らせる
+        juce::Path tip;
+        tip.addRectangle(x + 2.0f, y - 1.0f, w - 4.0f, 2.0f);
+        if (db != 0.0f)
+            skin::fillGlow(g, tip, palette::line, 4.0f);
+        else
+        {
+            g.setColour(palette::line);
+            g.fillPath(tip);
+        }
 
         // 番号：1 と 4 の倍数だけ
         if (i == 0 || (i + 1) % 4 == 0)
