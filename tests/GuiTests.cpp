@@ -1420,3 +1420,29 @@ TEST_CASE("dragging a strip by its header title reorders it")
     REQUIRE(stack.getDropIndex() == 2);
     REQUIRE(stack.getGhost().isVisible());
 }
+
+TEST_CASE("ENV and SLICE knobs are centred in their panels")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    for (auto id : { "env", "slice" })
+    {
+        INFO(id);
+        auto* panel = findById(editor, id);
+        REQUIRE(panel != nullptr);
+        int left = panel->getWidth(), right = 0, count = 0;
+        for (auto* c : panel->getChildren())
+            if (dynamic_cast<Knob*>(c) != nullptr)
+            {
+                left = juce::jmin(left, c->getX());
+                right = juce::jmax(right, c->getRight());
+                ++count;
+            }
+        REQUIRE(count == 4);
+        const int gapLeft = left - layout::pad, gapRight = panel->getWidth() - layout::pad - right;
+        REQUIRE(gapLeft > 0);
+        REQUIRE(std::abs(gapLeft - gapRight) <= 1);
+    }
+}

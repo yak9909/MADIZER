@@ -95,4 +95,13 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         stack->rebuild();   // 帯は作るときに設定を読むので、書いたあとに作り直す
         write("page-1-eq");
     }
+
+    // Linked（D-073）：スライスの Pitch Flatten を全スライスへ Linked で貼り、SOURCE の Normalize を Linked で複製した状態
+    if (auto* page = dynamic_cast<madizer::gui::PrePage*>(findById(editor, "page-pre")))
+    {
+        page->copyStep(madizer::gui::PreStage::slice, 0);
+        page->pasteToAllSlices(true);
+        page->duplicateStep(madizer::gui::PreStage::source, 0, true);
+        write("page-1-linked");
+    }
 }

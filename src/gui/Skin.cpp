@@ -135,9 +135,11 @@ void glowOnly(juce::Graphics& g, const juce::Path& path, juce::Colour colour, fl
     // 外から内へ、太く薄い線から細く濃い線へ重ねる。重ねた所ほど明るくなり、ぼかしに近い見え方になる
     // （2026-12-08：ユーザーの要望「光っている部分にグローを」。計測は bench の画面全体の描画で確かめる）
     // 2026-12-08 の 2 回目の指摘「範囲が狭すぎる。もっと広く、主張は弱めてうっすら」で、広げて薄くし、4 段にして境目をなだらかにした
+    // 2026-12-09 の要望「もっと広く、もっと薄く」：広がりを 1.5 倍（1.8 → 2.7）、中心の濃さの合計を 0.6 倍にした。
+    // 太い線ほど塗る面積が増えて重くなる（4 段のままでは画面全体の描画が約 15 ms 増えた）ので、3 段に減らした
     const float base = colour.getFloatAlpha();
-    const float r = radius * 1.8f;
-    const std::pair<float, float> layers[] = { { 2.0f * r, 0.022f }, { 1.4f * r, 0.03f }, { 0.9f * r, 0.04f }, { 0.4f * r, 0.055f } };
+    const float r = radius * 2.7f;
+    const std::pair<float, float> layers[] = { { 2.0f * r, 0.016f }, { 1.0f * r, 0.026f }, { 0.4f * r, 0.046f } };
     for (auto [extra, alpha] : layers)
     {
         g.setColour(colour.withAlpha(base * alpha));

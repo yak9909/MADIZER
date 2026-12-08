@@ -47,6 +47,13 @@ void placeInColumns(juce::Rectangle<int> rowArea, std::initializer_list<Knob*> k
     for (auto* k : knobs)
         k->setBounds(rowArea.getX() + col++ * layout::layerColumn, rowArea.getY(), layout::layerColumn, layout::knobH);
 }
+
+// 同じ列の幅のまま、まとまりを欄の中央に置く（ENV・SLICE。2026-12-09 の要望「つまみを中心に寄せる」）
+void placeInColumnsCentred(juce::Rectangle<int> rowArea, std::initializer_list<Knob*> knobs)
+{
+    const int width = (int) knobs.size() * layout::layerColumn;
+    placeInColumns(rowArea.withSizeKeepingCentre(juce::jmin(width, rowArea.getWidth()), rowArea.getHeight()), knobs);
+}
 } // namespace
 
 // ---- LayerList ----
@@ -643,16 +650,7 @@ void WaveformView::paint(juce::Graphics& g)
         const float h = juce::jmax(1.0f, peaks[i] * half * 2.0f);
         (inSelection ? inside : outside).addWithoutMerging({ x, midY - h * 0.5f, peakWidth > 1.0f ? std::ceil(peakWidth) : 1.0f, h });
     }
-    // 選んでいるスライスの波形は光らせる：山を少し太らせた薄い面を下に 2 回重ねる（長方形の一覧のまま塗るので軽い）
-    for (auto [grow, alpha] : { std::pair { 12.0f, 0.007f }, { 6.0f, 0.011f } })   // 隣の山と 10 本ほど重なって濃くなるので、1 枚はごく薄く
-    {
-        juce::RectangleList<float> halo;
-        halo.ensureStorageAllocated(inside.getNumRectangles());
-        for (auto r : inside)
-            halo.addWithoutMerging(r.expanded(grow * 0.5f, juce::jmin(grow, r.getHeight() * 0.5f)));   // 低い山（無音の線）は上下に広げない。広げると四角い帯に見える
-        g.setColour(palette::line.withAlpha(alpha));
-        g.fillRectList(halo);
-    }
+    // 波形には光を付けない（2026-12-09 のユーザーの要望。選んだスライスは明るい色だけで見分ける）
     g.setColour(palette::line.brighter(0.15f));
     g.fillRectList(inside);
     g.setColour(palette::line.withAlpha(0.55f));
@@ -995,7 +993,7 @@ void SlicePanel::resized()
     area.removeFromTop(2 * space);
     soundHeading = area.removeFromTop(label);
     area.removeFromTop(space);
-    placeInColumns(area.removeFromTop(knobH), { start.get(), tune.get(), vol.get(), pan.get() });
+    placeInColumnsCentred(area.removeFromTop(knobH), { start.get(), tune.get(), vol.get(), pan.get() });
 }
 
 void SlicePanel::paint(juce::Graphics& g)
@@ -1283,8 +1281,8 @@ void EnvPanel::resized()
     area.removeFromBottom(space);
     graph.setBounds(area);
 
-    // LAYER・LFO と同じ 56 px の列（以前は幅いっぱいに広げていて、間隔がほかの欄と違った）
-    placeInColumns(knobs, { a.get(), d.get(), s.get(), r.get() });
+    // LAYER・LFO と同じ 56 px の列（以前は幅いっぱいに広げていて、間隔がほかの欄と違った）。まとまりは中央に
+    placeInColumnsCentred(knobs, { a.get(), d.get(), s.get(), r.get() });
 }
 
 // ---- LfoEditor ----
