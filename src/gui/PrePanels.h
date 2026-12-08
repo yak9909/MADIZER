@@ -1,6 +1,8 @@
 #pragma once
 
 #include "gui/PreChain.h"
+#include "gui/PreProcess.h"
+#include "gui/SampleModel.h"
 #include "gui/Widgets.h"
 
 #include <memory>
@@ -59,5 +61,87 @@ private:
     IconButton prevSlice { "previous slice", IconButton::Icon::chevronLeft },
                nextSlice { "next slice", IconButton::Icon::chevronRight };
     juce::String sliceLabel;
+};
+
+// 倍音 EQ の棒（06 §3.3。Serum の倍音の棒と同じ考え方）
+//   上下にドラッグ：その棒の値を描く。ドラッグ中にほかの棒の上へ動くと、その棒も描く
+//   右クリック・ダブルクリック：その棒を 0 dB に戻す
+class HarmonicEqEditor : public juce::Component
+{
+public:
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+    void setGains(harmoniceq::Gains* newGains);
+    int barAt(float x) const;    // 欄の外なら端の棒
+    float dbAt(float y) const;   // -24〜+12 dB に押さえる
+    std::function<void()> onEdited;
+
+private:
+    juce::Rectangle<float> plot() const;
+    float toY(float db) const;
+    void drawTo(int bar, float db);
+
+    harmoniceq::Gains* gains = nullptr;
+    int lastBar = -1;
+    float lastDb = 0.0f;
+};
+
+// EDIT：選んだ処理の設定。見本で中身を作るのは Pitch Flatten と Harmonic EQ だけ
+class PreEditPanel : public Panel
+{
+public:
+    PreEditPanel();
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    void showStep(PreStep* step);   // nullptr なら「Select a process in a chain」
+    PreStep* getShownStep() const { return step; }
+    std::function<void()> onEdited;  // 設定を変えた（ANALYSIS を描き直す）
+
+private:
+    void storeFlatten();
+    juce::Rectangle<int> noteArea() const;
+
+    PreStep* step = nullptr;
+    pitchflatten::Params flatten;
+    harmoniceq::Gains gains;
+    std::unique_ptr<Knob> center, drift;
+    HarmonicEqEditor eq;
+    juce::TextButton resetButton { "RESET" };
+    bool loading = false;
+};
+
+// ANALYSIS：素材全体の波形（処理前を薄く、処理後を重ねる）とピッチ曲線。
+// Ctrl ＋ホイールで拡大縮小、ミドルクリック＋ドラッグでスクロール（MAIN の SAMPLE と同じ）
+class AnalysisView : public Panel
+{
+public:
+    explicit AnalysisView(SampleModel& model);
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+
+    void showFlatten(const pitchflatten::Params* params);   // nullptr なら寄せた曲線を描かない
+    void setNormalized(bool shouldBeNormalized);
+    void setView(float start, float length);
+    float getViewStart() const { return viewStart; }
+    float getViewLength() const { return viewLength; }
+    static constexpr float minViewLength = 1.0f / 32.0f;
+
+private:
+    juce::Rectangle<int> plotBounds() const;   // 波形とピッチの欄を合わせた範囲
+    float toX(float t) const;
+
+    SampleModel& model;
+    std::vector<float> peaks;
+    bool hasFlatten = false, normalized = false, scrolling = false;
+    pitchflatten::Params flatten;
+    float viewStart = 0.0f, viewLength = 1.0f, scrollStartView = 0.0f;
 };
 } // namespace madizer::gui

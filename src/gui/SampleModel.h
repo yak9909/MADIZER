@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <cmath>
 #include <vector>
 
 // 見本の画面で使う、素材のリージョン（スライス）の並び。位置は素材の長さを 1 とした割合。
@@ -79,6 +80,29 @@ public:
             useCandidate((int) i, 0, SliceSettings::loopAuto);
         }
         selected = juce::jlimit(0, size() - 1, selected);
+    }
+
+    // 見本の波形：言葉が並んだようなかたまりを、決まった式で作る（MAIN の SAMPLE と PRE の ANALYSIS で使う）
+    static std::vector<float> demoPeaks()
+    {
+        const int n = 900;
+        std::vector<float> peaks((size_t) n);
+        const float words[][3] = { { 0.02f, 0.14f, 0.9f }, { 0.17f, 0.27f, 0.7f }, { 0.30f, 0.46f, 1.0f },
+                                   { 0.49f, 0.58f, 0.6f }, { 0.61f, 0.78f, 0.85f }, { 0.81f, 0.95f, 0.55f } };
+        for (int i = 0; i < n; ++i)
+        {
+            const float t = (float) i / (float) n;
+            float env = 0.02f;
+            for (auto& w : words)
+                if (t >= w[0] && t <= w[1])
+                {
+                    const float u = (t - w[0]) / (w[1] - w[0]);
+                    env = juce::jmax(env, w[2] * std::pow(std::sin(juce::MathConstants<float>::pi * u), 0.6f));
+                }
+            const float ripple = 0.75f + 0.25f * std::sin((float) i * 0.37f) * std::sin((float) i * 0.051f);
+            peaks[(size_t) i] = env * ripple;
+        }
+        return peaks;
     }
 
     // 見本の素材の 1 周期の長さ（素材の長さに対する割合）：220 Hz の声が 2.4 秒続く想定

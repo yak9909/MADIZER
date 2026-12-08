@@ -388,3 +388,52 @@ TEST_CASE("dropping a dragged row outside the list puts it at an end")
     REQUIRE(chain.step(2).op == PreOp::normalize);
     REQUIRE(chain.size() == 3);
 }
+
+TEST_CASE("dragging across the harmonic bars draws each bar and stays in range")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    harmoniceq::Gains g;
+    HarmonicEqEditor e;
+    e.setBounds(0, 0, 640, 200);
+    e.setGains(&g);
+    REQUIRE(e.barAt(0) == 0);
+    REQUIRE(e.barAt(639) == 31);
+    REQUIRE(e.barAt(-50) == 0);
+    REQUIRE(e.barAt(9999) == 31);
+    // 欄の外までドラッグしても -24〜+12 dB に収まる
+    REQUIRE(e.dbAt(-500) == harmoniceq::maxDb);
+    REQUIRE(e.dbAt(5000) == harmoniceq::minDb);
+}
+
+TEST_CASE("the edit panel shows nothing after its step is cleared")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreEditPanel p;
+    p.setBounds(0, 0, 640, 320);
+    PreStep step { PreOp::pitchFlatten, true, {} };
+    p.showStep(&step);
+    REQUIRE(p.getShownStep() == &step);
+    // 設定がまだない処理には初期値（CENTER・DRIFT 80 %）を書く
+    pitchflatten::Params params;
+    params.center = 0.0f;
+    params.fromVar(step.params);
+    REQUIRE(params.center == 0.8f);
+    p.showStep(nullptr);
+    REQUIRE(p.getShownStep() == nullptr);
+}
+
+TEST_CASE("the analysis view zooms like the waveform view")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    SampleModel model;
+    AnalysisView view(model);
+    view.setBounds(0, 0, 640, 296);
+    view.setView(0.9f, 0.5f);
+    REQUIRE(view.getViewStart() == 0.5f);
+    REQUIRE(view.getViewLength() == 0.5f);
+    view.setView(0.0f, 0.001f);
+    REQUIRE(view.getViewLength() == AnalysisView::minViewLength);
+}

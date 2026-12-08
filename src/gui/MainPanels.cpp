@@ -246,26 +246,8 @@ void LayerPanel::paint(juce::Graphics& g)
 }
 
 // ---- WaveformView ----
-WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(m)
+WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(m), peaks(SampleModel::demoPeaks())
 {
-    // 見本の波形：言葉が並んだようなかたまりを、決まった式で作る
-    const int n = 900;
-    peaks.resize((size_t) n);
-    const float words[][3] = { { 0.02f, 0.14f, 0.9f }, { 0.17f, 0.27f, 0.7f }, { 0.30f, 0.46f, 1.0f },
-                               { 0.49f, 0.58f, 0.6f }, { 0.61f, 0.78f, 0.85f }, { 0.81f, 0.95f, 0.55f } };
-    for (int i = 0; i < n; ++i)
-    {
-        const float t = (float) i / (float) n;
-        float env = 0.02f;
-        for (auto& w : words)
-            if (t >= w[0] && t <= w[1])
-            {
-                const float u = (t - w[0]) / (w[1] - w[0]);
-                env = juce::jmax(env, w[2] * std::pow(std::sin(juce::MathConstants<float>::pi * u), 0.6f));
-            }
-        const float ripple = 0.75f + 0.25f * std::sin((float) i * 0.37f) * std::sin((float) i * 0.051f);
-        peaks[(size_t) i] = env * ripple;
-    }
 
     setupCaption(sliceByLabel, "SLICE BY");
     setupCombo(sliceMethod, SampleModel::methodNames(), model.getMethod());
