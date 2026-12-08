@@ -369,7 +369,11 @@ void WaveformView::setLayerName(const juce::String& name)
 {
     layerName = name;
     const auto count = model.isWhole() ? juce::String("whole sample") : juce::String(model.size()) + " slices";
-    sourceLabel.setText(name + "  /  voice_line.wav  /  " + count, juce::dontSendNotification);
+    // 選んでいるスライスに伸び縮みの区間があれば、伸び縮みのあとの長さの比も出す（D-076）
+    juce::String length;
+    if (! model.region(model.getSelected()).stretches.empty())
+        length = "  /  length x" + juce::String(model.stretchedLength(model.getSelected()), 2);
+    sourceLabel.setText(name + "  /  voice_line.wav  /  " + count + length, juce::dontSendNotification);
 }
 
 void WaveformView::refresh()
@@ -378,6 +382,7 @@ void WaveformView::refresh()
     sensitivity->setEnabled(model.getMethod() == SampleModel::transient);
     resliceButton.setEnabled(model.getMethod() != SampleModel::none);
     sliceMethod.setSelectedItemIndex(model.getMethod(), juce::dontSendNotification);
+    clearSelection();   // 選んだスライス・分け方が変わったら、範囲は前のスライスのものなので消す
     setLayerName(layerName);
     updateCandidateLabel();
     repaint();
@@ -506,7 +511,7 @@ void WaveformView::paint(juce::Graphics& g)
     // 操作のヒント（見出しの行。以前は下の行に置いていた）
     g.setColour(palette::textDim().withAlpha(0.45f));
     g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
-    g.drawText("TOP STRIP: START   CTRL + DRAG: WHERE TO FIND A LOOP", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
+    g.drawText("TOP: START   DRAG: SELECT   CTRL + DRAG: LOOP AREA", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
                juce::Justification::centredLeft);
 
     const auto area = waveBounds();
@@ -656,6 +661,40 @@ void WaveformView::paint(juce::Graphics& g)
     g.setColour(palette::line.withAlpha(0.55f));
     g.fillRectList(outside);
 
+    // 伸び縮みの区間（D-076）：うっすら塗り、両端に縦の線、上に倍率、右端の下に取っ手
+    g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
+    for (int k = 0; k < (int) region.stretches.size(); ++k)
+    {
+        const auto& seg = region.stretches[(size_t) k];
+        const float x0 = toX(seg.from), x1 = toX(seg.to);
+        const auto box = juce::Rectangle<float>(x0, waveTop, x1 - x0, (float) area.getBottom() - waveTop);
+        const auto tint = seg.factor >= 1.0f ? palette::line : palette::textDim();
+        g.setColour(tint.withAlpha(0.08f));
+        g.fillRect(box);
+        g.setColour(tint.withAlpha(0.7f));
+        g.drawVerticalLine(juce::roundToInt(x0), waveTop, (float) area.getBottom());
+        g.drawVerticalLine(juce::roundToInt(x1), waveTop, (float) area.getBottom());
+        const auto handle = stretchHandlePosition(k).toFloat();
+        // 倍率は取っ手の左に右寄せ（区間が狭くても切れないよう、決まった幅で描く）
+        g.drawText("x" + juce::String(seg.factor, 2), juce::Rectangle<float>(handle.x - 46.0f, handle.y - 7.0f, 40.0f, 14.0f),
+                   juce::Justification::centredRight, false);
+        g.setColour(palette::raised);
+        g.fillRoundedRectangle(juce::Rectangle<float>(8.0f, 14.0f).withCentre(handle), 2.0f);
+        g.setColour(tint);
+        g.drawRoundedRectangle(juce::Rectangle<float>(8.0f, 14.0f).withCentre(handle), 2.0f, 1.0f);
+    }
+
+    // 選んだ範囲：白い薄い面と、両端の細い線
+    if (hasSelection())
+    {
+        const float x0 = toX(selectionStart), x1 = toX(selectionEnd);
+        g.setColour(juce::Colours::white.withAlpha(0.07f));
+        g.fillRect(juce::Rectangle<float>(x0, waveTop, x1 - x0, (float) area.getBottom() - waveTop));
+        g.setColour(juce::Colours::white.withAlpha(0.6f));
+        g.drawVerticalLine(juce::roundToInt(x0), waveTop, (float) area.getBottom());
+        g.drawVerticalLine(juce::roundToInt(x1), waveTop, (float) area.getBottom());
+    }
+
     if (searchLabelX >= 0.0f)
     {
         const auto tag = juce::Rectangle<float>(searchLabelX + 3.0f, waveTop + 24.0f, 50.0f, 14.0f);
@@ -785,6 +824,29 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     }
     const float t = toTime(e.x);
     const int before = model.getSelected();
+    pressedOnWave = false;
+
+    // 右クリック：範囲・区間のメニュー（D-076）。スライスの選択は変えない
+    if (e.mods.isPopupMenu())
+    {
+        auto menu = stretchMenu(t);
+        if (menu.getNumItems() > 0)
+            menu.showMenuAsync(menuAtMouse(*this), [safe = juce::Component::SafePointer<WaveformView>(this), t](int result) {
+                if (safe != nullptr && result > 0)
+                    safe->runStretchMenu(t, result);
+            });
+        return;
+    }
+
+    // 区間の取っ手：左右にドラッグして倍率を変える
+    if (const int k = stretchHandleAt(e.getPosition()); k >= 0)
+    {
+        drag = Drag::stretchHandle;
+        stretchSegment = k;
+        stretchStartFactor = model.region(before).stretches[(size_t) k].factor;
+        clearSelection();
+        return;
+    }
 
     // ループ候補の印をクリック：その候補を使う
     if (const int k = candidateAt(e.getPosition()); k >= 0)
@@ -814,6 +876,9 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     else if (drag == Drag::none)
     {
         model.select(model.regionAt(t));
+        // 横に動いたら範囲の選択を始める。動かさずに離したら範囲を消す（D-076）
+        pressedOnWave = true;
+        pressTime = t;
     }
 
     if (model.getSelected() != before && onSliceSelected)
@@ -836,6 +901,23 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
     const float t = toTime(e.x);
     const int i = model.getSelected();
     const auto& s = model.region(i).settings;
+    if (pressedOnWave && drag == Drag::none && std::abs(e.getDistanceFromDragStartX()) >= layout::dragStart)
+        drag = Drag::select;
+    if (drag == Drag::select)
+    {
+        setSelection(pressTime, t);
+        return;
+    }
+    if (drag == Drag::stretchHandle)
+    {
+        // 区間の画面上の幅ぶん右へ動かすと倍率が 1 増える。Shift で細かく
+        const auto& seg = model.region(i).stretches[(size_t) stretchSegment];
+        const float width = juce::jmax(4.0f, toX(seg.to) - toX(seg.from));
+        const float scale = e.mods.isShiftDown() ? 0.2f : 1.0f;
+        model.setStretchFactor(i, stretchSegment, stretchStartFactor + scale * (float) e.getDistanceFromDragStartX() / width);
+        stretchChanged();
+        return;
+    }
     switch (drag)
     {
         case Drag::playStart: model.setPlayStart(i, t); break;
@@ -843,6 +925,8 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
         case Drag::loopStart: model.setLoop(i, t, s.loopEnd); break;
         case Drag::loopEnd:   model.setLoop(i, s.loopStart, t); break;
         case Drag::scroll:
+        case Drag::select:
+        case Drag::stretchHandle:
         case Drag::none:      return;
     }
     if (onRegionEdited)
@@ -861,7 +945,110 @@ void WaveformView::mouseUp(const juce::MouseEvent&)
     }
     if (drag == Drag::scroll)
         setMouseCursor(juce::MouseCursor::NormalCursor);
+    if (pressedOnWave && drag == Drag::none)
+        clearSelection();   // 動かさずに離した：クリック（スライスを選ぶだけ）
+    pressedOnWave = false;
+    stretchSegment = -1;
     drag = Drag::none;
+}
+
+// ---- 範囲の伸び縮み（D-076） ----
+void WaveformView::setSelection(float a, float b)
+{
+    const auto& r = model.region(model.getSelected());
+    selectionStart = juce::jlimit(r.start, r.end, juce::jmin(a, b));
+    selectionEnd = juce::jlimit(r.start, r.end, juce::jmax(a, b));
+    repaint(waveBounds());
+}
+
+void WaveformView::clearSelection()
+{
+    if (! hasSelection())
+        return;
+    selectionStart = selectionEnd = 0.0f;
+    repaint(waveBounds());
+}
+
+juce::PopupMenu WaveformView::stretchMenu(float t)
+{
+    const auto id = [](StretchMenuItem item) { return (int) item; };
+    juce::PopupMenu menu;
+    if (hasSelection() && t >= selectionStart && t <= selectionEnd)
+    {
+        menu.addItem(id(StretchMenuItem::stretch2), "Stretch x2");
+        menu.addItem(id(StretchMenuItem::stretch15), "Stretch x1.5");
+        menu.addItem(id(StretchMenuItem::shrink075), "Shrink x0.75");
+        menu.addItem(id(StretchMenuItem::shrink05), "Shrink x0.5");
+        menu.addSeparator();
+        menu.addItem(id(StretchMenuItem::addMarkers), "Add Stretch Markers");
+        menu.addItem(id(StretchMenuItem::remove), "Remove Stretch",
+                     ! model.region(model.getSelected()).stretches.empty());
+        menu.addSeparator();
+        menu.addItem(id(StretchMenuItem::clearSelection), "Clear Selection");
+    }
+    else if (! hasSelection() && model.stretchAt(model.getSelected(), t) >= 0)
+    {
+        menu.addItem(id(StretchMenuItem::resetSegment), "Reset to x1");
+        menu.addItem(id(StretchMenuItem::removeSegment), "Remove Stretch");
+    }
+    return menu;
+}
+
+void WaveformView::runStretchMenu(float t, int result)
+{
+    const int i = model.getSelected();
+    const auto stretchSelection = [this, i](float factor) {
+        model.addStretch(i, selectionStart, selectionEnd, factor);
+        clearSelection();
+    };
+    switch ((StretchMenuItem) result)
+    {
+        case StretchMenuItem::stretch2:       stretchSelection(2.0f); break;
+        case StretchMenuItem::stretch15:      stretchSelection(1.5f); break;
+        case StretchMenuItem::shrink075:      stretchSelection(0.75f); break;
+        case StretchMenuItem::shrink05:       stretchSelection(0.5f); break;
+        case StretchMenuItem::addMarkers:     stretchSelection(1.0f); break;
+        case StretchMenuItem::remove:
+            model.removeStretches(i, selectionStart, selectionEnd);
+            clearSelection();
+            break;
+        case StretchMenuItem::clearSelection: clearSelection(); break;
+        case StretchMenuItem::resetSegment:   model.setStretchFactor(i, model.stretchAt(i, t), 1.0f); break;
+        case StretchMenuItem::removeSegment:
+            if (const int k = model.stretchAt(i, t); k >= 0)
+            {
+                const auto seg = model.region(i).stretches[(size_t) k];
+                model.removeStretches(i, seg.from, seg.to);
+            }
+            break;
+    }
+    stretchChanged();
+}
+
+juce::Point<int> WaveformView::stretchHandlePosition(int segment) const
+{
+    const auto& list = model.region(model.getSelected()).stretches;
+    if (segment < 0 || segment >= (int) list.size())
+        return {};
+    // 上の方に置く（下の方はループ候補の点とループの両端の印の列なので、重ねない）。上の札・SEARCH の文字より下
+    return { juce::roundToInt(toX(list[(size_t) segment].to)), cursorLane().getBottom() + 56 };
+}
+
+int WaveformView::stretchHandleAt(juce::Point<int> p) const
+{
+    const auto& list = model.region(model.getSelected()).stretches;
+    for (int k = 0; k < (int) list.size(); ++k)
+        if (p.getDistanceFrom(stretchHandlePosition(k)) <= 7)
+            return k;
+    return -1;
+}
+
+void WaveformView::stretchChanged()
+{
+    setLayerName(layerName);
+    repaint();
+    if (onRegionEdited)
+        onRegionEdited();
 }
 
 void WaveformView::setSearchRange(float a, float b)

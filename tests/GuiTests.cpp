@@ -1665,3 +1665,118 @@ TEST_CASE("the source menu has no apply items")
     page.runStepMenu(PreStage::slice, 0, (int) StepMenuItem::applyLinkedToOtherSlices);
     REQUIRE(chainOf(editor, "slice-chain").step(0).link != 0);
 }
+
+// ---- SAMPLE の範囲の伸び縮み（D-076） ----
+namespace
+{
+madizer::gui::WaveformView& waveformOf(juce::Component& editor)
+{
+    auto* w = dynamic_cast<madizer::gui::WaveformView*>(findById(editor, "waveform"));
+    REQUIRE(w != nullptr);
+    return *w;
+}
+} // namespace
+
+TEST_CASE("dragging across the waveform selects a range inside the selected slice")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const auto& r = model.region(model.getSelected());
+    const int y = wave.getHeight() * 2 / 5;
+    const juce::Point<int> press { wave.xOf((r.start + r.end) * 0.5f), y };
+    const juce::Point<int> to { wave.xOf(0.99f), y };   // スライスの外まで
+    wave.mouseDown(mouseAt(wave, press, juce::ModifierKeys::leftButtonModifier));
+    wave.mouseDrag(mouseAt(wave, press.translated(2, 0), juce::ModifierKeys::leftButtonModifier, press));
+    REQUIRE_FALSE(wave.hasSelection());   // 小さな動きはクリックのうち
+    wave.mouseDrag(mouseAt(wave, to, juce::ModifierKeys::leftButtonModifier, press));
+    wave.mouseUp(mouseAt(wave, to, {}, press));
+    REQUIRE(wave.hasSelection());
+    REQUIRE(wave.getSelectionStart() == Catch::Approx((r.start + r.end) * 0.5f).margin(0.01));
+    REQUIRE(wave.getSelectionEnd() == Catch::Approx(r.end));
+}
+
+TEST_CASE("a click without moving clears the selection")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const auto& r = model.region(model.getSelected());
+    wave.setSelection(r.start, (r.start + r.end) * 0.5f);
+    REQUIRE(wave.hasSelection());
+    const juce::Point<int> p { wave.xOf((r.start + r.end) * 0.5f), wave.getHeight() * 2 / 5 };
+    wave.mouseDown(mouseAt(wave, p, juce::ModifierKeys::leftButtonModifier));
+    wave.mouseUp(mouseAt(wave, p, {}, p));
+    REQUIRE_FALSE(wave.hasSelection());
+}
+
+TEST_CASE("the stretch menu stretches the selection")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const int i = model.getSelected();
+    const auto& r = model.region(i);
+    const float a = r.start + (r.end - r.start) * 0.25f, b = r.start + (r.end - r.start) * 0.5f;
+    REQUIRE(menuItems(wave.stretchMenu((a + b) * 0.5f)).empty());   // 範囲も区間もない
+    wave.setSelection(a, b);
+    const auto items = menuItems(wave.stretchMenu((a + b) * 0.5f));
+    REQUIRE(items.at((int) StretchMenuItem::stretch2));
+    REQUIRE(items.at((int) StretchMenuItem::addMarkers));
+    wave.runStretchMenu((a + b) * 0.5f, (int) StretchMenuItem::stretch2);
+    REQUIRE(model.region(i).stretches.size() == 1);
+    REQUIRE(model.region(i).stretches[0].factor == Catch::Approx(2.0f));
+    REQUIRE_FALSE(wave.hasSelection());
+    // 範囲がないとき：区間の上では区間のメニュー
+    const auto segment = menuItems(wave.stretchMenu((a + b) * 0.5f));
+    REQUIRE(segment.count((int) StretchMenuItem::resetSegment) == 1);
+    REQUIRE(segment.count((int) StretchMenuItem::stretch2) == 0);
+}
+
+TEST_CASE("dragging a stretch handle changes the factor")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const int i = model.getSelected();
+    const auto& r = model.region(i);
+    const float a = r.start + (r.end - r.start) * 0.25f, b = r.start + (r.end - r.start) * 0.5f;
+    model.addStretch(i, a, b, 1.0f);
+    const auto handle = wave.stretchHandlePosition(0);
+    const int width = wave.xOf(b) - wave.xOf(a);
+    wave.mouseDown(mouseAt(wave, handle, juce::ModifierKeys::leftButtonModifier));
+    wave.mouseDrag(mouseAt(wave, handle.translated(width, 0), juce::ModifierKeys::leftButtonModifier, handle));
+    wave.mouseUp(mouseAt(wave, handle.translated(width, 0), {}, handle));
+    REQUIRE(model.region(i).stretches[0].factor == Catch::Approx(2.0f).margin(0.05));
+    REQUIRE_FALSE(wave.hasSelection());
+}
+
+TEST_CASE("right-clicking a stretch resets or removes it")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const int i = model.getSelected();
+    const auto& r = model.region(i);
+    const float a = r.start + (r.end - r.start) * 0.25f, b = r.start + (r.end - r.start) * 0.5f;
+    model.addStretch(i, a, b, 3.0f);
+    wave.runStretchMenu((a + b) * 0.5f, (int) StretchMenuItem::resetSegment);
+    REQUIRE(model.region(i).stretches[0].factor == Catch::Approx(1.0f));
+    wave.runStretchMenu((a + b) * 0.5f, (int) StretchMenuItem::removeSegment);
+    REQUIRE(model.region(i).stretches.empty());
+}

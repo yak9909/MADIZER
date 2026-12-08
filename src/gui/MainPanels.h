@@ -72,6 +72,9 @@ private:
 // ふつうのサンプラーとしても使う（10 §3.5.1）：
 //   波形の上の細い帯をクリック・ドラッグ → 再生の開始位置（Q-419）
 //   Ctrl ＋ドラッグ → ループの範囲。ループの両端の印をドラッグして動かす（Harmor と同じ）
+// SAMPLE の範囲の右クリックのメニューの項目（D-076）
+enum class StretchMenuItem { stretch2 = 1, stretch15, shrink075, shrink05, addMarkers, remove, clearSelection, resetSegment, removeSegment };
+
 class WaveformView : public Panel
 {
 public:
@@ -103,8 +106,27 @@ public:
     // 選んでいるリージョンの、ループを探す範囲を決める（Ctrl ＋ドラッグを離したとき。D-067）
     void setSearchRange(float a, float b);
 
+    // ---- 範囲の伸び縮み（D-076。設計書 2026-12-09-slice-apply-stretch-design.md §2） ----
+    // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。選んでいるスライスの中に収める
+    bool hasSelection() const { return selectionEnd > selectionStart; }
+    float getSelectionStart() const { return selectionStart; }
+    float getSelectionEnd() const { return selectionEnd; }
+    void setSelection(float a, float b);
+    void clearSelection();
+    // 右クリックのメニュー：t が範囲の中なら範囲のメニュー、範囲がなく t が区間の上なら区間のメニュー、どちらでもなければ空
+    juce::PopupMenu stretchMenu(float t);
+    void runStretchMenu(float t, int result);
+    juce::Point<int> stretchHandlePosition(int segment) const;   // 区間の右端の下の取っ手（選んでいるリージョンの区間）
+
 private:
-    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll };
+    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchHandle };
+    int stretchHandleAt(juce::Point<int> p) const;   // 取っ手の上なら区間の番号、なければ -1
+    void stretchChanged();                            // 見出しの長さの表示と描き直し
+    float selectionStart = 0.0f, selectionEnd = 0.0f;
+    bool pressedOnWave = false;     // 波形を左ボタンで押した（動いたら範囲の選択を始める）
+    float pressTime = 0.0f;
+    int stretchSegment = -1;        // 取っ手をドラッグしている区間
+    float stretchStartFactor = 1.0f;
     juce::Rectangle<int> waveBounds() const;
     juce::Rectangle<int> cursorLane() const;   // 開始位置のカーソルを置く帯
     float toTime(int x) const;

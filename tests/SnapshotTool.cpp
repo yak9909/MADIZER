@@ -69,6 +69,30 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         waveform->setView(0.0f, 1.0f);
     }
 
+    // 範囲の伸び縮み（D-076）：選んでいるスライスに x2 の区間と x0.5 の区間、その間に選んだ範囲
+    std::function<juce::Component*(juce::Component&)> findMain = [&](juce::Component& c) -> juce::Component* {
+        if (c.getComponentID() == "page-main")
+            return &c;
+        for (auto* child : c.getChildren())
+            if (auto* found = findMain(*child))
+                return found;
+        return nullptr;
+    };
+    auto* mainPage = dynamic_cast<madizer::gui::MainPage*>(findMain(editor));
+    if (auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findWaveform(editor)); waveform != nullptr && mainPage != nullptr)
+    {
+        auto& model = mainPage->getModel();
+        const int i = model.getSelected();
+        const auto& r = model.region(i);
+        const float w = r.end - r.start;
+        model.addStretch(i, r.start + w * 0.15f, r.start + w * 0.4f, 2.0f);
+        model.addStretch(i, r.start + w * 0.75f, r.start + w * 0.9f, 0.5f);
+        waveform->refresh();
+        waveform->setSelection(r.start + w * 0.45f, r.start + w * 0.65f);
+        write("page-0-stretch");
+        waveform->clearSelection();
+    }
+
     // PRE ページ（案 A）：Pitch Flatten を選んだ初めの状態と、Harmonic EQ を足して描いた状態
     std::function<juce::Component*(juce::Component&, const juce::String&)> findById =
         [&](juce::Component& c, const juce::String& id) -> juce::Component* {
