@@ -19,6 +19,9 @@ void drawInset(juce::Graphics& g, juce::Rectangle<float> area, float radius, juc
 juce::Path panelShape(juce::Rectangle<float> area, float corner = 10.0f);
 void drawPanel(juce::Graphics& g, juce::Rectangle<float> area);
 
+// 段の見出し：文字のあとに細い横線を引いて、段を区切る（LAYER・SLICE・PRE の PROCESS で同じ形）
+void drawSectionHeading(juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area);
+
 // 一覧の行の箱（LAYERS、PRE のチェーン）：パネルと同じく左上と右下を斜めに落とした形。
 // 選んだ行は明るい面と縁、左端に光る銀色の帯
 void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected);

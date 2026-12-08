@@ -31,5 +31,6 @@ inline constexpr int layersPanel = titleBar + space + 4 * layerRow + 3 * space +
 inline constexpr int layerColumn = 56;     // LAYER の欄のつまみの列（224 = 56 × 4。どの段も同じ列にそろえる）
 inline constexpr int lowerRow = 296;
 inline constexpr int envPanel = 336;   // ENV の欄の幅。残りの幅に LFO を置く（10 §3.5.1）
+inline constexpr int eqPlot = 128;   // PRE の Harmonic EQ の棒の欄の高さ（番号の行 label は別）
 inline constexpr int ruler = 24;   // ENV の時間の目盛り（16 では数字の下が切れていた。2026-12-08）
 } // namespace madizer::gui::layout

@@ -1,0 +1,71 @@
+#pragma once
+
+#include "gui/PrePanels.h"
+
+#include <memory>
+#include <utility>
+#include <vector>
+
+// PRE ページの PROCESS：処理の設定を上から順に全部並べる欄（Vital・Serum の形）。
+// 設計書：docs/superpowers/specs/2026-12-08-pre-stack-design.md
+//   SOURCE の処理、続けて選んでいるスライスの処理を、処理ごとの「帯」にして並べる。上から下への並びが音の流れと同じ
+//   帯の高さは中身に合わせる。オフの処理と設定のない処理は見出しの行だけ
+//   入りきらないときは縦にスクロールする
+namespace madizer::gui
+{
+class ProcessStack : public Panel
+{
+public:
+    ProcessStack();
+    ~ProcessStack() override;
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    // チェーンを指し直して帯を作り直す。slice は nullptr でもよい。sliceLabel は段の見出し（"SLICE 3" か "REGION"）
+    void setChains(PreChain* source, PreChain* slice, const juce::String& sliceLabel);
+    // 同じチェーンのまま帯を作り直す（足す・消す・並べ替え・オンオフのあと）。帯は PreStep を指すので、
+    // チェーンを変えたら、帯に触る前に必ず呼ぶ
+    void rebuild();
+    void setSelected(PreStage stage, int index);   // -1 で選ばない。選んだ帯を見える位置までスクロールする。onSelect は呼ばない
+
+    int stripCount() const { return (int) strips.size(); }
+    PreStage stripStage(int strip) const;
+    int stripStepIndex(int strip) const;   // チェーンの中の番号
+    bool isStripSelected(int strip) const;
+    juce::Rectangle<int> stripBounds(int strip) const;   // スクロールする中身の座標
+    juce::Component* stripComponent(int strip) const;
+    juce::Viewport& getViewport() { return viewport; }
+    void clickHeader(int strip);   // 帯の見出しの行をクリックしたのと同じ
+    static int stripHeight(const PreStep& step);
+
+    std::function<void(PreStage, int)> onSelect;   // 帯の見出しをクリックした
+    std::function<void()> onEdited;                 // 帯のつまみ・棒で設定を変えた
+    std::function<void()> onToggled;                // 帯の電源で処理のオンオフを変えた（帯は作り直したあと）
+
+private:
+    class Strip;
+    class Content : public juce::Component
+    {
+    public:
+        explicit Content(ProcessStack& o) : owner(o) {}
+        void paint(juce::Graphics& g) override;
+
+    private:
+        ProcessStack& owner;
+    };
+
+    void layoutStrips();
+    void toggled(PreStage stage, int index, bool enabled);
+    void edited();
+
+    PreChain* source = nullptr;
+    PreChain* slice = nullptr;
+    juce::String sliceLabel;
+    juce::Viewport viewport;
+    Content content { *this };
+    std::vector<std::unique_ptr<Strip>> strips;
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> headings;   // 段の見出し（中身の座標）
+    PreStage selectedStage = PreStage::source;
+    int selectedIndex = -1;
+};
+} // namespace madizer::gui

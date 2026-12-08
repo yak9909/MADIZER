@@ -1,5 +1,7 @@
 #include "gui/Skin.h"
 #include "gui/Palette.h"
+#include "gui/MadizerLookAndFeel.h"
+#include "gui/Layout.h"
 
 namespace madizer::gui::skin
 {
@@ -57,6 +59,21 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area)
     g.fillPath(shape);
     g.setColour(palette::outline.brighter(0.25f));
     g.strokePath(shape, juce::PathStrokeType(1.0f));
+}
+
+void drawSectionHeading(juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area)
+{
+    const auto font = uiFont(10.5f).withExtraKerningFactor(0.14f);
+    g.setFont(font);
+    const float textWidth = juce::GlyphArrangement::getStringWidth(font, text);
+    g.setColour(palette::textDim());
+    g.drawText(text, area, juce::Justification::centredLeft);
+    const float x = (float) area.getX() + textWidth + (float) layout::space;
+    if (x < (float) area.getRight())
+    {
+        g.setColour(palette::outline.brighter(0.3f));
+        g.drawHorizontalLine(area.getCentreY(), x, (float) area.getRight());
+    }
 }
 
 void drawListRow(juce::Graphics& g, juce::Rectangle<int> row, bool selected)

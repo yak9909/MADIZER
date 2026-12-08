@@ -38,21 +38,7 @@ juce::String noteName(int note)
     return juce::MidiMessage::getMidiNoteName(note, true, true, 3);
 }
 
-// 段の見出し：文字のあとに細い横線を引いて、段を区切る（LAYER と SLICE で同じ形）
-void drawSectionHeading(juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area)
-{
-    const auto font = uiFont(10.5f).withExtraKerningFactor(0.14f);
-    g.setFont(font);
-    const float textWidth = juce::GlyphArrangement::getStringWidth(font, text);
-    g.setColour(palette::textDim());
-    g.drawText(text, area, juce::Justification::centredLeft);
-    const float x = (float) area.getX() + textWidth + (float) layout::space;
-    if (x < (float) area.getRight())
-    {
-        g.setColour(palette::outline.brighter(0.3f));
-        g.drawHorizontalLine(area.getCentreY(), x, (float) area.getRight());
-    }
-}
+using skin::drawSectionHeading;
 
 // つまみを layerColumn（56 px）の列に左から置く。どのパネルでもつまみの間隔をそろえる（2026-12-08）
 void placeInColumns(juce::Rectangle<int> rowArea, std::initializer_list<Knob*> knobs)

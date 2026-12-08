@@ -3,6 +3,7 @@
 #include "gui/Layout.h"
 #include "gui/Palette.h"
 #include "gui/PrePanels.h"
+#include "gui/ProcessStack.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 
@@ -549,4 +550,84 @@ TEST_CASE("the analysis view zooms like the waveform view")
     REQUIRE(view.getViewLength() == 0.5f);
     view.setView(0.0f, 0.001f);
     REQUIRE(view.getViewLength() == AnalysisView::minViewLength);
+}
+
+// ---- PROCESS（処理を全部並べる欄。docs/superpowers/specs/2026-12-08-pre-stack-design.md） ----
+TEST_CASE("process strips are as tall as their contents")
+{
+    using namespace madizer::gui;
+    // 帯 = 内側の余白 8 ＋ 見出しの行 24 ＋（中身があれば 8 ＋中身）＋ 8
+    REQUIRE(ProcessStack::stripHeight({ PreOp::normalize, true, {} }) == 40);
+    REQUIRE(ProcessStack::stripHeight({ PreOp::pitchFlatten, true, {} }) == 112);   // つまみの段 64
+    REQUIRE(ProcessStack::stripHeight({ PreOp::harmonicEq, true, {} }) == 192);     // 棒の欄 128 ＋番号の行 16
+    REQUIRE(ProcessStack::stripHeight({ PreOp::pitchFlatten, false, {} }) == 40);  // オフは見出しの行だけ
+}
+
+TEST_CASE("the process stack lists the source steps, then the slice steps")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreChain source, slice;
+    source.add(PreOp::normalize, PreStage::source);
+    source.add(PreOp::dcRemove, PreStage::source);
+    slice.add(PreOp::pitchFlatten, PreStage::slice);
+    ProcessStack stack;
+    stack.setBounds(0, 0, 744, 360);
+    stack.setChains(&source, &slice, "SLICE 3");
+    REQUIRE(stack.stripCount() == 3);
+    REQUIRE(stack.stripStage(0) == PreStage::source);
+    REQUIRE(stack.stripStepIndex(1) == 1);
+    REQUIRE(stack.stripStage(2) == PreStage::slice);
+    REQUIRE(stack.stripBounds(1).getY() > stack.stripBounds(0).getBottom());
+    REQUIRE(stack.stripBounds(2).getY() > stack.stripBounds(1).getBottom() + layout::space);   // 間に SLICE 3 の見出し
+
+    // 見出しのクリック：onSelect で段と番号を知らせ、その帯を選んだ印にする
+    std::pair<PreStage, int> clicked { PreStage::source, -1 };
+    stack.onSelect = [&](PreStage s, int i) { clicked = { s, i }; };
+    stack.clickHeader(2);
+    REQUIRE(clicked.first == PreStage::slice);
+    REQUIRE(clicked.second == 0);
+    REQUIRE(stack.isStripSelected(2));
+    REQUIRE_FALSE(stack.isStripSelected(0));
+
+    // 空のチェーン：帯なし
+    PreChain empty;
+    stack.setChains(&empty, nullptr, "REGION");
+    REQUIRE(stack.stripCount() == 0);
+}
+
+TEST_CASE("selecting a strip below the view scrolls it into view")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreChain source;
+    for (int i = 0; i < 6; ++i)
+        source.add(PreOp::harmonicEq, PreStage::source);
+    ProcessStack stack;
+    stack.setBounds(0, 0, 744, 360);
+    stack.setChains(&source, nullptr, "REGION");
+    REQUIRE(stack.getViewport().getViewPositionY() == 0);
+    stack.setSelected(PreStage::source, 5);
+    REQUIRE(stack.isStripSelected(5));
+    REQUIRE(stack.getViewport().getViewArea().contains(stack.stripBounds(5)));
+}
+
+TEST_CASE("rebuilt strips do not take keyboard focus (D-016)")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    PreChain source, slice;
+    source.add(PreOp::harmonicEq, PreStage::source);
+    slice.add(PreOp::pitchFlatten, PreStage::slice);
+    ProcessStack stack;
+    stack.setBounds(0, 0, 744, 360);
+    stack.setChains(&source, &slice, "SLICE 3");
+    std::function<void(juce::Component&)> check = [&](juce::Component& c) {
+        REQUIRE_FALSE(c.getWantsKeyboardFocus());
+        REQUIRE_FALSE(c.getMouseClickGrabsKeyboardFocus());
+        for (auto* child : c.getChildren())
+            check(*child);
+    };
+    for (int i = 0; i < stack.stripCount(); ++i)
+        check(*stack.stripComponent(i));
 }
