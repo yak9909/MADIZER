@@ -49,6 +49,8 @@ TEST_CASE("a chain survives a round trip through var")
     PreChain c;
     c.add(PreOp::harmonicEq, PreStage::source);
     c.step(0).params = juce::Array<juce::var> { 1.0, -3.0 };
+    c.step(0).uid = 7;
+    c.step(0).link = 3;
     c.add(PreOp::normalize, PreStage::source);
     c.setEnabled(1, false);
 
@@ -58,8 +60,25 @@ TEST_CASE("a chain survives a round trip through var")
     REQUIRE(d.step(0).op == PreOp::harmonicEq);
     REQUIRE(d.step(0).enabled);
     REQUIRE(d.step(0).params == c.step(0).params);
+    REQUIRE(d.step(0).uid == 7);
+    REQUIRE(d.step(0).link == 3);
+    REQUIRE(d.step(1).uid == 0);
+    REQUIRE(d.step(1).link == 0);
     REQUIRE(d.step(1).op == PreOp::normalize);
     REQUIRE_FALSE(d.step(1).enabled);
+}
+
+TEST_CASE("inserting a step puts it between rows, or at the end when out of range")
+{
+    PreChain c;
+    c.add(PreOp::normalize, PreStage::source);
+    c.add(PreOp::fade, PreStage::source);
+    c.insert(1, { PreOp::reverse, true, {} });
+    REQUIRE(opsOf(c) == std::vector<PreOp> { PreOp::normalize, PreOp::reverse, PreOp::fade });
+    c.insert(99, { PreOp::breath, true, {} });
+    REQUIRE(opsOf(c).back() == PreOp::breath);
+    REQUIRE(isAllowed(PreOp::dcRemove, PreStage::source));
+    REQUIRE_FALSE(isAllowed(PreOp::dcRemove, PreStage::slice));
 }
 
 TEST_CASE("every process has a display name")

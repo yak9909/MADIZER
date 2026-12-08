@@ -40,11 +40,19 @@ inline std::vector<PreOp> allowedOps(PreStage stage)
              PreOp::harmonicEq, PreOp::harmonicMorph, PreOp::breath };
 }
 
+inline bool isAllowed(PreOp op, PreStage stage)
+{
+    const auto ops = allowedOps(stage);
+    return std::find(ops.begin(), ops.end(), op) != ops.end();
+}
+
 struct PreStep
 {
     PreOp op = PreOp::normalize;
     bool enabled = true;
     juce::var params;   // 処理ごとの設定（PreProcess.h の toVar の形）
+    int uid = 0;        // PrePage の中で一意の番号（0 は未設定。PreLinks.h の assignUids で振る）
+    int link = 0;       // Linked の組の番号（0 は Linked でない。D-073）
 };
 
 class PreChain
@@ -53,11 +61,17 @@ public:
     // 置けない処理なら false。足したら末尾に入る
     bool add(PreOp op, PreStage stage)
     {
-        const auto ops = allowedOps(stage);
-        if (std::find(ops.begin(), ops.end(), op) == ops.end())
+        if (! isAllowed(op, stage))
             return false;
         steps.push_back({ op, true, {} });
         return true;
+    }
+
+    // index は 0〜size に押さえる。置けるかは呼ぶ側が isAllowed で確かめる
+    void insert(int index, PreStep step)
+    {
+        index = juce::jlimit(0, size(), index);
+        steps.insert(steps.begin() + index, std::move(step));
     }
 
     void remove(int index)
@@ -96,6 +110,8 @@ public:
             o->setProperty("op", (int) s.op);
             o->setProperty("on", s.enabled);
             o->setProperty("params", s.params);
+            o->setProperty("uid", s.uid);
+            o->setProperty("link", s.link);
             list.add(juce::var(o));
         }
         return list;
@@ -110,7 +126,9 @@ public:
                 const int op = (int) item["op"];
                 if (op < 0 || op > (int) PreOp::breath)
                     continue;
-                steps.push_back({ (PreOp) op, (bool) item["on"], item["params"] });
+                // uid・link のない前の保存データは 0（未設定・Linked でない）として読む
+                steps.push_back({ (PreOp) op, (bool) item["on"], item["params"],
+                                  (int) item.getProperty("uid", 0), (int) item.getProperty("link", 0) });
             }
     }
 

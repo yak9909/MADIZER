@@ -73,6 +73,7 @@ add_executable(madizer_tests
     tests/ModulationTests.cpp
     tests/LfoShapeTests.cpp
     tests/PreChainTests.cpp
+    tests/PreLinksTests.cpp
     tests/PreProcessTests.cpp
     tests/SnapshotTool.cpp
     tests/BenchTool.cpp)
