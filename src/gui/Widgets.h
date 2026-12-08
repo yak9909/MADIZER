@@ -163,6 +163,9 @@ private:
 // 小さな見出し（PLAYBACK など）
 void setupCaption(juce::Label& label, const juce::String& text);
 
+// 右クリックのメニューの出し方：target の見た目と親を使い、位置はカーソルの所（欄の横ではなく）
+juce::PopupMenu::Options menuAtMouse(juce::Component& target);
+
 // 部品とその子すべてについて、キーボード入力を受け取らないようにする（D-016）
 void disableKeyboardFocus(juce::Component& root);
 } // namespace madizer::gui

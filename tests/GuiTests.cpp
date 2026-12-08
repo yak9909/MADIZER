@@ -1484,3 +1484,102 @@ TEST_CASE("the modulation ring can be grabbed anywhere outside the dial")
     REQUIRE(hit != &shift->getSlider());
     REQUIRE(hit != shift);
 }
+
+// ---- 最終レビューの指摘（2026-12-09） ----
+TEST_CASE("paste linked does not join a different process that took the removed source's number")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.copyStep(PreStage::slice, 0);   // Pitch Flatten（番号が一番大きい）
+    chainPanel(editor, "slice-chain").removeStep(0);
+    chainPanel(editor, "slice-chain").addOp(PreOp::harmonicEq);
+    page.pasteStep(PreStage::slice, -1, true);
+    auto& slice = chainOf(editor, "slice-chain");
+    REQUIRE(slice.size() == 2);
+    REQUIRE(slice.step(0).op == PreOp::harmonicEq);
+    REQUIRE(slice.step(0).link == 0);
+    REQUIRE(slice.step(0).uid != slice.step(1).uid);
+}
+
+TEST_CASE("two paste linked after the source is gone link the pasted steps together")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.copyStep(PreStage::slice, 0);
+    chainPanel(editor, "slice-chain").removeStep(0);
+    page.pasteStep(PreStage::slice, -1, true);
+    page.pasteStep(PreStage::slice, -1, true);
+    auto& slice = chainOf(editor, "slice-chain");
+    REQUIRE(slice.size() == 2);
+    REQUIRE(slice.step(0).link != 0);
+    REQUIRE(slice.step(0).link == slice.step(1).link);
+}
+
+TEST_CASE("paste linked takes the group's current settings")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    page.copyStep(PreStage::slice, 0);
+    auto& slice = chainOf(editor, "slice-chain");
+    pitchflatten::Params p;
+    p.center = 0.3f;
+    slice.step(0).params = p.toVar();   // コピーのあとに元を変える
+    page.pasteStep(PreStage::slice, 0, true);
+    pitchflatten::Params q;
+    q.fromVar(slice.step(1).params);
+    REQUIRE(q.center == Catch::Approx(0.3f));
+}
+
+TEST_CASE("copy from the menu keeps the PRE keys for the next paste")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    chainPanel(editor, "source-chain").select(0);
+    page.releaseKeys();   // メニューの項目のクリックで返ったのと同じ状態
+    page.runStepMenu(PreStage::source, 0, (int) StepMenuItem::copy);
+    REQUIRE(page.isTakingKeys());
+}
+
+TEST_CASE("stepping the slice with a slice row selected gives the keys back")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(1);
+    auto& page = prePageOf(editor);
+    auto& panel = chainPanel(editor, "slice-chain");
+    panel.select(0);
+    panel.onSelect(0);
+    REQUIRE(page.isTakingKeys());
+    page.stepSlice(+1);
+    REQUIRE_FALSE(page.isTakingKeys());
+}
+
+TEST_CASE("step menus open at the mouse, not beside the whole panel")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    const auto options = menuAtMouse(editor);
+    REQUIRE(options.getTargetComponent() == &editor);
+    REQUIRE(options.getTargetScreenArea().getWidth() <= 1);
+    REQUIRE(options.getTargetScreenArea().getHeight() <= 1);
+}

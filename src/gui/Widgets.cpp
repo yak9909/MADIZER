@@ -814,6 +814,11 @@ void setupCaption(juce::Label& label, const juce::String& text)
     label.setBorderSize({ 0, 0, 0, 0 });
 }
 
+juce::PopupMenu::Options menuAtMouse(juce::Component& target)
+{
+    return juce::PopupMenu::Options().withTargetComponent(&target).withMousePosition();
+}
+
 // ---- キーボード入力 ----
 void disableKeyboardFocus(juce::Component& root)
 {

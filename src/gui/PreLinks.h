@@ -15,8 +15,7 @@ struct PreClipboard
 {
     bool has = false;
     PreStep step;         // 写した処理
-    int sourceUid = 0;    // 写した元の処理（Paste Linked で元と同じ組にする）
-    int orphanLink = 0;   // 元が消えていたときに作った組（続けて貼った処理も同じ組にする）
+    int sourceUid = 0;    // 写した元の処理（Paste Linked で元と同じ組にする。元が消えていたら、最初に貼った処理に替える）
 };
 
 namespace prelinks
@@ -46,10 +45,11 @@ inline int newLink(const Chains& chains)
     return largest + 1;
 }
 
-// uid が 0 の処理に、今の最大の次から順に振る
-inline void assignUids(const Chains& chains)
+// uid が 0 の処理に、next から順に振る。next は戻らない（消した処理の番号をほかの処理に使い回さない。
+// 使い回すと、クリップボードの元の番号が別の処理を指してしまう）
+inline void assignUids(const Chains& chains, int& next)
 {
-    int next = newUid(chains);
+    next = std::max(next, newUid(chains));
     forEachStep(chains, [&](PreStep& s) {
         if (s.uid == 0)
             s.uid = next++;
@@ -100,19 +100,22 @@ inline void dropLonely(const Chains& chains)
     });
 }
 
-// Paste Linked で貼る処理に付ける組。元があれば元の組（なければ作って元にも付ける）。
-// 元が消えていれば、クリップボードに覚えた組（なければ作る）
-inline int linkForPaste(const Chains& chains, PreClipboard& clip)
+// クリップボードの元の処理（消えていたら、または別の処理なら nullptr）
+inline PreStep* pasteSource(const Chains& chains, const PreClipboard& clip)
 {
-    if (auto* source = findUid(chains, clip.sourceUid))
-    {
-        if (source->link == 0)
-            source->link = newLink(chains);
-        return source->link;
-    }
-    if (clip.orphanLink == 0)
-        clip.orphanLink = newLink(chains);
-    return clip.orphanLink;
+    auto* source = findUid(chains, clip.sourceUid);
+    return source != nullptr && source->op == clip.step.op ? source : nullptr;
+}
+
+// Paste Linked で貼る処理に付ける組：元の組（元が組でなければ作って元にも付ける）。元がなければ 0
+inline int linkForPaste(const Chains& chains, const PreClipboard& clip)
+{
+    auto* source = pasteSource(chains, clip);
+    if (source == nullptr)
+        return 0;
+    if (source->link == 0)
+        source->link = newLink(chains);
+    return source->link;
 }
 } // namespace prelinks
 } // namespace madizer::gui

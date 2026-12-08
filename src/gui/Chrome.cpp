@@ -450,7 +450,7 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
         updateAnalysis();
     };
 
-    prelinks::assignUids(allChains());
+    prelinks::assignUids(allChains(), nextUid);
     sourcePanel.setChain(&source);
     syncSlice();
 }
@@ -472,7 +472,7 @@ PreChain* PrePage::chainFor(PreStage stage)
 void PrePage::linksChanged()
 {
     const auto chains = allChains();
-    prelinks::assignUids(chains);
+    prelinks::assignUids(chains, nextUid);
     prelinks::dropLonely(chains);
     // 同じチェーンを渡すと、選択を保ったまま行を描き直す
     sourcePanel.setChain(&source);
@@ -480,19 +480,21 @@ void PrePage::linksChanged()
     updateProcess();
 }
 
-void PrePage::insertAndSelect(PreStage stage, int at, PreStep step)
+int PrePage::insertAndSelect(PreStage stage, int at, PreStep step)
 {
     auto* chain = chainFor(stage);
     if (chain == nullptr)
-        return;
+        return 0;
     at = juce::jlimit(0, chain->size(), at);
     step.uid = 0;   // 新しい処理として番号を振り直す
     chain->insert(at, std::move(step));
     linksChanged();
+    const int uid = chain->step(at).uid;
     auto& panel = panelFor(stage);
     panel.select(at);
     if (panel.onSelect)
         panel.onSelect(at);
+    return uid;
 }
 
 void PrePage::copyStep(PreStage stage, int index)
@@ -500,8 +502,8 @@ void PrePage::copyStep(PreStage stage, int index)
     auto* chain = chainFor(stage);
     if (chain == nullptr || index < 0 || index >= chain->size())
         return;
-    prelinks::assignUids(allChains());
-    clipboard = { true, chain->step(index), chain->step(index).uid, 0 };
+    prelinks::assignUids(allChains(), nextUid);
+    clipboard = { true, chain->step(index), chain->step(index).uid };
 }
 
 bool PrePage::canPaste(PreStage stage) const
@@ -520,8 +522,17 @@ void PrePage::pasteStep(PreStage stage, int afterIndex, bool linked)
     if (chain == nullptr || ! canPaste(stage))
         return;
     auto step = clipboard.step;
-    step.link = linked ? prelinks::linkForPaste(allChains(), clipboard) : 0;
-    insertAndSelect(stage, afterIndex < 0 ? chain->size() : afterIndex + 1, std::move(step));
+    step.link = 0;
+    auto* source = linked ? prelinks::pasteSource(allChains(), clipboard) : nullptr;
+    if (source != nullptr)
+    {
+        step.params = source->params;   // 組の今の設定（コピーしたあとに元を変えていても揃える）
+        step.link = prelinks::linkForPaste(allChains(), clipboard);
+    }
+    const int uid = insertAndSelect(stage, afterIndex < 0 ? chain->size() : afterIndex + 1, std::move(step));
+    // 元が消えていたら、貼った処理を新しい元にする（続けて Paste Linked した処理と組になる）
+    if (linked && source == nullptr)
+        clipboard.sourceUid = uid;
 }
 
 void PrePage::duplicateStep(PreStage stage, int index, bool linked)
@@ -543,17 +554,29 @@ void PrePage::pasteToAllSlices(bool linked)
         return;
     if (model.getSliceGeneration() != knownGeneration)
         syncSlice();   // 分け直したあとなら、先に古いスライスのチェーンを消す
-    // 組は 1 回の操作で 1 つ（元があれば元の組）
-    const int link = linked ? prelinks::linkForPaste(allChains(), clipboard) : 0;
+    // 組は 1 回の操作で 1 つ（元があれば元の組と、組の今の設定。元が消えていれば新しい組）
+    auto* source = linked ? prelinks::pasteSource(allChains(), clipboard) : nullptr;
+    auto pasted = clipboard.step;
+    pasted.uid = 0;
+    pasted.link = 0;
+    if (source != nullptr)
+    {
+        pasted.params = source->params;
+        pasted.link = prelinks::linkForPaste(allChains(), clipboard);
+    }
+    else if (linked)
+    {
+        pasted.link = prelinks::newLink(allChains());
+    }
     for (int i = 0; i < model.size(); ++i)
     {
-        auto step = clipboard.step;
-        step.uid = 0;
-        step.link = link;
         auto& chain = slices[i];
-        chain.insert(chain.size(), std::move(step));
+        chain.insert(chain.size(), pasted);
     }
     linksChanged();
+    // 元が消えていたら、最初のスライスに貼った処理を新しい元にする
+    if (linked && source == nullptr && slices[0].size() > 0)
+        clipboard.sourceUid = slices[0].step(slices[0].size() - 1).uid;
 }
 
 void PrePage::makeUnique(PreStage stage, int index)
@@ -609,11 +632,14 @@ void PrePage::runStepMenu(PreStage stage, int index, int result)
         case StepMenuItem::moveUp:                 panel.moveStep(index, index - 1); break;
         case StepMenuItem::moveDown:               panel.moveStep(index, index + 2); break;
     }
+    // メニューの項目のクリックで返ったキーを、選んでいる処理があれば取り直す（Copy のあとの Ctrl+V のため）
+    if (sourcePanel.getSelected() >= 0 || slicePanel.getSelected() >= 0)
+        takeKeys();
 }
 
 void PrePage::showStepMenu(PreStage stage, int index, juce::Component& target)
 {
-    stepMenu(stage, index).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target),
+    stepMenu(stage, index).showMenuAsync(menuAtMouse(target),
                                          [safe = juce::Component::SafePointer<PrePage>(this), stage, index](int result) {
                                              if (safe != nullptr && result > 0)
                                                  safe->runStepMenu(stage, index, result);
@@ -650,6 +676,9 @@ void PrePage::releaseKeys()
 void PrePage::releaseKeysIfOutside(const juce::MouseEvent& e)
 {
     auto* c = e.eventComponent;
+    // 別の窓（右クリックのメニューの窓など）のクリックでは返さない。メニューの項目は runStepMenu が決める
+    if (c != nullptr && c->getTopLevelComponent() != getTopLevelComponent())
+        return;
     const auto within = [c](juce::Component& area) { return c == &area || area.isParentOf(c); };
     if (c != nullptr && (within(sourcePanel) || within(slicePanel) || process.isOnHeader(e)))
         return;
@@ -702,6 +731,9 @@ void PrePage::syncSlice()
     const int index = model.getSelected();
     slicePanel.setChain(&slices[index]);
     slicePanel.setSliceLabel(sliceTitle());
+    // スライスを替えて選択が外れたら、キーを DAW に返す（D-072）
+    if (sourcePanel.getSelected() < 0 && slicePanel.getSelected() < 0)
+        releaseKeys();
     updateProcess();
 }
 
@@ -801,7 +833,7 @@ void PrePage::loadState(const juce::var& state)
         for (auto& item : *list)
             slices[(int) item["slice"]].fromVar(item["chain"]);
     knownGeneration = (int) state["generation"];
-    prelinks::assignUids(allChains());
+    prelinks::assignUids(allChains(), nextUid);
 
     sourcePanel.setChain(&source);
     syncSlice();

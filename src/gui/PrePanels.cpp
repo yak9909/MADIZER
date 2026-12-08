@@ -178,7 +178,7 @@ void ChainPanel::showRowMenu(int index)
     menu.addItem(1, "Remove");
     menu.addItem(2, "Move up", index > 0);
     menu.addItem(3, "Move down", index < size() - 1);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+    menu.showMenuAsync(menuAtMouse(*this),
                        [safe = juce::Component::SafePointer<ChainPanel>(this), index](int result) {
                            if (safe == nullptr)
                                return;

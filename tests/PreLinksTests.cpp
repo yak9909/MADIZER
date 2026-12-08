@@ -15,7 +15,8 @@ TEST_CASE("uids are unique across chains and new ones come after the largest")
     b.step(0).uid = 5;
     const std::vector<PreChain*> chains { &a, &b };
 
-    prelinks::assignUids(chains);
+    int next = 1;
+    prelinks::assignUids(chains, next);
     std::set<int> uids { a.step(0).uid, a.step(1).uid, b.step(0).uid };
     REQUIRE(uids.size() == 3);
     REQUIRE(uids.count(0) == 0);
@@ -23,6 +24,13 @@ TEST_CASE("uids are unique across chains and new ones come after the largest")
     REQUIRE(prelinks::newUid(chains) == *uids.rbegin() + 1);
     REQUIRE(prelinks::findUid(chains, 5) == &b.step(0));
     REQUIRE(prelinks::findUid(chains, 0) == nullptr);
+
+    // 番号は戻らない：最大の処理を消してから足しても、消した番号は使わない
+    const int removed = b.step(0).uid;
+    b.remove(0);
+    b.add(PreOp::fade, PreStage::slice);
+    prelinks::assignUids(chains, next);
+    REQUIRE(b.step(0).uid > removed);
 }
 
 TEST_CASE("editing a linked step copies its params to the other members only")
@@ -32,7 +40,8 @@ TEST_CASE("editing a linked step copies its params to the other members only")
     a.add(PreOp::pitchFlatten, PreStage::slice);
     b.add(PreOp::pitchFlatten, PreStage::slice);
     const std::vector<PreChain*> chains { &a, &b };
-    prelinks::assignUids(chains);
+    int next = 1;
+    prelinks::assignUids(chains, next);
     a.step(0).link = 1;
     b.step(0).link = 1;
     REQUIRE(prelinks::linkCount(chains, 1) == 2);
@@ -59,7 +68,7 @@ TEST_CASE("a link with one member left is dropped")
     REQUIRE(a.step(2).link == 0);
 }
 
-TEST_CASE("pasting linked joins the source, or a shared orphan link when the source is gone")
+TEST_CASE("pasting linked joins the source only when it is still there and the same process")
 {
     PreChain a;
     a.add(PreOp::normalize, PreStage::source);
@@ -75,12 +84,12 @@ TEST_CASE("pasting linked joins the source, or a shared orphan link when the sou
     REQUIRE(a.step(0).link == link);
     REQUIRE(prelinks::linkForPaste(chains, clip) == link);
 
-    PreClipboard gone;
-    gone.has = true;
+    PreClipboard gone = clip;
     gone.sourceUid = 99;
-    const int orphan = prelinks::linkForPaste(chains, gone);
-    REQUIRE(orphan != 0);
-    REQUIRE(orphan != link);
-    REQUIRE(gone.orphanLink == orphan);
-    REQUIRE(prelinks::linkForPaste(chains, gone) == orphan);
+    REQUIRE(prelinks::linkForPaste(chains, gone) == 0);
+
+    PreClipboard otherOp = clip;
+    otherOp.step.op = PreOp::fade;   // 同じ番号でも別の処理なら元とみなさない
+    REQUIRE(prelinks::pasteSource(chains, otherOp) == nullptr);
+    REQUIRE(prelinks::linkForPaste(chains, otherOp) == 0);
 }

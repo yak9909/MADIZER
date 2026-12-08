@@ -160,7 +160,7 @@ public:
 private:
     PreChain* chainFor(PreStage stage);
     ChainPanel& panelFor(PreStage stage) { return stage == PreStage::source ? sourcePanel : slicePanel; }
-    void insertAndSelect(PreStage stage, int at, PreStep step);
+    int insertAndSelect(PreStage stage, int at, PreStep step);   // 入れた処理の uid を返す
     void linksChanged();   // 処理を足した・組を変えたあと：uid を振り、1 つだけの組を外し、一覧と帯を直す
     void syncSlice();       // 選んでいるスライスのチェーンを出す。分け直していたらスライスのチェーンを消す
     void updateProcess();   // チェーンが変わったあと：PROCESS の帯を作り直し、ANALYSIS を描き直す
@@ -173,6 +173,7 @@ private:
     std::map<int, PreChain> slices;
     int knownGeneration = 0;
     PreClipboard clipboard;
+    int nextUid = 1;   // 次に振る処理の番号。戻らない（消した番号を使い回さない）
     bool takingKeys = false;
 
     struct KeyRelease : juce::MouseListener
