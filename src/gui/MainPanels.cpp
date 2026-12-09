@@ -5,6 +5,7 @@
 #include "gui/Palette.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <algorithm>
 
 namespace madizer::gui
 {
@@ -668,7 +669,8 @@ void WaveformView::paint(juce::Graphics& g)
         const auto& seg = region.stretches[(size_t) k];
         const float x0 = toX(seg.from), x1 = toX(seg.to);
         const auto box = juce::Rectangle<float>(x0, waveTop, x1 - x0, (float) area.getBottom() - waveTop);
-        const auto tint = seg.factor >= 1.0f ? palette::line : palette::textDim();
+        // 伸ばす区間はうっすら青（範囲の白と見分ける）、縮める区間は灰色
+        const auto tint = seg.factor >= 1.0f ? palette::modulation : palette::textDim();
         g.setColour(tint.withAlpha(0.08f));
         g.fillRect(box);
         g.setColour(tint.withAlpha(0.7f));
@@ -826,8 +828,9 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     const int before = model.getSelected();
     pressedOnWave = false;
 
-    // 右クリック：範囲・区間のメニュー（D-076）。スライスの選択は変えない
-    if (e.mods.isPopupMenu())
+    // 右クリック：範囲・区間のメニュー（D-076）。スライスの選択は変えない。
+    // Mac の Ctrl ＋クリックも isPopupMenu になるが、Ctrl ＋ドラッグは探す範囲（D-067）に使うので右ボタンだけ見る
+    if (e.mods.isRightButtonDown())
     {
         auto menu = stretchMenu(t);
         if (menu.getNumItems() > 0)
@@ -881,8 +884,14 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
         pressTime = t;
     }
 
-    if (model.getSelected() != before && onSliceSelected)
-        onSliceSelected(model.getSelected());
+    if (model.getSelected() != before)
+    {
+        // 範囲は前のスライスのもの。見出しの長さ（length xN.NN）も新しいスライスに合わせる
+        clearSelection();
+        setLayerName(layerName);
+        if (onSliceSelected)
+            onSliceSelected(model.getSelected());
+    }
     if (drag != Drag::none && onRegionEdited)
         onRegionEdited();
     updateCandidateLabel();
@@ -910,6 +919,8 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
     }
     if (drag == Drag::stretchHandle)
     {
+        if (stretchSegment < 0 || stretchSegment >= (int) model.region(i).stretches.size())
+            return;
         // 区間の画面上の幅ぶん右へ動かすと倍率が 1 増える。Shift で細かく
         const auto& seg = model.region(i).stretches[(size_t) stretchSegment];
         const float width = juce::jmax(4.0f, toX(seg.to) - toX(seg.from));
@@ -981,12 +992,16 @@ juce::PopupMenu WaveformView::stretchMenu(float t)
         menu.addItem(id(StretchMenuItem::shrink05), "Shrink x0.5");
         menu.addSeparator();
         menu.addItem(id(StretchMenuItem::addMarkers), "Add Stretch Markers");
-        menu.addItem(id(StretchMenuItem::remove), "Remove Stretch",
-                     ! model.region(model.getSelected()).stretches.empty());
+        // 範囲にかかる区間があるときだけ選べる
+        const auto& list = model.region(model.getSelected()).stretches;
+        const bool overlaps = std::any_of(list.begin(), list.end(), [this](const StretchSegment& s) {
+            return s.from < selectionEnd && s.to > selectionStart;
+        });
+        menu.addItem(id(StretchMenuItem::remove), "Remove Stretch", overlaps);
         menu.addSeparator();
         menu.addItem(id(StretchMenuItem::clearSelection), "Clear Selection");
     }
-    else if (! hasSelection() && model.stretchAt(model.getSelected(), t) >= 0)
+    else if (model.stretchAt(model.getSelected(), t) >= 0)
     {
         menu.addItem(id(StretchMenuItem::resetSegment), "Reset to x1");
         menu.addItem(id(StretchMenuItem::removeSegment), "Remove Stretch");

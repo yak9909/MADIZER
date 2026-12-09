@@ -68,12 +68,14 @@ private:
     std::unique_ptr<Knob> oct, sem, fin, crs, keep, shift, vol, pan, unison, detune, spread, randomStart;
 };
 
+// SAMPLE の範囲の右クリックのメニューの項目（D-076）
+enum class StretchMenuItem { stretch2 = 1, stretch15, shrink075, shrink05, addMarkers, remove, clearSelection, resetSegment, removeSegment };
+
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
 // ふつうのサンプラーとしても使う（10 §3.5.1）：
 //   波形の上の細い帯をクリック・ドラッグ → 再生の開始位置（Q-419）
-//   Ctrl ＋ドラッグ → ループの範囲。ループの両端の印をドラッグして動かす（Harmor と同じ）
-// SAMPLE の範囲の右クリックのメニューの項目（D-076）
-enum class StretchMenuItem { stretch2 = 1, stretch15, shrink075, shrink05, addMarkers, remove, clearSelection, resetSegment, removeSegment };
+//   ドラッグ → 範囲の選択。右クリックで伸び縮みの区間を付ける（D-076）
+//   Ctrl ＋ドラッグ → ループを探す範囲（D-067）。ループの両端の印をドラッグして動かす（Harmor と同じ）
 
 class WaveformView : public Panel
 {
@@ -109,6 +111,7 @@ public:
     // ---- 範囲の伸び縮み（D-076。設計書 2026-12-09-slice-apply-stretch-design.md §2） ----
     // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。選んでいるスライスの中に収める
     bool hasSelection() const { return selectionEnd > selectionStart; }
+    juce::String getSourceText() const { return sourceLabel.getText(); }   // 見出しの右の情報（テスト用）
     float getSelectionStart() const { return selectionStart; }
     float getSelectionEnd() const { return selectionEnd; }
     void setSelection(float a, float b);

@@ -310,7 +310,7 @@ public:
             s.candidate = item[11];
             s.searchStart = (float) item[12];
             s.searchEnd = (float) item[13];
-            if (auto* stretches = item[14].getArray())   // 前の保存データにはない
+            if (auto* stretches = item.size() > 14 ? item[14].getArray() : nullptr)   // 前の保存データにはない
                 for (int k = 0; k + 2 < stretches->size(); k += 3)
                     r.stretches.push_back({ (float) (*stretches)[k], (float) (*stretches)[k + 1], (float) (*stretches)[k + 2] });
             regions.push_back(r);

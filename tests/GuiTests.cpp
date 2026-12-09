@@ -1716,6 +1716,34 @@ TEST_CASE("a click without moving clears the selection")
     REQUIRE_FALSE(wave.hasSelection());
 }
 
+TEST_CASE("clicking another slice clears the selection and updates the length text")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    REQUIRE(model.size() > 1);
+    const int first = model.getSelected();
+    const int other = first == 0 ? 1 : 0;
+    const auto& r = model.region(first);
+    wave.setSelection(r.start, (r.start + r.end) * 0.5f);
+    wave.runStretchMenu((r.start + r.end) * 0.25f, (int) StretchMenuItem::stretch2);
+    REQUIRE(wave.getSourceText().contains("length x"));
+    wave.setSelection(r.start, (r.start + r.end) * 0.5f);
+    REQUIRE(wave.hasSelection());
+
+    // 別のスライスをクリック：範囲は消え、区間のないスライスでは長さを出さない
+    const auto& o = model.region(other);
+    const juce::Point<int> p { wave.xOf((o.start + o.end) * 0.5f), wave.getHeight() * 2 / 5 };
+    wave.mouseDown(mouseAt(wave, p, juce::ModifierKeys::leftButtonModifier));
+    wave.mouseUp(mouseAt(wave, p, {}, p));
+    REQUIRE(model.getSelected() == other);
+    REQUIRE_FALSE(wave.hasSelection());
+    REQUIRE_FALSE(wave.getSourceText().contains("length x"));
+}
+
 TEST_CASE("the stretch menu stretches the selection")
 {
     using namespace madizer::gui;
