@@ -223,6 +223,8 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 | D-072 | PRE で処理を選んでいる間（CHAIN の行か PROCESS の帯の見出しをクリックしたあと）だけ、Ctrl+C・Ctrl+V・Ctrl+Shift+V・Ctrl+D・Esc を受け取る。ほかのキーは DAW に渡す。欄の外のクリック・ページの切り替え・Esc で DAW に返す（D-016 の例外）。理由：2026-12-09 のユーザーの要望「ショートカットキーで処理をコピー・貼り付け、Ctrl+D で複製」と、3 案からの選択 | 10 |
 | D-073 | 設定（params）が同期した処理を **Linked**、独立させる操作を **Make Unique** と呼ぶ。組は SOURCE とすべてのスライスをまたぐ。オン・オフと並びの位置は処理ごとに別。理由：2026-12-09 のユーザーの要望と選択（FL Studio・Bitwig の Make Unique、Blender の Linked Duplicate と同じ言葉） | 10 |
 | D-074 | モジュレーションの量は、輪のドラッグに加え、Alt ＋つまみのドラッグで変える（Serum と同じ）。輪はつまみのまわりのすき間全体でつかめる。理由：2026-12-09 の指摘「量を動かす操作がしづらい」 | 10 |
+| D-075 | SLICE の処理の右クリックに **Apply Linked to Other Slices**（先頭）と **Apply to Other Slices** を置く。1 手で、ほかのすべてのスライスの末尾に写しを入れる（Linked なら元と同じ組）。元のスライスには足さず、クリップボードも変えない。同じ組の処理をすでに持つスライスには足さない。分けていないときやスライスが 1 つのときは灰色、SOURCE の処理には出さない。Paste to All Slices 系は残す。理由：2026-12-09 のユーザーの要望「選択中の SLICE の FX を他の SLICE にも適用したい場面が多い」。設計書 `superpowers/specs/2026-12-09-slice-apply-stretch-design.md` §1 | 10 |
+| D-076 | SAMPLE の波形で範囲を選び（左ドラッグ）、右クリックのメニューで倍率を選ぶと、その範囲が伸び縮みの区間（ストレッチ。素材の中の位置と倍率 0.25〜4）になる。区間の右端の取っ手を左右にドラッグして倍率を直す。区間はリージョンが持ち、元の音は壊さない。分け直すと消え、A/B に入る。伸ばし方（リサンプル・PSOLA・タイムストレッチ）と子音を伸ばさない工夫は 05・03 の本番で決める。理由：2026-12-09 のユーザーの要望「選択範囲を決めてコンテキストメニューから伸縮」と、REAPER のストレッチマーカーなどの調査（`research/time-stretch.md`）。設計書 `superpowers/specs/2026-12-09-slice-apply-stretch-design.md` §2 | 04, 10 |
 | D-053 | フレームワークは JUCE 8（C++）を AGPLv3 で使う。CLAP は clap-juce-extensions で出す（JUCE が公式に CLAP に対応したら切り替えを検討する）。MADIZER も AGPLv3 で公開する | research/frameworks.md |
 
 ---

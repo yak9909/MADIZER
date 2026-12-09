@@ -25,6 +25,8 @@
 - D-072：PRE で処理を選んでいる間だけ、Ctrl+C・Ctrl+V・Ctrl+Shift+V・Ctrl+D・Esc を受け取る（D-016 の例外。§3.1）
 - D-073：値が同期した処理を Linked、独立させる操作を Make Unique と呼ぶ。同期するのは設定だけ（§3.5.1）
 - D-074：モジュレーションの量は、輪のドラッグに加え、Alt ＋つまみのドラッグでも変える。輪はつまみのまわりのすき間全体でつかめる（§3.10）
+- D-075：SLICE の処理を右クリックの Apply Linked to Other Slices・Apply to Other Slices で、1 手でほかのスライスへ写す（§3.5.1）
+- D-076：SAMPLE で範囲を選んで右クリックで伸び縮みの区間を付け、区間の取っ手のドラッグで倍率を直す（§3.5.1、04 §3.1）
 
 ## 3. 仕様
 
@@ -178,6 +180,7 @@ FL Studio と REAPER では必ず確かめる。Ableton Live、Cubase、Bitwig �
 | ループを探す範囲（D-067） | 波形の上を Ctrl ＋ドラッグで引く。手を離すと、その中の候補を並べて一番よいものを使う。範囲は青い点線と「SEARCH」の札で出す（引くまでは出さない）。2026-12-08 までは Ctrl ＋ドラッグでループそのものを引いていた | 04 §3.2.5.1 |
 | ループの範囲の微調整 | 下の帯の両端の印をドラッグして動かす（Harmor と同じ）。動かすと「手で決める」になる | 04 §3.2.5 |
 | 固定範囲（伸ばさない部分） | 波形の上に斜線で出す | 04 §3.1 |
+| 範囲の選択と伸び縮み（D-076） | 波形の上を左ボタンで横に 4 px 以上ドラッグして範囲を選ぶ（選んでいるスライスの中に収める。白い薄い面と両端の線）。動かさないクリックはスライスを選び、範囲を消す。範囲の上の右クリック：Stretch x2・Stretch x1.5・Shrink x0.75・Shrink x0.5、Add Stretch Markers（倍率 1 の区間）、Remove Stretch、Clear Selection。区間はうっすら青で塗り、両端に縦の線、倍率の文字（`x2.00`）と取っ手は波形の上の方（カーソルの帯の下 56 px。下の方はループ候補の点とループの印と重なるため）。取っ手を左右にドラッグして倍率を直す（区間の画面上の幅ぶんで 1。Shift で 1/5。0.25〜4）。範囲がないときの区間の上の右クリック：Reset to x1・Remove Stretch。見出しの右の情報に、区間があれば `length x1.25` のように伸び縮みのあとの長さの比を出す。波形は素材の時間のまま描く（見本は音を処理しない）。見出しのヒントは「TOP: START   DRAG: SELECT   CTRL + DRAG: LOOP AREA」。設計書 `../superpowers/specs/2026-12-09-slice-apply-stretch-design.md` §2 | 04 §3.1 |
 | 波形の拡大縮小とスクロール | マウスホイールで、マウスの位置を中心に拡大縮小（Ctrl は要らない。2026-12-09 のユーザーの要望。一番拡大して全体の 1/32）。Shift ＋ホイールかタッチパッドの横の動きで左右に送る。ミドルクリック＋ドラッグで左右にスクロール（2026-12-08 のユーザーの要望）。ミドルクリックのダブルクリックで全体に戻す。拡大している間は、波形の下の端に全体のどこを見ているかを細い帯で出す（見本に入れた） | ― |
 | スライス（リージョン）ごとの ENV のセット、終わり方、ループ（なし・自動・手）と動き方（Forward / Ping pong。Q-420）、ノートを離したとき、キー、基準ピッチ、開始位置、音量・パン・ピッチ | SLICE。分けないときは REGION と表示する | 04 §3.1、§3.4.1、§3.4.2 |
 | ENV 1〜4、セット（A・B…・グローバル）の選択と追加、ADSR、テンポ同期 | ENV。LFO を隣に置くため幅を 336 に詰め、見出しの行には ENV の番号・取っ手・セットの名前・Lock だけを置く。A・D・S・R のつまみはグラフの下に横 1 列に並べる | 09 §3.2 |
@@ -215,9 +218,9 @@ UNISON ────────────────────────
 |---|---|---|
 | 素材単位のチェーン | 右上の左の SOURCE CHAIN。置ける処理：Normalize、Reverse、DC Remove、Fade、Harmonic EQ、Harmonic Morph、Breath（見本） | 03 §3.2 |
 | リージョン単位のチェーン | 右上の右の SLICE CHAIN。置ける処理：Pitch Flatten、Normalize、Reverse、Fade、Harmonic EQ、Harmonic Morph、Breath（見本）。見出しの行の「◀ SLICE n ▶」は MAIN で選んでいるスライスと同じで、送ると MAIN の選択も変わる。分けないときは REGION。分け直したら（D-024）スライスのチェーンは消える | 03 §3.2 |
-| チェーンの操作 | 1 行は LAYERS と同じ箱（高さ 32）。左の ≡ をドラッグして並べ替え（動かしている行の半透明の写しがカーソルについて動き、元の行は薄くなる。差し込む位置に横線。一覧の外で離すと端へ）、右の ⏻ でオンオフ、右クリックで処理のメニュー（Copy・Paste・Paste Linked・Duplicate・Duplicate Linked・Paste to All Slices・Paste Linked to All Slices、Linked なら Make Unique、Remove・Move up・Move down。PROCESS の帯の見出しの右クリックも同じ）、名前の上を縦に 4 px 以上ドラッグしても並べ替え（2026-12-09）、「+ ADD」でその段に置ける処理のメニュー。足した処理を選んだ状態にする。どちらかのチェーンで選ぶと、もう片方の選択は外れる | ― |
+| チェーンの操作 | 1 行は LAYERS と同じ箱（高さ 32）。左の ≡ をドラッグして並べ替え（動かしている行の半透明の写しがカーソルについて動き、元の行は薄くなる。差し込む位置に横線。一覧の外で離すと端へ）、右の ⏻ でオンオフ、右クリックで処理のメニュー（SLICE の処理なら先頭に Apply Linked to Other Slices・Apply to Other Slices（D-075）、続けて Copy・Paste・Paste Linked・Duplicate・Duplicate Linked・Paste to All Slices・Paste Linked to All Slices、Linked なら Make Unique、Remove・Move up・Move down。PROCESS の帯の見出しの右クリックも同じ）、名前の上を縦に 4 px 以上ドラッグしても並べ替え（2026-12-09）、「+ ADD」でその段に置ける処理のメニュー。足した処理を選んだ状態にする。どちらかのチェーンで選ぶと、もう片方の選択は外れる | ― |
 | 処理の設定 | 左の列の PROCESS：SOURCE の処理、続けて選んでいるスライスの処理（見出しは SLICE n か REGION）の設定を上から順に全部並べる（Vital・Serum の形。2026-12-08 の指摘「EDIT 窓の余白がもったいない」）。帯の高さは中身に合わせ、オフの処理は見出しの行だけ。入りきらないときは縦にスクロールし、一覧で選んだ処理の帯が見える位置まで送る。帯の見出しの行をクリックすると一覧の行も選ぶ。帯の右に電源（一覧と同じオンオフ）。帯の見出しの行の左の ≡（か見出しの名前の上を縦に 4 px 以上）をドラッグして、同じ段（SOURCE かスライス）の中で並べ替える（CHAIN と同じ写しと横線。一覧の並びも同じに変わる。欄の上下の端では自動でスクロール）。見本は 2 つ：Pitch Flatten は CENTER・DRIFT（0〜100 %、初期値 80 %。Melodyne と同じ考え方。説明文はつまみの下に 3 行）、Harmonic EQ は倍音 1〜32 の棒（-24〜+12 dB。なぞって描く、右クリック・ダブルクリックで 0 dB、見出しの右に RESET）。ほかの処理は「no settings yet」。処理がないときは「Add a process with + ADD」。設計書 `../superpowers/specs/2026-12-08-pre-stack-design.md` | 03 §3.3、06 §3.3 |
-| コピー・貼り付け・Linked（D-072・D-073） | Paste は選んだ処理のすぐ下に独立した写しを入れる。Paste Linked は元の処理と同じ組（Linked）にする。Duplicate はすぐ下に写す（クリップボードは変えない）。Paste to All Slices はすべてのスライスのチェーンの末尾へ。その段に置けない処理（SOURCE の DC Remove を SLICE へ、など）は灰色。Linked の処理は、設定（つまみ・棒）を変えると同じ組の全部に写す（オン・オフと並びの位置は別）。印は名前の右の鎖のアイコンと組の数。残りが 1 つになった組（相手を消した、分け直してスライスのチェーンが消えた）は外す。Make Unique で組から外す（値はそのまま）。クリップボードはプラグインの中だけで、A/B には入らない。名前は FL Studio・Bitwig の Make Unique、Blender の Linked Duplicate と同じ言葉（ユーザーが選んだ）。設計書 `../superpowers/specs/2026-12-09-pre-copy-linked-design.md` | ― |
+| コピー・貼り付け・Linked（D-072・D-073） | Paste は選んだ処理のすぐ下に独立した写しを入れる。Paste Linked は元の処理と同じ組（Linked）にする。Duplicate はすぐ下に写す（クリップボードは変えない）。Paste to All Slices はすべてのスライスのチェーンの末尾へ。Apply Linked to Other Slices・Apply to Other Slices（D-075）は、選んだ SLICE の処理を 1 手でほかのすべてのスライスの末尾へ写す（元のスライスには足さない、クリップボードは変えない、同じ組の処理をすでに持つスライスには足さない。分けていないときとスライスが 1 つのときは灰色、SOURCE の処理には出さない）。その段に置けない処理（SOURCE の DC Remove を SLICE へ、など）は灰色。Linked の処理は、設定（つまみ・棒）を変えると同じ組の全部に写す（オン・オフと並びの位置は別）。印は名前の右の鎖のアイコンと組の数。残りが 1 つになった組（相手を消した、分け直してスライスのチェーンが消えた）は外す。Make Unique で組から外す（値はそのまま）。クリップボードはプラグインの中だけで、A/B には入らない。名前は FL Studio・Bitwig の Make Unique、Blender の Linked Duplicate と同じ言葉（ユーザーが選んだ）。設計書 `../superpowers/specs/2026-12-09-pre-copy-linked-design.md` | ― |
 | 解析データ | 右下の ANALYSIS。上 2/3 に波形（処理前を薄く、処理後を重ねる。見本は Normalize がオンのときだけ処理後を大きく描く）、下 1/3 にピッチ曲線（細い線＝元。選んでいるスライスのチェーンにオンの Pitch Flatten があれば、選択にかかわらず、その範囲に寄せたあとの曲線を太い線で重ねる）。拡大縮小とスクロールは SAMPLE と同じ。カーソルの下のスライスをうっすら明るくし、左クリックでそのスライスを選ぶ（MAIN の選択と SLICE CHAIN も変わる。分けないときは何もしない） | 02 |
 | 「ピッチと一緒にずれる」ことの表示（マスター R-3） | PROCESS の見出しの右に「MOVES WITH PITCH」 | マスター R-3 |
 | A/B | チェーン（SOURCE とスライスごと）も A/B の設定一式に入る。分け直しの回数は MAIN の区切りと一緒に出し入れするので、片方で分け直しても、もう片方のスライスのチェーンは消えない | §3.9 |
