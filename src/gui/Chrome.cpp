@@ -322,6 +322,7 @@ juce::var MainPage::saveState() const
 void MainPage::loadState(const juce::var& state)
 {
     model.fromVar(state);
+    waveform.clearSelection();   // A/B：範囲は前の設定のものなので消す
     waveform.refresh();
     selectSlice(model.getSelected());
 }

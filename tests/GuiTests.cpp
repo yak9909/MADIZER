@@ -1783,6 +1783,7 @@ TEST_CASE("dragging a stretch marker pushes the rest of the sample and moves the
     const juce::Point<int> grab { wave.stretchMarkerX(1), y };
     const int sliceLine = wave.xOf(model.region(4).start);
     const int width = wave.xOf(0.4f) - wave.xOf(0.2f);
+    const int rightEdge = wave.xOf(1.0f);   // 全体を見ているとき、素材の終わりは波形の欄の右端
     const juce::Point<int> to = grab.translated(width, 0);   // 0.2〜0.4 を 2 倍に
     wave.mouseDown(mouseAt(wave, grab, juce::ModifierKeys::leftButtonModifier));
     wave.mouseDrag(mouseAt(wave, to, juce::ModifierKeys::leftButtonModifier, grab));
@@ -1796,7 +1797,66 @@ TEST_CASE("dragging a stretch marker pushes the rest of the sample and moves the
     REQUIRE_FALSE(wave.hasSelection());
     // 離すと、伸びた素材全体が画面に収まる
     REQUIRE(wave.getViewLength() == Catch::Approx(1.0f));
-    REQUIRE(wave.xOf(1.0f) <= wave.getWidth());
+    REQUIRE(std::abs(wave.xOf(1.0f) - rightEdge) <= 1);
+}
+
+TEST_CASE("while zoomed in, changing the sample length keeps the same time in place")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& page = mainPageOf(editor);
+    auto& wave = waveformOf(editor);
+    auto& model = page.getModel();
+    const auto unstretched = page.saveState();
+    model.addStretchMarkers(0.2f, 0.4f);
+    wave.setView(0.1f, 0.5f);
+    const float anchor = 0.15f;   // 印より前の時間：伸び縮みで動かない
+    const int anchorX = wave.xOf(anchor);
+    const int y = wave.getHeight() * 2 / 5;
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+
+    // 拡大中に右の印を右へドラッグして離す：素材は長くなるが、同じ時間の所は同じ x のまま
+    const juce::Point<int> grab { wave.stretchMarkerX(1), y };
+    const juce::Point<int> to = grab.translated(40, 0);
+    wave.mouseDown(mouseAt(wave, grab, left));
+    wave.mouseDrag(mouseAt(wave, to, left, grab));
+    wave.mouseUp(mouseAt(wave, to, {}, grab));
+    REQUIRE(model.stretchedLength() > 1.01f);
+    REQUIRE(wave.getViewLength() < 0.499f);
+    REQUIRE(std::abs(wave.xOf(anchor) - anchorX) <= 1);
+
+    // 右の印（最後の印）をダブルクリックで消す：伸びが消えて長さは 1 に戻り、表示も収め直す
+    const juce::Point<int> marker { wave.stretchMarkerX(1), y };
+    wave.mouseDoubleClick(mouseAt(wave, marker, left));
+    REQUIRE(model.getStretchMarkers().size() == 1);
+    REQUIRE(model.stretchedLength() == Catch::Approx(1.0f).margin(1e-5));
+    REQUIRE(wave.getViewLength() == Catch::Approx(0.5f).margin(1e-4));
+    REQUIRE(std::abs(wave.xOf(anchor) - anchorX) <= 1);
+
+    // 伸ばしてから A/B で伸ばす前の設定に戻す：表示を収め直す
+    wave.mouseDown(mouseAt(wave, { wave.stretchMarkerX(0), y }, left));
+    wave.mouseDrag(mouseAt(wave, { wave.stretchMarkerX(0) + 40, y }, left, { wave.stretchMarkerX(0), y }));
+    wave.mouseUp(mouseAt(wave, { wave.stretchMarkerX(0), y }, {}));
+    REQUIRE(model.stretchedLength() > 1.01f);
+    wave.setSelection(0.3f, 0.35f);
+    page.loadState(unstretched);
+    REQUIRE(model.stretchedLength() == Catch::Approx(1.0f).margin(1e-5));
+    REQUIRE(wave.getViewLength() == Catch::Approx(0.5f).margin(1e-4));
+    REQUIRE_FALSE(wave.hasSelection());   // A/B では範囲を消す
+}
+
+TEST_CASE("the selection stays when the waveform refreshes (loop candidates, SLICE panel edits)")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    wave.setSelection(0.25f, 0.55f);   // スライスをまたぐ範囲
+    wave.refresh();                    // 候補の切り替え・SLICE の欄・AUTO LOOP ALL が通る道
+    REQUIRE(wave.hasSelection());
 }
 
 TEST_CASE("double-clicking a stretch marker removes it")

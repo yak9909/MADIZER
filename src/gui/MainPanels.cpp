@@ -308,6 +308,7 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
 
     const auto reslice = [this] {
         model.reslice(sliceMethod.getSelectedItemIndex());
+        clearSelection();
         refresh();
         if (onSliceSelected)
             onSliceSelected(model.getSelected());
@@ -382,7 +383,9 @@ void WaveformView::refresh()
     sensitivity->setEnabled(model.getMethod() == SampleModel::transient);
     resliceButton.setEnabled(model.getMethod() != SampleModel::none);
     sliceMethod.setSelectedItemIndex(model.getMethod(), juce::dontSendNotification);
-    clearSelection();   // 選んだスライス・分け方が変わったら、範囲は前のスライスのものなので消す
+    // 範囲は素材の位置で持ち、スライスをまたいでよいので、ここでは消さない（分け直しと A/B のときだけ消す）。
+    // A/B で素材の長さが変わったら表示を収め直す
+    rescaleView();
     setLayerName(layerName);
     updateCandidateLabel();
     repaint();
@@ -1011,11 +1014,7 @@ void WaveformView::mouseUp(const juce::MouseEvent&)
     drag = Drag::none;
     if (wasMarker)
     {
-        // 新しい素材の長さで画面に収め直す。全体を見ていたら全体のまま、拡大していたら同じ時間の所を見続ける
-        const float scale = frozenLength / juce::jmax(0.001f, model.stretchedLength());
-        if (viewLength < 0.999f)
-            setView(viewStart * scale, viewLength * scale);
-        stretchChanged();   // つかんでいる間の光を消す
+        stretchChanged();   // 新しい長さで収め直し、つかんでいる間の光を消す
     }
 }
 
@@ -1094,8 +1093,20 @@ int WaveformView::stretchMarkerAt(juce::Point<int> p) const
     return best;
 }
 
+void WaveformView::rescaleView()
+{
+    const float length = juce::jmax(0.001f, model.stretchedLength());
+    const float scale = fittedLength / length;
+    fittedLength = length;
+    if (viewLength < 0.999f && std::abs(scale - 1.0f) > 1.0e-6f)
+        setView(viewStart * scale, viewLength * scale);
+}
+
 void WaveformView::stretchChanged()
 {
+    // 印をドラッグしている間は目盛りを止める（displayLength）。離したとき・印を付けた・消したときに収め直す
+    if (drag != Drag::stretchMarker)
+        rescaleView();
     setLayerName(layerName);   // 見出しの length x の表示
     repaint();
     if (onRegionEdited)

@@ -108,7 +108,8 @@ public:
     // 選んでいるリージョンの、ループを探す範囲を決める（Ctrl ＋ドラッグを離したとき。D-067）
     void setSearchRange(float a, float b);
 
-    // ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー。設計書 2026-12-09-stretch-markers-design.md） ----
+    // ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー。設計書 2026-12-09-stretch-markers-design.md、
+    //      印を素材全体のものにしてうしろを押す形は 2026-12-09-stretch-push-design.md） ----
     // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。スライスをまたいでよい（素材の位置で持つ）
     bool hasSelection() const { return selectionEnd > selectionStart; }
     float getSelectionStart() const { return selectionStart; }
@@ -133,6 +134,10 @@ private:
     // （止めないと目盛りが変わって印がカーソルから逃げる。離したら新しい長さで画面に収め直す）
     float frozenLength = 1.0f;
     float displayLength() const;
+    // 表示の範囲を最後に収めたときの素材の長さ。長さが変わったら rescaleView で収め直す
+    float fittedLength = 1.0f;
+    // 新しい素材の長さで画面に収め直す。全体を見ていたら全体のまま、拡大していたら同じ時間の所を見続ける
+    void rescaleView();
     float markerGrabOffset = 0.0f;  // つかんだ位置と印の位置の差（つかんだだけでは印が跳ばない。REAPER と同じ）
     bool markerMoved = false;       // layout::dragStart 以上動いたら印を動かし始める
     juce::Rectangle<int> waveBounds() const;
