@@ -1813,3 +1813,54 @@ TEST_CASE("double-clicking a stretch marker removes it")
     wave.mouseDoubleClick(mouseAt(wave, p, juce::ModifierKeys::leftButtonModifier));
     REQUIRE(model.region(i).stretchMarkers.empty());
 }
+
+TEST_CASE("a double-click with a little jitter removes one marker and leaves the next one alone")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const int i = model.getSelected();
+    const auto& r = model.region(i);
+    const float w = r.end - r.start;
+    model.addStretchMarkers(i, r.start + w * 0.3f, r.start + w * 0.6f);
+    const float kept = model.region(i).stretchMarkers[1].position;
+    const juce::Point<int> p { wave.stretchMarkerX(i, 0), wave.getHeight() * 2 / 5 };
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+    wave.mouseDown(mouseAt(wave, p, left));
+    wave.mouseUp(mouseAt(wave, p, {}, p));
+    wave.mouseDown(mouseAt(wave, p, left));
+    wave.mouseDoubleClick(mouseAt(wave, p, left));
+    wave.mouseDrag(mouseAt(wave, p.translated(30, 0), left, p));   // 2 回目の押下のあとの動き
+    wave.mouseUp(mouseAt(wave, p.translated(30, 0), {}, p));
+    REQUIRE(model.region(i).stretchMarkers.size() == 1);
+    REQUIRE(model.region(i).stretchMarkers[0].position == Catch::Approx(kept));
+}
+
+TEST_CASE("clicking a stretch marker with a tiny wobble does not move it")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const int i = model.getSelected();
+    const auto& r = model.region(i);
+    model.addStretchMarker(i, (r.start + r.end) * 0.5f);
+    const float before = model.region(i).stretchMarkers[0].position;
+    // 印の線から 4 px 横を押し、2 px だけ動かす：印は跳ばず、動かない
+    const juce::Point<int> p { wave.stretchMarkerX(i, 0) + 4, wave.getHeight() * 2 / 5 };
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+    wave.mouseDown(mouseAt(wave, p, left));
+    wave.mouseDrag(mouseAt(wave, p.translated(2, 0), left, p));
+    wave.mouseUp(mouseAt(wave, p.translated(2, 0), {}, p));
+    REQUIRE(model.region(i).stretchMarkers[0].position == Catch::Approx(before));
+    // 大きく動かすと、つかんだ位置との差を保って動く（線の 4 px 右を押したので、印は押した先の 4 px 左）
+    wave.mouseDown(mouseAt(wave, p, left));
+    wave.mouseDrag(mouseAt(wave, p.translated(20, 0), left, p));
+    wave.mouseUp(mouseAt(wave, p.translated(20, 0), {}, p));
+    REQUIRE(std::abs(wave.stretchMarkerX(i, 0) - (p.x + 20 - 4)) <= 1);
+}

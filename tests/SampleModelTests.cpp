@@ -214,6 +214,36 @@ TEST_CASE("a stretch marker cannot push a segment past x0.25 or x4")
     REQUIRE(model.region(2).stretchMarkers.empty());
 }
 
+TEST_CASE("a middle stretch marker is limited by both of its neighbours")
+{
+    SampleModel model;
+    const auto& r = model.region(2);
+    const float a = r.start, w = r.end - r.start;
+    model.addStretchMarker(2, a + w * 0.2f);
+    const int k = model.addStretchMarker(2, a + w * 0.5f);
+    model.addStretchMarker(2, a + w * 0.6f);
+    REQUIRE(k == 1);
+    // 左へ動かすと、左の区間（左の隣の印から）は 0.25 倍まで。右の区間は 4 倍を超えない
+    model.moveStretchMarker(2, k, a);
+    REQUIRE_THAT(model.stretchRate(2, 1), WithinAbs(SampleModel::minRate, 1e-3));
+    REQUIRE(model.stretchRate(2, 2) <= SampleModel::maxRate + 1e-4f);
+    REQUIRE_THAT(model.region(2).stretchMarkers[0].position, WithinAbs(a + w * 0.2f, 1e-6));   // 隣の印は動かない
+    // 右へ動かすと、右の区間は 0.25 倍まで
+    model.moveStretchMarker(2, k, r.end);
+    REQUIRE_THAT(model.stretchRate(2, 2), WithinAbs(SampleModel::minRate, 1e-3));
+    REQUIRE(model.stretchRate(2, 1) <= SampleModel::maxRate + 1e-4f);
+    // 行き来すると元に戻る
+    for (int s = 0; s <= 20; ++s)
+    {
+        const float t = a + w * (float) s / 20.0f;
+        REQUIRE_THAT(model.unwarp(model.warp(t)), WithinAbs(t, 1e-5));
+        if (s > 0)
+            REQUIRE(model.warp(t) > model.warp(a + w * (float) (s - 1) / 20.0f));   // 順は入れ替わらない
+    }
+    REQUIRE_FALSE(model.canAddStretchMarker(2, a + w * 0.5f + 0.001f));
+    REQUIRE(model.canAddStretchMarker(2, a + w * 0.4f));
+}
+
 TEST_CASE("stretch markers survive A/B and are cleared by re-slicing")
 {
     SampleModel model;

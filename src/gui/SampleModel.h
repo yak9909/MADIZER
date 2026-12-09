@@ -214,15 +214,21 @@ public:
 
     // 素材の位置 source に印を付ける（その位置の対応をそのまま印にするので、付けただけでは何も変わらない）。
     // 付けた印の番号を返す。リージョンの外・隣に近すぎるときは -1
+    // 素材の位置 source に印を付けられるか（リージョンの中で、両端とほかの印から minMarkerGap 以上離れている）
+    bool canAddStretchMarker(int i, float source) const
+    {
+        const auto& r = region(i);
+        if (source <= r.start + minMarkerGap || source >= r.end - minMarkerGap)
+            return false;
+        return std::none_of(r.stretchMarkers.begin(), r.stretchMarkers.end(),
+                            [source](const StretchMarker& m) { return std::abs(m.source - source) < minMarkerGap; });
+    }
+
     int addStretchMarker(int i, float source)
     {
-        auto& r = region(i);
-        if (source <= r.start + minMarkerGap || source >= r.end - minMarkerGap)
+        if (! canAddStretchMarker(i, source))
             return -1;
-        auto& list = r.stretchMarkers;
-        for (auto& m : list)
-            if (std::abs(m.source - source) < minMarkerGap)
-                return -1;
+        auto& list = region(i).stretchMarkers;
         const float position = warp(i, source);
         const auto at = std::find_if(list.begin(), list.end(), [source](const StretchMarker& m) { return m.source > source; });
         return (int) std::distance(list.begin(), list.insert(at, { source, position }));

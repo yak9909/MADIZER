@@ -476,6 +476,9 @@ void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
         if (const auto hit = stretchMarkerAt(e.getPosition()); hit.region >= 0)
         {
             model.removeStretchMarker(hit.region, hit.index);
+            // 2 回目の mouseDown でつかんだ印は消えた。番号がずれて隣の印を動かさないよう、つかむのをやめる
+            drag = Drag::none;
+            draggedMarker = -1;
             stretchChanged();
         }
 }
@@ -899,6 +902,8 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
         model.select(marker.region);
         drag = Drag::stretchMarker;
         draggedMarker = marker.index;
+        markerGrabOffset = viewTime(e.x) - model.region(marker.region).stretchMarkers[(size_t) marker.index].position;
+        markerMoved = false;
         clearSelection();
     }
     else if (drag == Drag::playStart)
@@ -958,7 +963,11 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
     if (drag == Drag::stretchMarker)
     {
         // 印を鳴らすときの位置（表示の位置）へ動かす。倍率の制限はモデルが押さえる
-        model.moveStretchMarker(i, draggedMarker, viewTime(e.x));
+        // 小さな動き（クリックの手ぶれ）では動かさない。つかんだ位置との差を保って動かす
+        if (! markerMoved && std::abs(e.getDistanceFromDragStartX()) < layout::dragStart)
+            return;
+        markerMoved = true;
+        model.moveStretchMarker(i, draggedMarker, viewTime(e.x) - markerGrabOffset);
         stretchChanged();
         return;
     }
@@ -1028,11 +1037,8 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
         menu.addItem(id(StretchMenuItem::addMarkers), "Add Stretch Markers");
     else
     {
-        // その位置に 1 つ（リージョンの端に近すぎると付かないので灰色）
-        const int i = model.regionAt(t);
-        const auto& r = model.region(i);
-        const bool room = t > r.start + SampleModel::minMarkerGap && t < r.end - SampleModel::minMarkerGap;
-        menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", room);
+        // その位置に 1 つ（リージョンの端やほかの印に近すぎると付かないので灰色）
+        menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", model.canAddStretchMarker(model.regionAt(t), t));
     }
     return menu;
 }
@@ -1040,6 +1046,16 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
 void WaveformView::runStretchMenu(int x, int result)
 {
     const float t = toTime(x);
+    // 付けた・消した印のスライスを選ぶ（印をつかんだときと同じ）
+    const auto selectRegion = [this](int i) {
+        if (i == model.getSelected())
+            return;
+        model.select(i);
+        clearSelection();
+        updateCandidateLabel();
+        if (onSliceSelected)
+            onSliceSelected(i);
+    };
     switch ((StretchMenuItem) result)
     {
         case StretchMenuItem::addMarkers:
@@ -1047,21 +1063,15 @@ void WaveformView::runStretchMenu(int x, int result)
             clearSelection();
             break;
         case StretchMenuItem::addMarker:
-        {
-            // 付けた印をすぐにつかめるよう、そのスライスを選ぶ
-            const int i = model.regionAt(t);
-            if (model.addStretchMarker(i, t) >= 0 && i != model.getSelected())
-            {
-                model.select(i);
-                clearSelection();
-                if (onSliceSelected)
-                    onSliceSelected(i);
-            }
+            if (const int i = model.regionAt(t); model.addStretchMarker(i, t) >= 0)
+                selectRegion(i);
             break;
-        }
         case StretchMenuItem::removeMarker:
             if (const auto hit = stretchMarkerAt({ x, cursorLane().getBottom() + 20 }); hit.region >= 0)
+            {
                 model.removeStretchMarker(hit.region, hit.index);
+                selectRegion(hit.region);
+            }
             break;
     }
     stretchChanged();
@@ -1101,7 +1111,6 @@ WaveformView::MarkerHit WaveformView::stretchMarkerAt(juce::Point<int> p) const
 
 void WaveformView::stretchChanged()
 {
-    setLayerName(layerName);
     repaint();
     if (onRegionEdited)
         onRegionEdited();

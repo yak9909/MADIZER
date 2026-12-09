@@ -111,7 +111,6 @@ public:
     // ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー。設計書 2026-12-09-stretch-markers-design.md） ----
     // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。選んでいるスライスの中に収める（素材の位置で持つ）
     bool hasSelection() const { return selectionEnd > selectionStart; }
-    juce::String getSourceText() const { return sourceLabel.getText(); }   // 見出しの右の情報（テスト用）
     float getSelectionStart() const { return selectionStart; }
     float getSelectionEnd() const { return selectionEnd; }
     void setSelection(float a, float b);
@@ -126,11 +125,13 @@ public:
 
 private:
     enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker };
-    void stretchChanged();                            // 描き直し
+    void stretchChanged();                            // 描き直しと onRegionEdited
     float selectionStart = 0.0f, selectionEnd = 0.0f;
     bool pressedOnWave = false;     // 波形を左ボタンで押した（動いたら範囲の選択を始める）
     float pressTime = 0.0f;
     int draggedMarker = -1;         // ドラッグしている印（選んでいるリージョンの番号）
+    float markerGrabOffset = 0.0f;  // つかんだ位置と印の位置の差（つかんだだけでは印が跳ばない。REAPER と同じ）
+    bool markerMoved = false;       // layout::dragStart 以上動いたら印を動かし始める
     juce::Rectangle<int> waveBounds() const;
     juce::Rectangle<int> cursorLane() const;   // 開始位置のカーソルを置く帯
     // 表示の位置：鳴らすときの位置（伸び縮みのあと）と x の行き来
