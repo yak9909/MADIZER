@@ -158,102 +158,91 @@ TEST_CASE("re-slicing drops manual edits (D-024)")
     REQUIRE_THAT(model.region(0).playStart, WithinAbs(0.0, 1e-6));
 }
 
-// ---- 伸び縮みの印（REAPER のストレッチマーカー。2026-12-09-stretch-markers-design.md） ----
+// ---- 伸び縮みの印（素材全体で持ち、うしろを押す。2026-12-09-stretch-push-design.md） ----
 TEST_CASE("adding stretch markers changes nothing until one is moved")
 {
     SampleModel model;
-    const auto& r = model.region(2);
-    const float a = r.start, w = r.end - r.start;
-    model.addStretchMarkers(2, a + w * 0.6f, a + w * 0.2f);   // 逆向きでも順に並ぶ
-    const auto& list = model.region(2).stretchMarkers;
+    model.addStretchMarkers(0.6f, 0.2f);   // 逆向きでも順に並ぶ
+    const auto& list = model.getStretchMarkers();
     REQUIRE(list.size() == 2);
     REQUIRE(list[0].source < list[1].source);
     for (auto& m : list)
         REQUIRE_THAT(m.position, WithinAbs(m.source, 1e-6));
     for (int k = 0; k <= 2; ++k)
-        REQUIRE_THAT(model.stretchRate(2, k), WithinAbs(1.0f, 1e-5));
-    REQUIRE_THAT(model.warp(a + w * 0.4f), WithinAbs(a + w * 0.4f, 1e-6));
-    // 近すぎる位置・リージョンの端・外には付けない
-    REQUIRE(model.addStretchMarker(2, a + w * 0.2f + 0.0005f) == -1);
-    REQUIRE(model.addStretchMarker(2, a) == -1);
-    REQUIRE(model.addStretchMarker(2, r.end + 0.1f) == -1);
-    REQUIRE(model.region(2).stretchMarkers.size() == 2);
+        REQUIRE_THAT(model.stretchRate(k), WithinAbs(1.0f, 1e-5));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(1.0f, 1e-6));
+    // 近すぎる位置・素材の端には付けない。スライスの区切りの上には付けられる（区切りとは関係しない）
+    REQUIRE(model.addStretchMarker(0.2f + 0.0005f) == -1);
+    REQUIRE(model.addStretchMarker(0.0f) == -1);
+    REQUIRE(model.addStretchMarker(1.0f) == -1);
+    REQUIRE(model.addStretchMarker(model.region(2).start) >= 0);
 }
 
-TEST_CASE("moving a stretch marker stretches the left side and squeezes the right side")
+TEST_CASE("stretching a segment pushes everything after it and lengthens the sample")
 {
     SampleModel model;
-    const auto& r = model.region(2);
-    const float a = r.start, w = r.end - r.start;
-    const int k = model.addStretchMarker(2, a + w * 0.5f);
-    REQUIRE(k == 0);
-    model.moveStretchMarker(2, k, a + w * 0.75f);
-    REQUIRE_THAT(model.stretchRate(2, 0), WithinAbs(1.5f, 1e-4));   // 0.5 → 0.75
-    REQUIRE_THAT(model.stretchRate(2, 1), WithinAbs(0.5f, 1e-4));   // 0.5 → 0.25
-    // 素材の真ん中は鳴らすときの 3/4 の位置に来る。両端は動かない
-    REQUIRE_THAT(model.warp(a + w * 0.5f), WithinAbs(a + w * 0.75f, 1e-5));
-    REQUIRE_THAT(model.unwarp(a + w * 0.75f), WithinAbs(a + w * 0.5f, 1e-5));
-    REQUIRE_THAT(model.warp(a), WithinAbs(a, 1e-6));
-    REQUIRE_THAT(model.warp(r.end), WithinAbs(r.end, 1e-6));
-    // ほかのリージョンは変わらない
-    const auto& other = model.region(4);
-    REQUIRE_THAT(model.warp((other.start + other.end) * 0.5f), WithinAbs((other.start + other.end) * 0.5f, 1e-6));
+    model.addStretchMarkers(0.2f, 0.4f);
+    model.addStretchMarker(0.7f);
+    model.moveStretchMarker(1, 0.6f);   // 0.2〜0.4 を 0.2〜0.6 に（2 倍）
+    REQUIRE_THAT(model.stretchRate(1), WithinAbs(2.0f, 1e-4));
+    // うしろの区間の速さは変わらず、うしろの印と素材の終わりが 0.2 押される
+    REQUIRE_THAT(model.stretchRate(2), WithinAbs(1.0f, 1e-4));
+    REQUIRE_THAT(model.getStretchMarkers()[2].position, WithinAbs(0.9f, 1e-5));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(1.2f, 1e-5));
+    // スライスの区切り（素材の位置）も伸び縮みのあとの時間で動く
+    const float sliceStart = model.region(4).start;   // 0.60
+    REQUIRE_THAT(model.warp(sliceStart), WithinAbs(sliceStart + 0.2f, 1e-5));
+    REQUIRE_THAT(model.unwarp(model.warp(sliceStart)), WithinAbs(sliceStart, 1e-5));
+    REQUIRE_THAT(model.warp(0.1f), WithinAbs(0.1f, 1e-6));   // 前は動かない
+    // 縮めると、うしろが引かれて素材が短くなる
+    model.moveStretchMarker(1, 0.3f);
+    REQUIRE_THAT(model.stretchRate(1), WithinAbs(0.5f, 1e-4));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(0.9f, 1e-5));
 }
 
-TEST_CASE("a stretch marker cannot push a segment past x0.25 or x4")
+TEST_CASE("a stretch marker keeps its left segment between x0.25 and x4")
 {
     SampleModel model;
-    const auto& r = model.region(2);
-    const float a = r.start, w = r.end - r.start;
-    const int k = model.addStretchMarker(2, a + w * 0.5f);
-    model.moveStretchMarker(2, k, r.end + 1.0f);   // 右の区間は 0.25 倍まで
-    REQUIRE_THAT(model.stretchRate(2, 1), WithinAbs(SampleModel::minRate, 1e-4));
-    model.moveStretchMarker(2, k, a - 1.0f);       // 左の区間は 0.25 倍まで
-    REQUIRE_THAT(model.stretchRate(2, 0), WithinAbs(SampleModel::minRate, 1e-4));
-    model.removeStretchMarker(2, k);
-    REQUIRE(model.region(2).stretchMarkers.empty());
-}
-
-TEST_CASE("a middle stretch marker is limited by both of its neighbours")
-{
-    SampleModel model;
-    const auto& r = model.region(2);
-    const float a = r.start, w = r.end - r.start;
-    model.addStretchMarker(2, a + w * 0.2f);
-    const int k = model.addStretchMarker(2, a + w * 0.5f);
-    model.addStretchMarker(2, a + w * 0.6f);
-    REQUIRE(k == 1);
-    // 左へ動かすと、左の区間（左の隣の印から）は 0.25 倍まで。右の区間は 4 倍を超えない
-    model.moveStretchMarker(2, k, a);
-    REQUIRE_THAT(model.stretchRate(2, 1), WithinAbs(SampleModel::minRate, 1e-3));
-    REQUIRE(model.stretchRate(2, 2) <= SampleModel::maxRate + 1e-4f);
-    REQUIRE_THAT(model.region(2).stretchMarkers[0].position, WithinAbs(a + w * 0.2f, 1e-6));   // 隣の印は動かない
-    // 右へ動かすと、右の区間は 0.25 倍まで
-    model.moveStretchMarker(2, k, r.end);
-    REQUIRE_THAT(model.stretchRate(2, 2), WithinAbs(SampleModel::minRate, 1e-3));
-    REQUIRE(model.stretchRate(2, 1) <= SampleModel::maxRate + 1e-4f);
-    // 行き来すると元に戻る
+    const int k = model.addStretchMarker(0.5f);
+    model.moveStretchMarker(k, 100.0f);
+    REQUIRE_THAT(model.stretchRate(0), WithinAbs(SampleModel::maxRate, 1e-4));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(2.5f, 1e-4));
+    model.moveStretchMarker(k, -1.0f);
+    REQUIRE_THAT(model.stretchRate(0), WithinAbs(SampleModel::minRate, 1e-4));
+    // 行き来すると元に戻り、順は入れ替わらない
+    model.addStretchMarker(0.8f);
     for (int s = 0; s <= 20; ++s)
     {
-        const float t = a + w * (float) s / 20.0f;
+        const float t = (float) s / 20.0f;
         REQUIRE_THAT(model.unwarp(model.warp(t)), WithinAbs(t, 1e-5));
         if (s > 0)
-            REQUIRE(model.warp(t) > model.warp(a + w * (float) (s - 1) / 20.0f));   // 順は入れ替わらない
+            REQUIRE(model.warp(t) > model.warp((float) (s - 1) / 20.0f));
     }
-    REQUIRE_FALSE(model.canAddStretchMarker(2, a + w * 0.5f + 0.001f));
-    REQUIRE(model.canAddStretchMarker(2, a + w * 0.4f));
 }
 
-TEST_CASE("stretch markers survive A/B and are cleared by re-slicing")
+TEST_CASE("removing a stretch marker merges its two segments")
 {
     SampleModel model;
-    const auto& r = model.region(2);
-    const int k = model.addStretchMarker(2, (r.start + r.end) * 0.5f);
-    model.moveStretchMarker(2, k, r.start + (r.end - r.start) * 0.6f);
+    model.addStretchMarkers(0.2f, 0.4f);
+    model.moveStretchMarker(1, 0.6f);
+    const float length = model.stretchedLength();
+    model.removeStretchMarker(0);   // 0〜0.4 が 0〜0.6 に。うしろはそのまま
+    REQUIRE_THAT(model.stretchRate(0), WithinAbs(1.5f, 1e-4));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(length, 1e-5));
+    model.removeStretchMarker(0);   // 最後の印：素材は元の長さに戻る
+    REQUIRE(model.getStretchMarkers().empty());
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(1.0f, 1e-6));
+}
+
+TEST_CASE("stretch markers survive A/B and re-slicing")
+{
+    SampleModel model;
+    const int k = model.addStretchMarker(0.5f);
+    model.moveStretchMarker(k, 0.6f);
     SampleModel copy;
     copy.fromVar(model.toVar());
-    REQUIRE(copy.region(2).stretchMarkers.size() == 1);
-    REQUIRE_THAT(copy.stretchRate(2, 0), WithinAbs(model.stretchRate(2, 0), 1e-5));
-    model.reslice(SampleModel::transient);
-    REQUIRE(model.region(2).stretchMarkers.empty());
+    REQUIRE(copy.getStretchMarkers().size() == 1);
+    REQUIRE_THAT(copy.stretchedLength(), WithinAbs(model.stretchedLength(), 1e-5));
+    model.reslice(SampleModel::equal);   // 素材の印なので、分け直しても残る
+    REQUIRE(model.getStretchMarkers().size() == 1);
 }

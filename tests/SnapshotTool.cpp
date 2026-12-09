@@ -85,16 +85,14 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         const int i = model.getSelected();
         const auto& r = model.region(i);
         const float w = r.end - r.start;
-        // 伸び縮みの印（REAPER と同じ）：2 つ付け、右の印を右へ動かす（間が伸び、右が縮む）。スライスに寄せて撮る
-        model.addStretchMarkers(i, r.start + w * 0.2f, r.start + w * 0.5f);
-        model.moveStretchMarker(i, 1, r.start + w * 0.7f);
+        // 伸び縮みの印：選んでいるスライスの中ほどに 2 つ付け、右の印を右へ動かす（間が伸び、うしろが押されて素材が長くなる）
+        model.addStretchMarkers(r.start + w * 0.2f, r.start + w * 0.5f);
+        model.moveStretchMarker(1, model.getStretchMarkers()[1].position + w * 0.3f);
         waveform->refresh();
-        waveform->setView(r.start - w * 0.1f, w * 1.2f);
         write("page-0-stretch");
         // あとの PNG に残さない
-        model.removeStretchMarker(i, 1);
-        model.removeStretchMarker(i, 0);
-        waveform->setView(0.0f, 1.0f);
+        model.removeStretchMarker(1);
+        model.removeStretchMarker(0);
         waveform->refresh();
     }
 

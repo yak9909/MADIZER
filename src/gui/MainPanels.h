@@ -109,7 +109,7 @@ public:
     void setSearchRange(float a, float b);
 
     // ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー。設計書 2026-12-09-stretch-markers-design.md） ----
-    // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。選んでいるスライスの中に収める（素材の位置で持つ）
+    // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。スライスをまたいでよい（素材の位置で持つ）
     bool hasSelection() const { return selectionEnd > selectionStart; }
     float getSelectionStart() const { return selectionStart; }
     float getSelectionEnd() const { return selectionEnd; }
@@ -119,9 +119,8 @@ public:
     // ほかは Add Stretch Marker（その位置に 1 つ）
     juce::PopupMenu stretchMenu(int x);
     void runStretchMenu(int x, int result);
-    struct MarkerHit { int region = -1, index = -1; };
-    MarkerHit stretchMarkerAt(juce::Point<int> p) const;   // 印の縦の線の上（左右 5 px）。なければ region = -1
-    int stretchMarkerX(int region, int index) const;       // 印の x
+    int stretchMarkerAt(juce::Point<int> p) const;   // 印の縦の線の上（左右 5 px）なら印の番号、なければ -1
+    int stretchMarkerX(int index) const;             // 印の x
 
 private:
     enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker };
@@ -129,7 +128,11 @@ private:
     float selectionStart = 0.0f, selectionEnd = 0.0f;
     bool pressedOnWave = false;     // 波形を左ボタンで押した（動いたら範囲の選択を始める）
     float pressTime = 0.0f;
-    int draggedMarker = -1;         // ドラッグしている印（選んでいるリージョンの番号）
+    int draggedMarker = -1;         // ドラッグしている印の番号
+    // 表示の長さ：伸び縮みのあとの素材全体の長さ。印をドラッグしている間は、つかんだときの長さに止める
+    // （止めないと目盛りが変わって印がカーソルから逃げる。離したら新しい長さで画面に収め直す）
+    float frozenLength = 1.0f;
+    float displayLength() const;
     float markerGrabOffset = 0.0f;  // つかんだ位置と印の位置の差（つかんだだけでは印が跳ばない。REAPER と同じ）
     bool markerMoved = false;       // layout::dragStart 以上動いたら印を動かし始める
     juce::Rectangle<int> waveBounds() const;

@@ -370,7 +370,10 @@ void WaveformView::setLayerName(const juce::String& name)
 {
     layerName = name;
     const auto count = model.isWhole() ? juce::String("whole sample") : juce::String(model.size()) + " slices";
-    sourceLabel.setText(name + "  /  voice_line.wav  /  " + count, juce::dontSendNotification);
+    // 伸び縮みで素材の長さが変わったら、元の長さとの比を出す（D-076）
+    const float length = model.stretchedLength();
+    const auto stretched = std::abs(length - 1.0f) >= 0.005f ? "  /  length x" + juce::String(length, 2) : juce::String();
+    sourceLabel.setText(name + "  /  voice_line.wav  /  " + count + stretched, juce::dontSendNotification);
 }
 
 void WaveformView::refresh()
@@ -395,19 +398,26 @@ juce::Rectangle<int> WaveformView::cursorLane() const
     return waveBounds().reduced(2, 0).withTrimmedTop(2).withHeight(layout::label + 4);
 }
 
+// 表示の範囲（viewStart・viewLength）は、伸び縮みのあとの素材全体を 1 とした割合で持つ
+float WaveformView::displayLength() const
+{
+    return drag == Drag::stretchMarker ? frozenLength : model.stretchedLength();
+}
+
 float WaveformView::viewX(float position) const
 {
     const auto inner = waveBounds().reduced(layout::space, 0);
-    return (float) inner.getX() + (position - viewStart) / viewLength * (float) inner.getWidth();
+    return (float) inner.getX() + (position / displayLength() - viewStart) / viewLength * (float) inner.getWidth();
 }
 
 float WaveformView::viewTime(int x) const
 {
     const auto inner = waveBounds().reduced(layout::space, 0);
-    return juce::jlimit(0.0f, 1.0f, viewStart + (float) (x - inner.getX()) / (float) inner.getWidth() * viewLength);
+    const float u = viewStart + (float) (x - inner.getX()) / (float) inner.getWidth() * viewLength;
+    return juce::jmax(0.0f, u) * displayLength();
 }
 
-// 素材の位置は伸び縮みの印で読み替えて描く（REAPER と同じく、波形も印のとおりに伸び縮みして見える）
+// 素材の位置は伸び縮みの印で読み替えて描く（波形も印のとおりに伸び縮みし、スライスの区切りも動く）
 float WaveformView::toX(float t) const
 {
     return viewX(model.warp(t));
@@ -473,9 +483,9 @@ void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
     }
     // 伸び縮みの印のダブルクリックで印を消す（REAPER と同じ）
     if (e.mods.isLeftButtonDown() && ! e.mods.isCtrlDown())
-        if (const auto hit = stretchMarkerAt(e.getPosition()); hit.region >= 0)
+        if (const int hit = stretchMarkerAt(e.getPosition()); hit >= 0)
         {
-            model.removeStretchMarker(hit.region, hit.index);
+            model.removeStretchMarker(hit);
             // 2 回目の mouseDown でつかんだ印は消えた。番号がずれて隣の印を動かさないよう、つかむのをやめる
             drag = Drag::none;
             draggedMarker = -1;
@@ -683,43 +693,37 @@ void WaveformView::paint(juce::Graphics& g)
     g.setColour(palette::line.withAlpha(0.55f));
     g.fillRectList(outside);
 
-    // 伸び縮みの印（D-076。REAPER と同じ）：印の間の区間を、伸ばしたらうっすら青、縮めたらうっすら灰色で塗り、
-    // 倍率の文字を上の方に。印は縦の線と、上の端の下向きの三角。選んでいないスライスの印は薄く
-    g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
-    for (int i = 0; i < model.size(); ++i)
+    // 伸び縮みの印（D-076）：印の間の区間を、伸ばしたらうっすら青、縮めたらうっすら灰色で塗り、倍率の文字を上の方に。
+    // 印は縦の線と、上の端の下向きの三角。つかんでいる印は光る
     {
-        const auto& r = model.region(i);
-        if (r.stretchMarkers.empty())
-            continue;
-        const bool isSel = i == sel;
-        const int count = (int) r.stretchMarkers.size();
-        for (int k = 0; k <= count; ++k)
+        g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
+        const auto& markers = model.getStretchMarkers();
+        const int count = (int) markers.size();
+        for (int k = 0; k < count; ++k)   // 最後の印のうしろはいつも 1 倍
         {
-            const float rate = model.stretchRate(i, k);
+            const float rate = model.stretchRate(k);
             if (std::abs(rate - 1.0f) < 0.005f)
                 continue;
-            const float x0 = toX(k == 0 ? r.start : r.stretchMarkers[(size_t) k - 1].source);
-            const float x1 = toX(k == count ? r.end : r.stretchMarkers[(size_t) k].source);
+            const float x0 = toX(k == 0 ? 0.0f : markers[(size_t) k - 1].source);
+            const float x1 = toX(markers[(size_t) k].source);
             const auto tint = rate > 1.0f ? palette::modulation : palette::textDim();
-            g.setColour(tint.withAlpha(isSel ? 0.08f : 0.04f));
+            g.setColour(tint.withAlpha(0.08f));
             g.fillRect(juce::Rectangle<float>(x0, waveTop, x1 - x0, (float) area.getBottom() - waveTop));
             if (x1 - x0 >= 44.0f)   // 区間に入らないときは書かない
             {
-                g.setColour(tint.withAlpha(isSel ? 0.9f : 0.45f));
+                g.setColour(tint.withAlpha(0.9f));
                 g.drawText("x" + juce::String(rate, 2), juce::Rectangle<float>(x0, waveTop + 44.0f, x1 - x0, 14.0f),
                            juce::Justification::centred, false);
             }
         }
         for (int k = 0; k < count; ++k)
         {
-            const float x = (float) stretchMarkerX(i, k);
-            const bool active = isSel && k == draggedMarker;
-            const auto colour = palette::modulation.withAlpha(isSel ? 0.85f : 0.4f);
-            g.setColour(colour);
+            const float x = (float) stretchMarkerX(k);
+            g.setColour(palette::modulation.withAlpha(0.85f));
             g.drawVerticalLine(juce::roundToInt(x), waveTop, (float) area.getBottom());
             juce::Path head;
             head.addTriangle(x - 5.0f, waveTop, x + 5.0f, waveTop, x, waveTop + 8.0f);
-            if (active)
+            if (k == draggedMarker)
                 skin::fillGlow(g, head, palette::modulation, 5.0f);
             else
                 g.fillPath(head);
@@ -894,15 +898,16 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     }
 
     drag = hitTest(e.getPosition());
-    const auto marker = drag == Drag::none && ! e.mods.isCtrlDown() ? stretchMarkerAt(e.getPosition()) : MarkerHit {};
+    const int marker = drag == Drag::none && ! e.mods.isCtrlDown() ? stretchMarkerAt(e.getPosition()) : -1;
 
-    if (marker.region >= 0)
+    if (marker >= 0)
     {
-        // 伸び縮みの印をつかむ（D-076）：左右にドラッグして、左右の区間を伸び縮みさせる
-        model.select(marker.region);
+        // 伸び縮みの印をつかむ（D-076）：左右にドラッグして左の区間を伸び縮みさせ、うしろを押す（引く）。
+        // スライスの選択は変えない（印はスライスと関係しない）。表示の長さはつかんだときのものに止める
+        frozenLength = model.stretchedLength();
         drag = Drag::stretchMarker;
-        draggedMarker = marker.index;
-        markerGrabOffset = viewTime(e.x) - model.region(marker.region).stretchMarkers[(size_t) marker.index].position;
+        draggedMarker = marker;
+        markerGrabOffset = viewTime(e.x) - model.getStretchMarkers()[(size_t) marker].position;
         markerMoved = false;
         clearSelection();
     }
@@ -967,7 +972,7 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
         if (! markerMoved && std::abs(e.getDistanceFromDragStartX()) < layout::dragStart)
             return;
         markerMoved = true;
-        model.moveStretchMarker(i, draggedMarker, viewTime(e.x) - markerGrabOffset);
+        model.moveStretchMarker(draggedMarker, viewTime(e.x) - markerGrabOffset);
         stretchChanged();
         return;
     }
@@ -1005,15 +1010,20 @@ void WaveformView::mouseUp(const juce::MouseEvent&)
     draggedMarker = -1;
     drag = Drag::none;
     if (wasMarker)
-        repaint();   // つかんでいる間の光を消す
+    {
+        // 新しい素材の長さで画面に収め直す。全体を見ていたら全体のまま、拡大していたら同じ時間の所を見続ける
+        const float scale = frozenLength / juce::jmax(0.001f, model.stretchedLength());
+        if (viewLength < 0.999f)
+            setView(viewStart * scale, viewLength * scale);
+        stretchChanged();   // つかんでいる間の光を消す
+    }
 }
 
-// ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー） ----
+// ---- 伸び縮みの印（D-076。設計書 2026-12-09-stretch-push-design.md） ----
 void WaveformView::setSelection(float a, float b)
 {
-    const auto& r = model.region(model.getSelected());
-    selectionStart = juce::jlimit(r.start, r.end, juce::jmin(a, b));
-    selectionEnd = juce::jlimit(r.start, r.end, juce::jmax(a, b));
+    selectionStart = juce::jlimit(0.0f, 1.0f, juce::jmin(a, b));
+    selectionEnd = juce::jlimit(0.0f, 1.0f, juce::jmax(a, b));
     repaint(waveBounds());
 }
 
@@ -1031,86 +1041,62 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
     juce::PopupMenu menu;
     const float t = toTime(x);
     const int y = cursorLane().getBottom() + 20;   // 印の線の上の高さ（x だけで判断する）
-    if (stretchMarkerAt({ x, y }).region >= 0)
+    if (stretchMarkerAt({ x, y }) >= 0)
         menu.addItem(id(StretchMenuItem::removeMarker), "Remove Stretch Marker");
     else if (hasSelection() && t >= selectionStart && t <= selectionEnd)
         menu.addItem(id(StretchMenuItem::addMarkers), "Add Stretch Markers");
-    else
-    {
-        // その位置に 1 つ（リージョンの端やほかの印に近すぎると付かないので灰色）
-        menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", model.canAddStretchMarker(model.regionAt(t), t));
-    }
+    else   // その位置に 1 つ（素材の端やほかの印に近すぎると付かないので灰色）
+        menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", model.canAddStretchMarker(t));
     return menu;
 }
 
 void WaveformView::runStretchMenu(int x, int result)
 {
     const float t = toTime(x);
-    // 付けた・消した印のスライスを選ぶ（印をつかんだときと同じ）
-    const auto selectRegion = [this](int i) {
-        if (i == model.getSelected())
-            return;
-        model.select(i);
-        clearSelection();
-        updateCandidateLabel();
-        if (onSliceSelected)
-            onSliceSelected(i);
-    };
     switch ((StretchMenuItem) result)
     {
         case StretchMenuItem::addMarkers:
-            model.addStretchMarkers(model.getSelected(), selectionStart, selectionEnd);
+            model.addStretchMarkers(selectionStart, selectionEnd);
             clearSelection();
             break;
         case StretchMenuItem::addMarker:
-            if (const int i = model.regionAt(t); model.addStretchMarker(i, t) >= 0)
-                selectRegion(i);
+            model.addStretchMarker(t);
             break;
         case StretchMenuItem::removeMarker:
-            if (const auto hit = stretchMarkerAt({ x, cursorLane().getBottom() + 20 }); hit.region >= 0)
-            {
-                model.removeStretchMarker(hit.region, hit.index);
-                selectRegion(hit.region);
-            }
+            if (const int hit = stretchMarkerAt({ x, cursorLane().getBottom() + 20 }); hit >= 0)
+                model.removeStretchMarker(hit);
             break;
     }
     stretchChanged();
 }
 
-int WaveformView::stretchMarkerX(int region, int index) const
+int WaveformView::stretchMarkerX(int index) const
 {
-    const auto& list = model.region(region).stretchMarkers;
+    const auto& list = model.getStretchMarkers();
     if (index < 0 || index >= (int) list.size())
         return -1;
     return juce::roundToInt(viewX(list[(size_t) index].position));
 }
 
-WaveformView::MarkerHit WaveformView::stretchMarkerAt(juce::Point<int> p) const
+int WaveformView::stretchMarkerAt(juce::Point<int> p) const
 {
-    // 上のカーソルの帯の下から、波形の欄の下まで。選んでいるスライスの印を先に見る
+    // 上のカーソルの帯の下から、波形の欄の下まで。一番近い印
     const auto area = waveBounds();
     if (p.y <= cursorLane().getBottom() || p.y >= area.getBottom() || ! area.contains(p))
-        return {};
-    MarkerHit best;
-    int bestDistance = 6;
-    const auto look = [&](int i) {
-        for (int k = 0; k < (int) model.region(i).stretchMarkers.size(); ++k)
-            if (const int d = std::abs(p.x - stretchMarkerX(i, k)); d < bestDistance)
-            {
-                best = { i, k };
-                bestDistance = d;
-            }
-    };
-    look(model.getSelected());
-    if (best.region < 0)
-        for (int i = 0; i < model.size(); ++i)
-            if (i != model.getSelected())
-                look(i);
+        return -1;
+    int best = -1, bestDistance = 6;
+    for (int k = 0; k < (int) model.getStretchMarkers().size(); ++k)
+        if (const int d = std::abs(p.x - stretchMarkerX(k)); d < bestDistance)
+        {
+            best = k;
+            bestDistance = d;
+        }
     return best;
 }
 
 void WaveformView::stretchChanged()
 {
+    setLayerName(layerName);   // 見出しの length x の表示
     repaint();
     if (onRegionEdited)
         onRegionEdited();
@@ -1133,7 +1119,7 @@ void WaveformView::mouseMove(const juce::MouseEvent& e)
         return;
     }
     const auto hit = hitTest(e.getPosition());
-    if (hit == Drag::none && stretchMarkerAt(e.getPosition()).region >= 0)
+    if (hit == Drag::none && stretchMarkerAt(e.getPosition()) >= 0)
     {
         setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
         return;
