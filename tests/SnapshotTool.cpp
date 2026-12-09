@@ -85,12 +85,17 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         const int i = model.getSelected();
         const auto& r = model.region(i);
         const float w = r.end - r.start;
-        model.addStretch(i, r.start + w * 0.15f, r.start + w * 0.4f, 2.0f);
-        model.addStretch(i, r.start + w * 0.75f, r.start + w * 0.9f, 0.5f);
+        // 伸び縮みの印（REAPER と同じ）：2 つ付け、右の印を右へ動かす（間が伸び、右が縮む）。スライスに寄せて撮る
+        model.addStretchMarkers(i, r.start + w * 0.2f, r.start + w * 0.5f);
+        model.moveStretchMarker(i, 1, r.start + w * 0.7f);
         waveform->refresh();
-        waveform->setSelection(r.start + w * 0.45f, r.start + w * 0.65f);
+        waveform->setView(r.start - w * 0.1f, w * 1.2f);
         write("page-0-stretch");
-        waveform->clearSelection();
+        // あとの PNG に残さない
+        model.removeStretchMarker(i, 1);
+        model.removeStretchMarker(i, 0);
+        waveform->setView(0.0f, 1.0f);
+        waveform->refresh();
     }
 
     // PRE ページ（案 A）：Pitch Flatten を選んだ初めの状態と、Harmonic EQ を足して描いた状態

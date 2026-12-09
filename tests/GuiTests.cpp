@@ -1716,7 +1716,7 @@ TEST_CASE("a click without moving clears the selection")
     REQUIRE_FALSE(wave.hasSelection());
 }
 
-TEST_CASE("clicking another slice clears the selection and updates the length text")
+TEST_CASE("clicking another slice clears the selection")
 {
     using namespace madizer::gui;
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -1729,22 +1729,16 @@ TEST_CASE("clicking another slice clears the selection and updates the length te
     const int other = first == 0 ? 1 : 0;
     const auto& r = model.region(first);
     wave.setSelection(r.start, (r.start + r.end) * 0.5f);
-    wave.runStretchMenu((r.start + r.end) * 0.25f, (int) StretchMenuItem::stretch2);
-    REQUIRE(wave.getSourceText().contains("length x"));
-    wave.setSelection(r.start, (r.start + r.end) * 0.5f);
     REQUIRE(wave.hasSelection());
-
-    // 別のスライスをクリック：範囲は消え、区間のないスライスでは長さを出さない
     const auto& o = model.region(other);
     const juce::Point<int> p { wave.xOf((o.start + o.end) * 0.5f), wave.getHeight() * 2 / 5 };
     wave.mouseDown(mouseAt(wave, p, juce::ModifierKeys::leftButtonModifier));
     wave.mouseUp(mouseAt(wave, p, {}, p));
     REQUIRE(model.getSelected() == other);
     REQUIRE_FALSE(wave.hasSelection());
-    REQUIRE_FALSE(wave.getSourceText().contains("length x"));
 }
 
-TEST_CASE("the stretch menu stretches the selection")
+TEST_CASE("the range menu only adds stretch markers at both ends")
 {
     using namespace madizer::gui;
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -1755,22 +1749,30 @@ TEST_CASE("the stretch menu stretches the selection")
     const int i = model.getSelected();
     const auto& r = model.region(i);
     const float a = r.start + (r.end - r.start) * 0.25f, b = r.start + (r.end - r.start) * 0.5f;
-    REQUIRE(menuItems(wave.stretchMenu((a + b) * 0.5f)).empty());   // 範囲も区間もない
     wave.setSelection(a, b);
-    const auto items = menuItems(wave.stretchMenu((a + b) * 0.5f));
-    REQUIRE(items.at((int) StretchMenuItem::stretch2));
+    const int x = wave.xOf((a + b) * 0.5f);
+    const auto items = menuItems(wave.stretchMenu(x));
+    REQUIRE(items.size() == 1);
     REQUIRE(items.at((int) StretchMenuItem::addMarkers));
-    wave.runStretchMenu((a + b) * 0.5f, (int) StretchMenuItem::stretch2);
-    REQUIRE(model.region(i).stretches.size() == 1);
-    REQUIRE(model.region(i).stretches[0].factor == Catch::Approx(2.0f));
+    wave.runStretchMenu(x, (int) StretchMenuItem::addMarkers);
+    const auto& list = model.region(i).stretchMarkers;
+    REQUIRE(list.size() == 2);
+    REQUIRE(list[0].source == Catch::Approx(a));
+    REQUIRE(list[1].source == Catch::Approx(b));
     REQUIRE_FALSE(wave.hasSelection());
-    // 範囲がないとき：区間の上では区間のメニュー
-    const auto segment = menuItems(wave.stretchMenu((a + b) * 0.5f));
-    REQUIRE(segment.count((int) StretchMenuItem::resetSegment) == 1);
-    REQUIRE(segment.count((int) StretchMenuItem::stretch2) == 0);
+    // 印の上の右クリックは消すだけ。範囲がないほかの所は、その位置に 1 つ付ける
+    const auto onMarker = menuItems(wave.stretchMenu(wave.stretchMarkerX(i, 0)));
+    REQUIRE(onMarker.size() == 1);
+    REQUIRE(onMarker.count((int) StretchMenuItem::removeMarker) == 1);
+    const int between = wave.xOf(r.start + (r.end - r.start) * 0.75f);
+    REQUIRE(menuItems(wave.stretchMenu(between)).count((int) StretchMenuItem::addMarker) == 1);
+    wave.runStretchMenu(between, (int) StretchMenuItem::addMarker);
+    REQUIRE(model.region(i).stretchMarkers.size() == 3);
+    wave.runStretchMenu(wave.stretchMarkerX(i, 0), (int) StretchMenuItem::removeMarker);
+    REQUIRE(model.region(i).stretchMarkers.size() == 2);
 }
 
-TEST_CASE("dragging a stretch handle changes the factor")
+TEST_CASE("dragging a stretch marker stretches the waveform on its left")
 {
     using namespace madizer::gui;
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -1780,18 +1782,23 @@ TEST_CASE("dragging a stretch handle changes the factor")
     auto& model = mainPageOf(editor).getModel();
     const int i = model.getSelected();
     const auto& r = model.region(i);
-    const float a = r.start + (r.end - r.start) * 0.25f, b = r.start + (r.end - r.start) * 0.5f;
-    model.addStretch(i, a, b, 1.0f);
-    const auto handle = wave.stretchHandlePosition(0);
-    const int width = wave.xOf(b) - wave.xOf(a);
-    wave.mouseDown(mouseAt(wave, handle, juce::ModifierKeys::leftButtonModifier));
-    wave.mouseDrag(mouseAt(wave, handle.translated(width, 0), juce::ModifierKeys::leftButtonModifier, handle));
-    wave.mouseUp(mouseAt(wave, handle.translated(width, 0), {}, handle));
-    REQUIRE(model.region(i).stretches[0].factor == Catch::Approx(2.0f).margin(0.05));
+    const float w = r.end - r.start;
+    model.addStretchMarkers(i, r.start + w * 0.25f, r.start + w * 0.5f);
+    const juce::Point<int> grab { wave.stretchMarkerX(i, 1), wave.getHeight() * 2 / 5 };
+    const juce::Point<int> to { wave.xOf(r.start + w * 0.75f), grab.y };
+    wave.mouseDown(mouseAt(wave, grab, juce::ModifierKeys::leftButtonModifier));
+    wave.mouseDrag(mouseAt(wave, to, juce::ModifierKeys::leftButtonModifier, grab));
+    wave.mouseUp(mouseAt(wave, to, {}, grab));
+    // 印の間は 0.25 → 0.5 で 2 倍、右は 0.5 → 0.25 で 0.5 倍。範囲の選択にはならない
+    REQUIRE(model.stretchRate(i, 1) == Catch::Approx(2.0f).margin(0.05));
+    REQUIRE(model.stretchRate(i, 2) == Catch::Approx(0.5f).margin(0.05));
     REQUIRE_FALSE(wave.hasSelection());
+    // 波形の上の位置も伸び縮みに合う：素材の印の位置は、動かした先に描かれる
+    REQUIRE(std::abs(wave.xOf(r.start + w * 0.5f) - to.x) <= 1);
+    REQUIRE(model.warp(r.end) == Catch::Approx(r.end));   // 両端は動かない
 }
 
-TEST_CASE("right-clicking a stretch resets or removes it")
+TEST_CASE("double-clicking a stretch marker removes it")
 {
     using namespace madizer::gui;
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -1801,10 +1808,8 @@ TEST_CASE("right-clicking a stretch resets or removes it")
     auto& model = mainPageOf(editor).getModel();
     const int i = model.getSelected();
     const auto& r = model.region(i);
-    const float a = r.start + (r.end - r.start) * 0.25f, b = r.start + (r.end - r.start) * 0.5f;
-    model.addStretch(i, a, b, 3.0f);
-    wave.runStretchMenu((a + b) * 0.5f, (int) StretchMenuItem::resetSegment);
-    REQUIRE(model.region(i).stretches[0].factor == Catch::Approx(1.0f));
-    wave.runStretchMenu((a + b) * 0.5f, (int) StretchMenuItem::removeSegment);
-    REQUIRE(model.region(i).stretches.empty());
+    model.addStretchMarker(i, (r.start + r.end) * 0.5f);
+    const juce::Point<int> p { wave.stretchMarkerX(i, 0), wave.getHeight() * 2 / 5 };
+    wave.mouseDoubleClick(mouseAt(wave, p, juce::ModifierKeys::leftButtonModifier));
+    REQUIRE(model.region(i).stretchMarkers.empty());
 }

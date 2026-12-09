@@ -34,10 +34,11 @@ struct LoopCandidate
     float score = 0.0f;    // つなぎ目の目立たなさ（1 が一番よい）
 };
 
-// 伸び縮みの区間（ストレッチ。D-076）：素材の中の from〜to を factor 倍の長さで鳴らす。オフライン（R-1）
-struct StretchSegment
+// 伸び縮みの印（ストレッチマーカー。D-076、REAPER と同じ）：素材の位置 source を、鳴らすときの位置 position に置く。
+// どちらも素材全体の中の 0〜1。リージョンの両端は印なしで動かない。オフライン（R-1）
+struct StretchMarker
 {
-    float from = 0.0f, to = 0.0f, factor = 1.0f;
+    float source = 0.0f, position = 0.0f;
 };
 
 struct Region
@@ -45,7 +46,7 @@ struct Region
     float start = 0.0f, end = 1.0f;
     float playStart = 0.0f;   // 再生の開始位置（Q-419。範囲の開始とは別に持つ）
     SliceSettings settings;
-    std::vector<StretchSegment> stretches;   // from の順。重ならない
+    std::vector<StretchMarker> stretchMarkers;   // source の順（position も同じ順）
 };
 
 class SampleModel
@@ -207,60 +208,73 @@ public:
         r.settings.candidate = -1;
     }
 
-    // ---- 伸び縮みの区間（D-076。設計書 2026-12-09-slice-apply-stretch-design.md §2） ----
-    static constexpr float minStretch = 0.25f, maxStretch = 4.0f;
+    // ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー。設計書 2026-12-09-stretch-markers-design.md） ----
+    static constexpr float minRate = 0.25f, maxRate = 4.0f;   // 区間の倍率（鳴らすときの長さ ÷ 素材の長さ）
+    static constexpr float minMarkerGap = 0.002f;             // 隣の印・両端にこれより近い位置には付けない
 
-    // リージョンに収めて区間を入れる。重なる区間は消す。幅が 0 なら何もしない
-    void addStretch(int i, float a, float b, float factor)
+    // 素材の位置 source に印を付ける（その位置の対応をそのまま印にするので、付けただけでは何も変わらない）。
+    // 付けた印の番号を返す。リージョンの外・隣に近すぎるときは -1
+    int addStretchMarker(int i, float source)
     {
         auto& r = region(i);
-        const float from = juce::jlimit(r.start, r.end, juce::jmin(a, b));
-        const float to = juce::jlimit(r.start, r.end, juce::jmax(a, b));
-        if (to <= from)
-            return;
-        removeStretches(i, from, to);
-        auto& list = r.stretches;
-        const auto at = std::find_if(list.begin(), list.end(), [from](const StretchSegment& s) { return s.from > from; });
-        list.insert(at, { from, to, juce::jlimit(minStretch, maxStretch, factor) });
+        if (source <= r.start + minMarkerGap || source >= r.end - minMarkerGap)
+            return -1;
+        auto& list = r.stretchMarkers;
+        for (auto& m : list)
+            if (std::abs(m.source - source) < minMarkerGap)
+                return -1;
+        const float position = warp(i, source);
+        const auto at = std::find_if(list.begin(), list.end(), [source](const StretchMarker& m) { return m.source > source; });
+        return (int) std::distance(list.begin(), list.insert(at, { source, position }));
     }
 
-    void setStretchFactor(int i, int segment, float factor)
-    {
-        auto& list = region(i).stretches;
-        if (segment >= 0 && segment < (int) list.size())
-            list[(size_t) segment].factor = juce::jlimit(minStretch, maxStretch, factor);
-    }
-
-    // a〜b に重なる区間を消す
-    void removeStretches(int i, float a, float b)
-    {
-        const float lo = juce::jmin(a, b), hi = juce::jmax(a, b);
-        auto& list = region(i).stretches;
-        list.erase(std::remove_if(list.begin(), list.end(), [lo, hi](const StretchSegment& s) { return s.from < hi && s.to > lo; }),
-                   list.end());
-    }
-
-    int stretchAt(int i, float t) const
-    {
-        const auto& list = region(i).stretches;
-        for (int k = 0; k < (int) list.size(); ++k)
-            if (t >= list[(size_t) k].from && t < list[(size_t) k].to)
-                return k;
-        return -1;
-    }
-
-    // 伸び縮みのあとの長さ ÷ 元の長さ
-    float stretchedLength(int i) const
+    // 範囲の両端に印を付ける（範囲は選んでいるリージョンに収める）
+    void addStretchMarkers(int i, float a, float b)
     {
         const auto& r = region(i);
-        const float length = r.end - r.start;
-        if (length <= 0.0f)
-            return 1.0f;
-        float extra = 0.0f;
-        for (auto& s : r.stretches)
-            extra += (s.to - s.from) * (s.factor - 1.0f);
-        return (length + extra) / length;
+        addStretchMarker(i, juce::jlimit(r.start, r.end, juce::jmin(a, b)));
+        addStretchMarker(i, juce::jlimit(r.start, r.end, juce::jmax(a, b)));
     }
+
+    // 印 k を鳴らすときの位置 position へ動かす。左右の区間の倍率が minRate〜maxRate に入るよう押さえる
+    void moveStretchMarker(int i, int k, float position)
+    {
+        auto& r = region(i);
+        auto& list = r.stretchMarkers;
+        if (k < 0 || k >= (int) list.size())
+            return;
+        const auto left = anchor(r, k), right = anchor(r, k + 2);
+        const float s = list[(size_t) k].source;
+        const float lo = juce::jmax(left.position + minRate * (s - left.source), right.position - maxRate * (right.source - s));
+        const float hi = juce::jmin(left.position + maxRate * (s - left.source), right.position - minRate * (right.source - s));
+        if (lo <= hi)
+            list[(size_t) k].position = juce::jlimit(lo, hi, position);
+    }
+
+    void removeStretchMarker(int i, int k)
+    {
+        auto& list = region(i).stretchMarkers;
+        if (k >= 0 && k < (int) list.size())
+            list.erase(list.begin() + k);
+    }
+
+    // 区間 segment（0 は左端から最初の印まで、印の数が最後）の倍率
+    float stretchRate(int i, int segment) const
+    {
+        const auto& r = region(i);
+        if (segment < 0 || segment > (int) r.stretchMarkers.size())
+            return 1.0f;
+        const auto a = anchor(r, segment), b = anchor(r, segment + 1);
+        return b.source > a.source ? (b.position - a.position) / (b.source - a.source) : 1.0f;
+    }
+
+    // 素材の位置 → 鳴らすときの位置（リージョン i の中だけ。外はそのまま）
+    float warp(int i, float source) const { return mapThrough(i, source, true); }
+    // 鳴らすときの位置 → 素材の位置
+    float unwarp(int i, float position) const { return mapThrough(i, position, false); }
+    // 素材全体で：その位置のリージョンの印で読み替える（両端は動かないので、つなぎ目で連続する）
+    float warp(float source) const { return warp(regionAt(source), source); }
+    float unwarp(float position) const { return unwarp(regionAt(position), position); }
 
     // A/B の切り替えで使う（見本の中だけの形）
     juce::var toVar() const
@@ -269,9 +283,9 @@ public:
         for (auto& r : regions)
         {
             const auto& s = r.settings;
-            juce::Array<juce::var> stretches;   // from, to, factor を平らに並べる
-            for (auto& st : r.stretches)
-                stretches.addArray(juce::Array<juce::var> { st.from, st.to, st.factor });
+            juce::Array<juce::var> stretches;   // 印の source, position を平らに並べる
+            for (auto& m : r.stretchMarkers)
+                stretches.addArray(juce::Array<juce::var> { m.source, m.position });
             list.add(juce::Array<juce::var> { r.start, r.end, r.playStart, s.envSet, s.end, s.loop, s.loopDir,
                                               s.noteOff, s.key, s.loopStart, s.loopEnd, s.candidate,
                                               s.searchStart, s.searchEnd, stretches });
@@ -311,14 +325,46 @@ public:
             s.searchStart = (float) item[12];
             s.searchEnd = (float) item[13];
             if (auto* stretches = item.size() > 14 ? item[14].getArray() : nullptr)   // 前の保存データにはない
-                for (int k = 0; k + 2 < stretches->size(); k += 3)
-                    r.stretches.push_back({ (float) (*stretches)[k], (float) (*stretches)[k + 1], (float) (*stretches)[k + 2] });
+                for (int k = 0; k + 1 < stretches->size(); k += 2)
+                    r.stretchMarkers.push_back({ (float) (*stretches)[k], (float) (*stretches)[k + 1] });
             regions.push_back(r);
         }
         selected = juce::jlimit(0, size() - 1, (int) v["selected"]);
     }
 
 private:
+    // 対応の点 j（0 はリージョンの左端、印の数 + 1 は右端。両端は source = position）
+    static StretchMarker anchor(const Region& r, int j)
+    {
+        if (j <= 0)
+            return { r.start, r.start };
+        if (j > (int) r.stretchMarkers.size())
+            return { r.end, r.end };
+        return r.stretchMarkers[(size_t) j - 1];
+    }
+
+    // 点の間を直線で読み替える。forward なら source → position、でなければ position → source。リージョンの外はそのまま。
+    // 波形を描くたびに山の数だけ呼ぶので、配列を作らない
+    float mapThrough(int i, float x, bool forward) const
+    {
+        const auto& r = region(i);
+        const int n = (int) r.stretchMarkers.size();
+        if (n == 0 || x <= r.start || x >= r.end)
+            return x;
+        const auto from = [forward](const StretchMarker& m) { return forward ? m.source : m.position; };
+        const auto to = [forward](const StretchMarker& m) { return forward ? m.position : m.source; };
+        for (int j = 0; j <= n; ++j)
+        {
+            const auto a = anchor(r, j), b = anchor(r, j + 1);
+            if (x <= from(b))
+            {
+                const float span = from(b) - from(a);
+                return span > 0.0f ? to(a) + (x - from(a)) / span * (to(b) - to(a)) : to(a);
+            }
+        }
+        return x;
+    }
+
     std::vector<Region> regions;
     int method = transient;
     int selected = 2;

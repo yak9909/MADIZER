@@ -68,13 +68,13 @@ private:
     std::unique_ptr<Knob> oct, sem, fin, crs, keep, shift, vol, pan, unison, detune, spread, randomStart;
 };
 
-// SAMPLE の範囲の右クリックのメニューの項目（D-076）
-enum class StretchMenuItem { stretch2 = 1, stretch15, shrink075, shrink05, addMarkers, remove, clearSelection, resetSegment, removeSegment };
+// SAMPLE の右クリックのメニューの項目（D-076）：範囲の両端に印、その位置に印、印を消す
+enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker };
 
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
 // ふつうのサンプラーとしても使う（10 §3.5.1）：
 //   波形の上の細い帯をクリック・ドラッグ → 再生の開始位置（Q-419）
-//   ドラッグ → 範囲の選択。右クリックで伸び縮みの区間を付ける（D-076）
+//   ドラッグ → 範囲の選択。右クリックで伸び縮みの印を付け、印を左右にドラッグして伸び縮み（D-076。REAPER と同じ）
 //   Ctrl ＋ドラッグ → ループを探す範囲（D-067）。ループの両端の印をドラッグして動かす（Harmor と同じ）
 
 class WaveformView : public Panel
@@ -108,30 +108,35 @@ public:
     // 選んでいるリージョンの、ループを探す範囲を決める（Ctrl ＋ドラッグを離したとき。D-067）
     void setSearchRange(float a, float b);
 
-    // ---- 範囲の伸び縮み（D-076。設計書 2026-12-09-slice-apply-stretch-design.md §2） ----
-    // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。選んでいるスライスの中に収める
+    // ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー。設計書 2026-12-09-stretch-markers-design.md） ----
+    // 範囲：波形の上を横に layout::dragStart 以上ドラッグして選ぶ。選んでいるスライスの中に収める（素材の位置で持つ）
     bool hasSelection() const { return selectionEnd > selectionStart; }
     juce::String getSourceText() const { return sourceLabel.getText(); }   // 見出しの右の情報（テスト用）
     float getSelectionStart() const { return selectionStart; }
     float getSelectionEnd() const { return selectionEnd; }
     void setSelection(float a, float b);
     void clearSelection();
-    // 右クリックのメニュー：t が範囲の中なら範囲のメニュー、範囲がなく t が区間の上なら区間のメニュー、どちらでもなければ空
-    juce::PopupMenu stretchMenu(float t);
-    void runStretchMenu(float t, int result);
-    juce::Point<int> stretchHandlePosition(int segment) const;   // 区間の右端の下の取っ手（選んでいるリージョンの区間）
+    // 右クリックのメニュー（x は波形の上の位置）：印の上なら Remove Stretch Marker、範囲の中なら Add Stretch Markers、
+    // ほかは Add Stretch Marker（その位置に 1 つ）
+    juce::PopupMenu stretchMenu(int x);
+    void runStretchMenu(int x, int result);
+    struct MarkerHit { int region = -1, index = -1; };
+    MarkerHit stretchMarkerAt(juce::Point<int> p) const;   // 印の縦の線の上（左右 5 px）。なければ region = -1
+    int stretchMarkerX(int region, int index) const;       // 印の x
 
 private:
-    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchHandle };
-    int stretchHandleAt(juce::Point<int> p) const;   // 取っ手の上なら区間の番号、なければ -1
-    void stretchChanged();                            // 見出しの長さの表示と描き直し
+    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker };
+    void stretchChanged();                            // 描き直し
     float selectionStart = 0.0f, selectionEnd = 0.0f;
     bool pressedOnWave = false;     // 波形を左ボタンで押した（動いたら範囲の選択を始める）
     float pressTime = 0.0f;
-    int stretchSegment = -1;        // 取っ手をドラッグしている区間
-    float stretchStartFactor = 1.0f;
+    int draggedMarker = -1;         // ドラッグしている印（選んでいるリージョンの番号）
     juce::Rectangle<int> waveBounds() const;
     juce::Rectangle<int> cursorLane() const;   // 開始位置のカーソルを置く帯
+    // 表示の位置：鳴らすときの位置（伸び縮みのあと）と x の行き来
+    float viewTime(int x) const;
+    float viewX(float position) const;
+    // 素材の位置と x の行き来（伸び縮みの印で読み替える）。開始位置・ループ・範囲などはこちら
     float toTime(int x) const;
     float toX(float t) const;
     Drag hitTest(juce::Point<int> p) const;

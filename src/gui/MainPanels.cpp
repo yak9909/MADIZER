@@ -370,11 +370,7 @@ void WaveformView::setLayerName(const juce::String& name)
 {
     layerName = name;
     const auto count = model.isWhole() ? juce::String("whole sample") : juce::String(model.size()) + " slices";
-    // 選んでいるスライスに伸び縮みの区間があれば、伸び縮みのあとの長さの比も出す（D-076）
-    juce::String length;
-    if (! model.region(model.getSelected()).stretches.empty())
-        length = "  /  length x" + juce::String(model.stretchedLength(model.getSelected()), 2);
-    sourceLabel.setText(name + "  /  voice_line.wav  /  " + count + length, juce::dontSendNotification);
+    sourceLabel.setText(name + "  /  voice_line.wav  /  " + count, juce::dontSendNotification);
 }
 
 void WaveformView::refresh()
@@ -399,16 +395,27 @@ juce::Rectangle<int> WaveformView::cursorLane() const
     return waveBounds().reduced(2, 0).withTrimmedTop(2).withHeight(layout::label + 4);
 }
 
-float WaveformView::toX(float t) const
+float WaveformView::viewX(float position) const
 {
     const auto inner = waveBounds().reduced(layout::space, 0);
-    return (float) inner.getX() + (t - viewStart) / viewLength * (float) inner.getWidth();
+    return (float) inner.getX() + (position - viewStart) / viewLength * (float) inner.getWidth();
+}
+
+float WaveformView::viewTime(int x) const
+{
+    const auto inner = waveBounds().reduced(layout::space, 0);
+    return juce::jlimit(0.0f, 1.0f, viewStart + (float) (x - inner.getX()) / (float) inner.getWidth() * viewLength);
+}
+
+// 素材の位置は伸び縮みの印で読み替えて描く（REAPER と同じく、波形も印のとおりに伸び縮みして見える）
+float WaveformView::toX(float t) const
+{
+    return viewX(model.warp(t));
 }
 
 float WaveformView::toTime(int x) const
 {
-    const auto inner = waveBounds().reduced(layout::space, 0);
-    return juce::jlimit(0.0f, 1.0f, viewStart + (float) (x - inner.getX()) / (float) inner.getWidth() * viewLength);
+    return model.unwarp(viewTime(x));
 }
 
 void WaveformView::setView(float start, float length)
@@ -460,7 +467,17 @@ void WaveformView::mouseExit(const juce::MouseEvent&)
 void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
 {
     if (e.mods.isMiddleButtonDown())
+    {
         setView(0.0f, 1.0f);   // ミドルクリックのダブルクリックで全体の表示に戻す
+        return;
+    }
+    // 伸び縮みの印のダブルクリックで印を消す（REAPER と同じ）
+    if (e.mods.isLeftButtonDown() && ! e.mods.isCtrlDown())
+        if (const auto hit = stretchMarkerAt(e.getPosition()); hit.region >= 0)
+        {
+            model.removeStretchMarker(hit.region, hit.index);
+            stretchChanged();
+        }
 }
 
 WaveformView::Drag WaveformView::hitTest(juce::Point<int> p) const
@@ -645,11 +662,12 @@ void WaveformView::paint(juce::Graphics& g)
     // 拡大しているときは、1 つの山の幅を広げ（隙間なく並べる）、見えていない山は描かない
     juce::RectangleList<float> inside, outside;
     inside.ensureStorageAllocated((int) peaks.size());
-    const float peakWidth = juce::jmax(1.0f, toX(1.0f / (float) peaks.size()) - toX(0.0f));
+    // 山の幅は伸び縮みに合わせて 1 つずつ求める（伸ばした区間では広く、縮めた区間では狭く）
     for (size_t i = 0; i < peaks.size(); ++i)
     {
         const float t = (float) i / (float) peaks.size();
         const float x = (float) juce::roundToInt(toX(t));
+        const float peakWidth = juce::jmax(1.0f, toX((float) (i + 1) / (float) peaks.size()) - x);
         if (x + peakWidth < (float) area.getX() || x > (float) area.getRight())
             continue;
         const bool inSelection = model.isWhole() || (t >= region.start && t < region.end);
@@ -662,28 +680,47 @@ void WaveformView::paint(juce::Graphics& g)
     g.setColour(palette::line.withAlpha(0.55f));
     g.fillRectList(outside);
 
-    // 伸び縮みの区間（D-076）：うっすら塗り、両端に縦の線、上に倍率、右端の下に取っ手
+    // 伸び縮みの印（D-076。REAPER と同じ）：印の間の区間を、伸ばしたらうっすら青、縮めたらうっすら灰色で塗り、
+    // 倍率の文字を上の方に。印は縦の線と、上の端の下向きの三角。選んでいないスライスの印は薄く
     g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
-    for (int k = 0; k < (int) region.stretches.size(); ++k)
+    for (int i = 0; i < model.size(); ++i)
     {
-        const auto& seg = region.stretches[(size_t) k];
-        const float x0 = toX(seg.from), x1 = toX(seg.to);
-        const auto box = juce::Rectangle<float>(x0, waveTop, x1 - x0, (float) area.getBottom() - waveTop);
-        // 伸ばす区間はうっすら青（範囲の白と見分ける）、縮める区間は灰色
-        const auto tint = seg.factor >= 1.0f ? palette::modulation : palette::textDim();
-        g.setColour(tint.withAlpha(0.08f));
-        g.fillRect(box);
-        g.setColour(tint.withAlpha(0.7f));
-        g.drawVerticalLine(juce::roundToInt(x0), waveTop, (float) area.getBottom());
-        g.drawVerticalLine(juce::roundToInt(x1), waveTop, (float) area.getBottom());
-        const auto handle = stretchHandlePosition(k).toFloat();
-        // 倍率は取っ手の左に右寄せ（区間が狭くても切れないよう、決まった幅で描く）
-        g.drawText("x" + juce::String(seg.factor, 2), juce::Rectangle<float>(handle.x - 46.0f, handle.y - 7.0f, 40.0f, 14.0f),
-                   juce::Justification::centredRight, false);
-        g.setColour(palette::raised);
-        g.fillRoundedRectangle(juce::Rectangle<float>(8.0f, 14.0f).withCentre(handle), 2.0f);
-        g.setColour(tint);
-        g.drawRoundedRectangle(juce::Rectangle<float>(8.0f, 14.0f).withCentre(handle), 2.0f, 1.0f);
+        const auto& r = model.region(i);
+        if (r.stretchMarkers.empty())
+            continue;
+        const bool isSel = i == sel;
+        const int count = (int) r.stretchMarkers.size();
+        for (int k = 0; k <= count; ++k)
+        {
+            const float rate = model.stretchRate(i, k);
+            if (std::abs(rate - 1.0f) < 0.005f)
+                continue;
+            const float x0 = toX(k == 0 ? r.start : r.stretchMarkers[(size_t) k - 1].source);
+            const float x1 = toX(k == count ? r.end : r.stretchMarkers[(size_t) k].source);
+            const auto tint = rate > 1.0f ? palette::modulation : palette::textDim();
+            g.setColour(tint.withAlpha(isSel ? 0.08f : 0.04f));
+            g.fillRect(juce::Rectangle<float>(x0, waveTop, x1 - x0, (float) area.getBottom() - waveTop));
+            if (x1 - x0 >= 44.0f)   // 区間に入らないときは書かない
+            {
+                g.setColour(tint.withAlpha(isSel ? 0.9f : 0.45f));
+                g.drawText("x" + juce::String(rate, 2), juce::Rectangle<float>(x0, waveTop + 44.0f, x1 - x0, 14.0f),
+                           juce::Justification::centred, false);
+            }
+        }
+        for (int k = 0; k < count; ++k)
+        {
+            const float x = (float) stretchMarkerX(i, k);
+            const bool active = isSel && k == draggedMarker;
+            const auto colour = palette::modulation.withAlpha(isSel ? 0.85f : 0.4f);
+            g.setColour(colour);
+            g.drawVerticalLine(juce::roundToInt(x), waveTop, (float) area.getBottom());
+            juce::Path head;
+            head.addTriangle(x - 5.0f, waveTop, x + 5.0f, waveTop, x, waveTop + 8.0f);
+            if (active)
+                skin::fillGlow(g, head, palette::modulation, 5.0f);
+            else
+                g.fillPath(head);
+        }
     }
 
     // 選んだ範囲：白い薄い面と、両端の細い線
@@ -828,26 +865,18 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     const int before = model.getSelected();
     pressedOnWave = false;
 
-    // 右クリック：範囲・区間のメニュー（D-076）。スライスの選択は変えない。
+    // 右クリック：伸び縮みの印のメニュー（D-076）。
     // Mac の Ctrl ＋クリックも isPopupMenu になるが、Ctrl ＋ドラッグは探す範囲（D-067）に使うので右ボタンだけ見る
     if (e.mods.isRightButtonDown())
     {
-        auto menu = stretchMenu(t);
+        if (cursorLane().contains(e.getPosition()))
+            return;
+        auto menu = stretchMenu(e.x);
         if (menu.getNumItems() > 0)
-            menu.showMenuAsync(menuAtMouse(*this), [safe = juce::Component::SafePointer<WaveformView>(this), t](int result) {
+            menu.showMenuAsync(menuAtMouse(*this), [safe = juce::Component::SafePointer<WaveformView>(this), x = e.x](int result) {
                 if (safe != nullptr && result > 0)
-                    safe->runStretchMenu(t, result);
+                    safe->runStretchMenu(x, result);
             });
-        return;
-    }
-
-    // 区間の取っ手：左右にドラッグして倍率を変える
-    if (const int k = stretchHandleAt(e.getPosition()); k >= 0)
-    {
-        drag = Drag::stretchHandle;
-        stretchSegment = k;
-        stretchStartFactor = model.region(before).stretches[(size_t) k].factor;
-        clearSelection();
         return;
     }
 
@@ -862,8 +891,17 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     }
 
     drag = hitTest(e.getPosition());
+    const auto marker = drag == Drag::none && ! e.mods.isCtrlDown() ? stretchMarkerAt(e.getPosition()) : MarkerHit {};
 
-    if (drag == Drag::playStart)
+    if (marker.region >= 0)
+    {
+        // 伸び縮みの印をつかむ（D-076）：左右にドラッグして、左右の区間を伸び縮みさせる
+        model.select(marker.region);
+        drag = Drag::stretchMarker;
+        draggedMarker = marker.index;
+        clearSelection();
+    }
+    else if (drag == Drag::playStart)
     {
         model.select(model.regionAt(t));
         model.setPlayStart(model.getSelected(), t);
@@ -886,7 +924,7 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
 
     if (model.getSelected() != before)
     {
-        // 範囲は前のスライスのもの。見出しの長さ（length xN.NN）も新しいスライスに合わせる
+        // 範囲は前のスライスのものなので消す
         clearSelection();
         setLayerName(layerName);
         if (onSliceSelected)
@@ -917,15 +955,10 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
         setSelection(pressTime, t);
         return;
     }
-    if (drag == Drag::stretchHandle)
+    if (drag == Drag::stretchMarker)
     {
-        if (stretchSegment < 0 || stretchSegment >= (int) model.region(i).stretches.size())
-            return;
-        // 区間の画面上の幅ぶん右へ動かすと倍率が 1 増える。Shift で細かく
-        const auto& seg = model.region(i).stretches[(size_t) stretchSegment];
-        const float width = juce::jmax(4.0f, toX(seg.to) - toX(seg.from));
-        const float scale = e.mods.isShiftDown() ? 0.2f : 1.0f;
-        model.setStretchFactor(i, stretchSegment, stretchStartFactor + scale * (float) e.getDistanceFromDragStartX() / width);
+        // 印を鳴らすときの位置（表示の位置）へ動かす。倍率の制限はモデルが押さえる
+        model.moveStretchMarker(i, draggedMarker, viewTime(e.x));
         stretchChanged();
         return;
     }
@@ -937,7 +970,7 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
         case Drag::loopEnd:   model.setLoop(i, s.loopStart, t); break;
         case Drag::scroll:
         case Drag::select:
-        case Drag::stretchHandle:
+        case Drag::stretchMarker:
         case Drag::none:      return;
     }
     if (onRegionEdited)
@@ -959,11 +992,14 @@ void WaveformView::mouseUp(const juce::MouseEvent&)
     if (pressedOnWave && drag == Drag::none)
         clearSelection();   // 動かさずに離した：クリック（スライスを選ぶだけ）
     pressedOnWave = false;
-    stretchSegment = -1;
+    const bool wasMarker = drag == Drag::stretchMarker;
+    draggedMarker = -1;
     drag = Drag::none;
+    if (wasMarker)
+        repaint();   // つかんでいる間の光を消す
 }
 
-// ---- 範囲の伸び縮み（D-076） ----
+// ---- 伸び縮みの印（D-076。REAPER のストレッチマーカー） ----
 void WaveformView::setSelection(float a, float b)
 {
     const auto& r = model.region(model.getSelected());
@@ -980,82 +1016,87 @@ void WaveformView::clearSelection()
     repaint(waveBounds());
 }
 
-juce::PopupMenu WaveformView::stretchMenu(float t)
+juce::PopupMenu WaveformView::stretchMenu(int x)
 {
     const auto id = [](StretchMenuItem item) { return (int) item; };
     juce::PopupMenu menu;
-    if (hasSelection() && t >= selectionStart && t <= selectionEnd)
-    {
-        menu.addItem(id(StretchMenuItem::stretch2), "Stretch x2");
-        menu.addItem(id(StretchMenuItem::stretch15), "Stretch x1.5");
-        menu.addItem(id(StretchMenuItem::shrink075), "Shrink x0.75");
-        menu.addItem(id(StretchMenuItem::shrink05), "Shrink x0.5");
-        menu.addSeparator();
+    const float t = toTime(x);
+    const int y = cursorLane().getBottom() + 20;   // 印の線の上の高さ（x だけで判断する）
+    if (stretchMarkerAt({ x, y }).region >= 0)
+        menu.addItem(id(StretchMenuItem::removeMarker), "Remove Stretch Marker");
+    else if (hasSelection() && t >= selectionStart && t <= selectionEnd)
         menu.addItem(id(StretchMenuItem::addMarkers), "Add Stretch Markers");
-        // 範囲にかかる区間があるときだけ選べる
-        const auto& list = model.region(model.getSelected()).stretches;
-        const bool overlaps = std::any_of(list.begin(), list.end(), [this](const StretchSegment& s) {
-            return s.from < selectionEnd && s.to > selectionStart;
-        });
-        menu.addItem(id(StretchMenuItem::remove), "Remove Stretch", overlaps);
-        menu.addSeparator();
-        menu.addItem(id(StretchMenuItem::clearSelection), "Clear Selection");
-    }
-    else if (model.stretchAt(model.getSelected(), t) >= 0)
+    else
     {
-        menu.addItem(id(StretchMenuItem::resetSegment), "Reset to x1");
-        menu.addItem(id(StretchMenuItem::removeSegment), "Remove Stretch");
+        // その位置に 1 つ（リージョンの端に近すぎると付かないので灰色）
+        const int i = model.regionAt(t);
+        const auto& r = model.region(i);
+        const bool room = t > r.start + SampleModel::minMarkerGap && t < r.end - SampleModel::minMarkerGap;
+        menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", room);
     }
     return menu;
 }
 
-void WaveformView::runStretchMenu(float t, int result)
+void WaveformView::runStretchMenu(int x, int result)
 {
-    const int i = model.getSelected();
-    const auto stretchSelection = [this, i](float factor) {
-        model.addStretch(i, selectionStart, selectionEnd, factor);
-        clearSelection();
-    };
+    const float t = toTime(x);
     switch ((StretchMenuItem) result)
     {
-        case StretchMenuItem::stretch2:       stretchSelection(2.0f); break;
-        case StretchMenuItem::stretch15:      stretchSelection(1.5f); break;
-        case StretchMenuItem::shrink075:      stretchSelection(0.75f); break;
-        case StretchMenuItem::shrink05:       stretchSelection(0.5f); break;
-        case StretchMenuItem::addMarkers:     stretchSelection(1.0f); break;
-        case StretchMenuItem::remove:
-            model.removeStretches(i, selectionStart, selectionEnd);
+        case StretchMenuItem::addMarkers:
+            model.addStretchMarkers(model.getSelected(), selectionStart, selectionEnd);
             clearSelection();
             break;
-        case StretchMenuItem::clearSelection: clearSelection(); break;
-        case StretchMenuItem::resetSegment:   model.setStretchFactor(i, model.stretchAt(i, t), 1.0f); break;
-        case StretchMenuItem::removeSegment:
-            if (const int k = model.stretchAt(i, t); k >= 0)
+        case StretchMenuItem::addMarker:
+        {
+            // 付けた印をすぐにつかめるよう、そのスライスを選ぶ
+            const int i = model.regionAt(t);
+            if (model.addStretchMarker(i, t) >= 0 && i != model.getSelected())
             {
-                const auto seg = model.region(i).stretches[(size_t) k];
-                model.removeStretches(i, seg.from, seg.to);
+                model.select(i);
+                clearSelection();
+                if (onSliceSelected)
+                    onSliceSelected(i);
             }
+            break;
+        }
+        case StretchMenuItem::removeMarker:
+            if (const auto hit = stretchMarkerAt({ x, cursorLane().getBottom() + 20 }); hit.region >= 0)
+                model.removeStretchMarker(hit.region, hit.index);
             break;
     }
     stretchChanged();
 }
 
-juce::Point<int> WaveformView::stretchHandlePosition(int segment) const
+int WaveformView::stretchMarkerX(int region, int index) const
 {
-    const auto& list = model.region(model.getSelected()).stretches;
-    if (segment < 0 || segment >= (int) list.size())
-        return {};
-    // 上の方に置く（下の方はループ候補の点とループの両端の印の列なので、重ねない）。上の札・SEARCH の文字より下
-    return { juce::roundToInt(toX(list[(size_t) segment].to)), cursorLane().getBottom() + 56 };
+    const auto& list = model.region(region).stretchMarkers;
+    if (index < 0 || index >= (int) list.size())
+        return -1;
+    return juce::roundToInt(viewX(list[(size_t) index].position));
 }
 
-int WaveformView::stretchHandleAt(juce::Point<int> p) const
+WaveformView::MarkerHit WaveformView::stretchMarkerAt(juce::Point<int> p) const
 {
-    const auto& list = model.region(model.getSelected()).stretches;
-    for (int k = 0; k < (int) list.size(); ++k)
-        if (p.getDistanceFrom(stretchHandlePosition(k)) <= 7)
-            return k;
-    return -1;
+    // 上のカーソルの帯の下から、波形の欄の下まで。選んでいるスライスの印を先に見る
+    const auto area = waveBounds();
+    if (p.y <= cursorLane().getBottom() || p.y >= area.getBottom() || ! area.contains(p))
+        return {};
+    MarkerHit best;
+    int bestDistance = 6;
+    const auto look = [&](int i) {
+        for (int k = 0; k < (int) model.region(i).stretchMarkers.size(); ++k)
+            if (const int d = std::abs(p.x - stretchMarkerX(i, k)); d < bestDistance)
+            {
+                best = { i, k };
+                bestDistance = d;
+            }
+    };
+    look(model.getSelected());
+    if (best.region < 0)
+        for (int i = 0; i < model.size(); ++i)
+            if (i != model.getSelected())
+                look(i);
+    return best;
 }
 
 void WaveformView::stretchChanged()
@@ -1082,7 +1123,13 @@ void WaveformView::mouseMove(const juce::MouseEvent& e)
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
         return;
     }
-    switch (hitTest(e.getPosition()))
+    const auto hit = hitTest(e.getPosition());
+    if (hit == Drag::none && stretchMarkerAt(e.getPosition()).region >= 0)
+    {
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        return;
+    }
+    switch (hit)
     {
         case Drag::playStart: setMouseCursor(juce::MouseCursor::PointingHandCursor); break;
         case Drag::loopStart:
