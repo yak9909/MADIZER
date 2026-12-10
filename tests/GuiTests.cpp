@@ -2138,7 +2138,8 @@ TEST_CASE("the destination list of the MATRIX matches the knobs that can be modu
         juce::Array<juce::Component*> all;
         collectAll(editor, all);
         for (auto* c : all)
-            if (auto* k = dynamic_cast<madizer::gui::Knob*>(c); k != nullptr && k->getModTarget().isNotEmpty())
+            if (auto* k = dynamic_cast<madizer::gui::Knob*>(c); k != nullptr && k->getModTarget().isNotEmpty()
+                && !madizer::gui::fxparams::isFxTarget(k->getModTarget()))   // FX のつまみは一覧の外（D-079）
                 knobs.addIfNotAlreadyThere(k->getModTarget());
     };
     auto* layers = dynamic_cast<madizer::gui::LayerList*>(findById(editor, "layers"));
@@ -2338,4 +2339,108 @@ TEST_CASE("a small move right after a double-click does not undo it (ENV curve a
         REQUIRE(shape.point(i).x == kept[(size_t) i].first);
         REQUIRE(shape.point(i).y == kept[(size_t) i].second);
     }
+}
+
+namespace
+{
+madizer::gui::FxPage& fxPageOf(juce::Component& editor)
+{
+    auto* page = dynamic_cast<madizer::gui::FxPage*>(findById(editor, "page-fx"));
+    REQUIRE(page != nullptr);
+    return *page;
+}
+} // namespace
+
+TEST_CASE("FX page: VOICE FX on the left, MASTER FX on the right, settings in the middle (D-079)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(3);
+    auto& page = fxPageOf(editor);
+
+    juce::Array<juce::Rectangle<int>> rects;
+    for (auto id : { "voice-fx", "fx-process", "master-fx" })
+    {
+        auto* c = findById(page, id);
+        REQUIRE(c != nullptr);
+        const auto r = c->getBounds();
+        INFO(id << " " << r.toString());
+        REQUIRE(page.getLocalBounds().contains(r));
+        for (int v : { r.getX(), r.getY(), r.getWidth(), r.getHeight() })
+            REQUIRE(v % 8 == 0);
+        for (auto& other : rects)
+            REQUIRE_FALSE(other.intersects(r));
+        rects.add(r);
+    }
+    REQUIRE(rects[0].getRight() < rects[1].getX());
+    REQUIRE(rects[1].getRight() < rects[2].getX());
+
+    // 初めの見本：ボイスFX 1 つ、マスターFX 2 つ。設定の欄に 3 つの帯
+    REQUIRE(page.getVoiceChain().size() == 1);
+    REQUIRE(page.getMasterChain().size() == 2);
+    REQUIRE(page.getStack().stripCount() == 3);
+    REQUIRE(page.getStack().stripStage(0) == madizer::gui::PreStage::voiceFx);
+    REQUIRE(page.getStack().stripStage(2) == madizer::gui::PreStage::masterFx);
+
+    // 置ける FX だけをメニューに出す（PRE の処理は置けない）
+    REQUIRE(madizer::gui::isAllowed(madizer::gui::PreOp::reverb, madizer::gui::PreStage::voiceFx));
+    REQUIRE_FALSE(madizer::gui::isAllowed(madizer::gui::PreOp::normalize, madizer::gui::PreStage::masterFx));
+    REQUIRE_FALSE(madizer::gui::isAllowed(madizer::gui::PreOp::eq, madizer::gui::PreStage::source));
+}
+
+TEST_CASE("FX knobs store their values, can be modulated, and A/B keeps the chains (D-079)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& hub = editor.getModulationHub();
+    auto& page = fxPageOf(editor);
+    editor.showPage(3);
+
+    // ボイスFX に Filter を足す：帯ができ、つまみに FX ごとのつなぐ先が付く
+    page.getVoicePanel().addOp(madizer::gui::PreOp::filter);
+    REQUIRE(page.getVoiceChain().size() == 2);
+    const int uid = page.getVoiceChain().step(1).uid;
+    REQUIRE(uid > 0);
+    const auto cutoffTarget = "voicefx" + juce::String(uid) + ".cutoff";
+    auto* cutoff = findKnob(page, cutoffTarget);
+    REQUIRE(cutoff != nullptr);
+
+    // 値は params に入る
+    cutoff->getSlider().setValue(1200.0, juce::sendNotificationSync);
+    REQUIRE((double) page.getVoiceChain().step(1).params["cutoff"] == Catch::Approx(1200.0));
+
+    // つないで、MATRIX の行に名前が出る
+    dropSource(*cutoff, "LFO 2");
+    REQUIRE(hub.matrix.find("LFO 2", cutoffTarget) != nullptr);
+    REQUIRE(madizer::gui::modcatalog::targetName(cutoffTarget) == "VOICE FX " + juce::String(uid) + " CUTOFF");
+    editor.showPage(2);
+    auto& matrix = modPageOf(editor).getMatrix();
+    matrix.sync();
+    REQUIRE(matrix.rowAt(0)->target.getText() == "VOICE FX " + juce::String(uid) + " CUTOFF");
+    editor.showPage(3);
+
+    // A/B：B で Filter を消すと、その FX へのつなぎも外れる。A に戻すと Filter もつなぎも戻る
+    editor.switchAb(1);
+    REQUIRE(page.getVoiceChain().size() == 2);
+    page.getVoicePanel().removeStep(1);
+    REQUIRE(page.getVoiceChain().size() == 1);
+    REQUIRE(hub.matrix.find("LFO 2", cutoffTarget) == nullptr);
+    editor.switchAb(0);
+    REQUIRE(page.getVoiceChain().size() == 2);
+    REQUIRE((double) page.getVoiceChain().step(1).params["cutoff"] == Catch::Approx(1200.0));
+    REQUIRE(hub.matrix.find("LFO 2", cutoffTarget) != nullptr);
+    REQUIRE(findKnob(page, cutoffTarget) != nullptr);
+
+    // 新しく足した FX は、消した FX の番号を使い回さない
+    editor.switchAb(1);
+    page.getVoicePanel().addOp(madizer::gui::PreOp::delay);
+    REQUIRE(page.getVoiceChain().step(1).uid != uid);
+
+    // あとから作った帯のつまみもキー入力を受け取らない（D-016）
+    juce::Array<juce::Component*> all;
+    collectAll(page, all);
+    for (auto* c : all)
+        REQUIRE_FALSE(c->getWantsKeyboardFocus());
 }

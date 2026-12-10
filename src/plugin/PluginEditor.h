@@ -2,6 +2,7 @@
 
 #include "gui/AbSlots.h"
 #include "gui/Chrome.h"
+#include "gui/FxPage.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/ModPage.h"
 #include "gui/Modulation.h"
@@ -37,7 +38,7 @@ protected:
     void dragOperationEnded(const juce::DragAndDropTarget::SourceDetails&) override;
 
 private:
-    std::array<juce::Component*, 4> abRoots();   // A/B で出し入れする部品の根（この順に集め、この順に戻す）
+    std::array<juce::Component*, 5> abRoots();   // A/B で出し入れする部品の根（この順に集め、この順に戻す）
 
     madizer::gui::MadizerLookAndFeel lookAndFeel; // 子より先に作り、後に壊す
     madizer::gui::ModulationHub modulationHub;    // つまみより先に作り、後に壊す
@@ -48,7 +49,7 @@ private:
     madizer::gui::MainPage mainPage;
     madizer::gui::PrePage prePage { mainPage.getModel(), [this] { mainPage.refreshSelection(); } };
     madizer::gui::ModPage modPage { mainPage.getLfoPanel() };
-    madizer::gui::PlaceholderPage fxPage { "page-fx", "FX", "Voice FX and master FX. Layout to be decided." };
+    madizer::gui::FxPage fxPage;
     madizer::gui::BottomBar bottom { keyboardState };
     juce::TooltipWindow tooltips { this, 700 };
 

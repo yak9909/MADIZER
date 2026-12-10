@@ -41,5 +41,7 @@ inline constexpr int preProcessColumn = 384;
 inline constexpr int matrixSource = 144;
 inline constexpr int matrixTarget = 200;
 inline constexpr int matrixMode = 80;
+// FX ページ：左に VOICE FX、右に MASTER FX のチェーン（幅は MAIN の右の列と同じ）、中央に設定の欄
+inline constexpr int fxChainColumn = 264;
 inline constexpr int ruler = 24;   // ENV の時間の目盛り（16 では数字の下が切れていた。2026-12-08）
 } // namespace madizer::gui::layout

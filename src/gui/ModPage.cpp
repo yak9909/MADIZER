@@ -284,6 +284,8 @@ void MatrixRow::show(int newIndex, const ModLink& link, bool shouldHighlight)
     source.setSelectedId(s + 1, juce::dontSendNotification);
     const int t = targetIds.indexOf(link.target);
     target.setSelectedId(t + 1, juce::dontSendNotification);
+    if (t < 0)
+        target.setText(modcatalog::targetName(link.target), juce::dontSendNotification);   // FX のつまみ（一覧にない先）
     // 自分を動かす組（LFO 2 → LFO 2 RATE など）はつなげないので灰色
     for (int i = 0; i < targetIds.size(); ++i)
         target.setItemEnabled(i + 1, ModMatrix::canConnect(link.source, targetIds[i]));

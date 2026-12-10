@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gui/FxParams.h"
 #include "gui/PrePanels.h"
 
 #include <memory>
@@ -16,8 +17,10 @@ namespace madizer::gui
 class ProcessStack : public Panel
 {
 public:
-    ProcessStack();
+    ProcessStack(const juce::String& componentId = "pre-process", const juce::String& title = "PROCESS");
     ~ProcessStack() override;
+    // 2 つの段の種類と、上の段の見出し。初期値は PRE の SOURCE と SLICE。FX ページはボイスFX とマスターFX（D-079）
+    void setStages(PreStage first, const juce::String& firstLabel, PreStage second);
     void paint(juce::Graphics& g) override;
     void resized() override;
 
@@ -81,9 +84,11 @@ private:
     void cancelStripDrag();
     std::vector<int> stageStrips(PreStage stage) const;   // その段の帯の番号（上から順）
 
-    PreChain* source = nullptr;
-    PreChain* slice = nullptr;
+    PreChain* source = nullptr;   // 上の段（PRE では SOURCE）
+    PreChain* slice = nullptr;    // 下の段（PRE では SLICE）
     juce::String sliceLabel;
+    PreStage firstStage = PreStage::source, secondStage = PreStage::slice;
+    juce::String firstLabel { "SOURCE" };
     juce::Viewport viewport;
     Content content { *this };
     std::vector<std::unique_ptr<Strip>> strips;

@@ -90,6 +90,11 @@ inline juce::String targetName(const juce::String& id)
         for (auto& t : g.items)
             if (t.id == id)
                 return g.name == "GLOBAL" ? t.label : g.name + " " + t.label;
+    // FX のつまみ（"voicefx3.drive" → "VOICE FX 3 DRIVE"。番号は FX の uid。D-079）
+    for (auto [prefix, name] : { std::pair { "voicefx", "VOICE FX " }, { "masterfx", "MASTER FX " } })
+        if (id.startsWith(prefix))
+            return name + id.fromFirstOccurrenceOf(prefix, false, false).upToFirstOccurrenceOf(".", false, false) + " "
+                   + id.fromFirstOccurrenceOf(".", false, false).toUpperCase();
     return id;
 }
 } // namespace madizer::gui::modcatalog

@@ -7,11 +7,18 @@
 
 // PRE ページの事前処理のチェーン（03、06。見本：docs/superpowers/specs/2026-12-08-pre-page-design.md）。
 // 素材単位（SOURCE）とリージョン単位（SLICE）の 2 段（D-046）。音は処理しない見本のモデル。
+// FX ページのボイスFX・マスターFX のチェーン（08、D-079）も同じ形で持つ（段 voiceFx・masterFx と FX の処理）
 namespace madizer::gui
 {
-enum class PreStage { source, slice };
+enum class PreStage { source, slice, voiceFx, masterFx };
 
-enum class PreOp { normalize, reverse, dcRemove, fade, pitchFlatten, harmonicEq, harmonicMorph, breath };
+enum class PreOp
+{
+    normalize, reverse, dcRemove, fade, pitchFlatten, harmonicEq, harmonicMorph, breath,
+    // FX（08 §3.2。ボイスFX・マスターFX に置く）
+    eq, filter, saturation, compressor, chorus, phaser, flanger, delay, reverb
+};
+inline constexpr PreOp lastPreOp = PreOp::reverb;
 
 inline juce::String preOpName(PreOp op)
 {
@@ -25,6 +32,15 @@ inline juce::String preOpName(PreOp op)
         case PreOp::harmonicEq:    return "Harmonic EQ";
         case PreOp::harmonicMorph: return "Harmonic Morph";
         case PreOp::breath:        return "Breath";
+        case PreOp::eq:            return "EQ";
+        case PreOp::filter:        return "Filter";
+        case PreOp::saturation:    return "Saturation";
+        case PreOp::compressor:    return "Compressor";
+        case PreOp::chorus:        return "Chorus";
+        case PreOp::phaser:        return "Phaser";
+        case PreOp::flanger:       return "Flanger";
+        case PreOp::delay:         return "Delay";
+        case PreOp::reverb:        return "Reverb";
     }
     return {};
 }
@@ -33,6 +49,10 @@ inline juce::String preOpName(PreOp op)
 // DC Remove は素材全体の処理なので SOURCE だけ
 inline std::vector<PreOp> allowedOps(PreStage stage)
 {
+    // ボイスFX・マスターFX：08 §3.2 で○か△のもの。ディレイ・リバーブはボイスでは△（離したあとの残響が切れる、重い）
+    if (stage == PreStage::voiceFx || stage == PreStage::masterFx)
+        return { PreOp::eq, PreOp::filter, PreOp::saturation, PreOp::compressor, PreOp::chorus,
+                 PreOp::phaser, PreOp::flanger, PreOp::delay, PreOp::reverb };
     if (stage == PreStage::source)
         return { PreOp::normalize, PreOp::reverse, PreOp::dcRemove, PreOp::fade,
                  PreOp::harmonicEq, PreOp::harmonicMorph, PreOp::breath };
@@ -124,7 +144,7 @@ public:
             for (auto& item : *list)
             {
                 const int op = (int) item["op"];
-                if (op < 0 || op > (int) PreOp::breath)
+                if (op < 0 || op > (int) lastPreOp)
                     continue;
                 // uid・link のない前の保存データは 0（未設定・Linked でない）として読む
                 steps.push_back({ (PreOp) op, (bool) item["on"], item["params"],

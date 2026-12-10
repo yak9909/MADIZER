@@ -10,7 +10,7 @@ namespace
 {
 bool hasBody(const PreStep& step)
 {
-    return step.enabled && (step.op == PreOp::pitchFlatten || step.op == PreOp::harmonicEq);
+    return step.enabled && (step.op == PreOp::pitchFlatten || step.op == PreOp::harmonicEq || fxparams::isFx(step.op));
 }
 
 constexpr int flattenNoteLines = 3;   // Pitch Flatten の説明の行数（つまみの下）
@@ -65,6 +65,27 @@ public:
             };
             addAndMakeVisible(reset);
         }
+        else if (fxparams::isFx(step.op))
+        {
+            // FX のつまみ（D-079）。ボイスFX・マスターFX はモジュレーションでつなげる（マスター R-1）
+            for (auto& p : fxparams::paramsOf(step.op))
+            {
+                auto k = std::make_unique<Knob>(p.name, p.min, p.max, fxparams::valueOf(step.params, p), p.suffix, p.decimals);
+                if (p.skewMid > 0.0)
+                    k->getSlider().setSkewFactorFromMidPoint(p.skewMid);
+                k->getSlider().setDoubleClickReturnValue(true, p.initial);
+                k->getSlider().setScrollWheelEnabled(false);
+                k->setModTarget(fxparams::modTarget(stage, step.uid, p));
+                k->onChange = [this, p, knob = k.get()] {
+                    if (loading)
+                        return;
+                    step.params = fxparams::withValue(step.params, p, knob->getSlider().getValue());
+                    owner.edited(stage, index);
+                };
+                addAndMakeVisible(*k);
+                fxKnobs.push_back(std::move(k));
+            }
+        }
         loading = false;
     }
 
@@ -99,7 +120,7 @@ public:
         g.setFont(uiFont(11.5f, true).withExtraKerningFactor(0.08f));
         g.drawText(preOpName(step.op).toUpperCase(), header, juce::Justification::centredLeft, true);
 
-        if (step.op != PreOp::pitchFlatten && step.op != PreOp::harmonicEq)
+        if (step.op != PreOp::pitchFlatten && step.op != PreOp::harmonicEq && !fxparams::isFx(step.op))
         {
             g.setColour(palette::textDim().withMultipliedAlpha(0.8f));
             g.setFont(uiFont(10.5f));
@@ -135,6 +156,9 @@ public:
             center->setBounds(knobs.removeFromLeft(layout::layerColumn));
             drift->setBounds(knobs.removeFromLeft(layout::layerColumn));
         }
+        auto fxRow = bodyBounds().withHeight(layout::knobH);
+        for (auto& k : fxKnobs)
+            k->setBounds(fxRow.removeFromLeft(layout::layerColumn));
     }
 
     // 見出しの行の左の取っ手。ここをつかむと並べ替えのドラッグ（同じ段の中だけ）
@@ -258,6 +282,9 @@ public:
             gains.fromVar(step.params);
             eq->repaint();
         }
+        const auto params = fxparams::paramsOf(step.op);
+        for (size_t i = 0; i < fxKnobs.size() && i < params.size(); ++i)
+            fxKnobs[i]->getSlider().setValue(fxparams::valueOf(step.params, params[i]), juce::sendNotificationSync);
         loading = false;
         repaint();   // 見出しの Linked の印（組の数）も描き直す
     }
@@ -268,6 +295,7 @@ private:
     juce::TextButton reset { "RESET" };
     std::unique_ptr<Knob> center, drift;
     std::unique_ptr<HarmonicEqEditor> eq;
+    std::vector<std::unique_ptr<Knob>> fxKnobs;
     pitchflatten::Params flatten;
     harmoniceq::Gains gains;
     bool loading = true;
@@ -301,7 +329,7 @@ void ProcessStack::Content::paint(juce::Graphics& g)
 }
 
 // ---- ProcessStack ----
-ProcessStack::ProcessStack() : Panel("pre-process", "PROCESS")
+ProcessStack::ProcessStack(const juce::String& componentId, const juce::String& title) : Panel(componentId, title)
 {
     viewport.setViewedComponent(&content, false);
     viewport.setScrollBarsShown(true, false);
@@ -311,11 +339,19 @@ ProcessStack::ProcessStack() : Panel("pre-process", "PROCESS")
 
 ProcessStack::~ProcessStack() = default;
 
+void ProcessStack::setStages(PreStage first, const juce::String& label, PreStage second)
+{
+    firstStage = first;
+    firstLabel = label;
+    secondStage = second;
+}
+
 int ProcessStack::stripHeight(const PreStep& step)
 {
     int h = layout::pad + layout::row + layout::pad;
     if (hasBody(step))
         h += layout::space + (step.op == PreOp::pitchFlatten ? layout::knobH + layout::space + flattenNoteLines * layout::label
+                              : fxparams::isFx(step.op)      ? layout::knobH
                                                              : layout::eqPlot + layout::label);
     return h;
 }
@@ -334,7 +370,7 @@ void ProcessStack::rebuild()
     cancelStripDrag();
     // 古い帯は古い PreStep を指しているので、先にすべて消す
     strips.clear();
-    for (auto [chain, stage] : { std::pair { source, PreStage::source }, { slice, PreStage::slice } })
+    for (auto [chain, stage] : { std::pair { source, firstStage }, { slice, secondStage } })
         if (chain != nullptr)
             for (int i = 0; i < chain->size(); ++i)
             {
@@ -362,7 +398,7 @@ void ProcessStack::layoutStrips()
     headings.clear();
     const int width = juce::jmax(0, viewport.getWidth() - viewport.getScrollBarThickness() - layout::space);
     int y = 0;
-    for (auto stage : { PreStage::source, PreStage::slice })
+    for (auto stage : { firstStage, secondStage })
     {
         bool first = true;
         for (auto& s : strips)
@@ -371,7 +407,7 @@ void ProcessStack::layoutStrips()
                 continue;
             if (first)
             {
-                headings.push_back({ stage == PreStage::source ? juce::String("SOURCE") : sliceLabel, { 0, y, width, layout::label } });
+                headings.push_back({ stage == firstStage ? firstLabel : sliceLabel, { 0, y, width, layout::label } });
                 y += layout::label + layout::space;
                 first = false;
             }
@@ -431,7 +467,7 @@ void ProcessStack::clickHeader(int strip, bool scrollIntoView)
 
 void ProcessStack::toggled(PreStage stage, int index, bool enabled)
 {
-    auto* chain = stage == PreStage::source ? source : slice;
+    auto* chain = stage == firstStage ? source : slice;
     if (chain == nullptr || index < 0 || index >= chain->size())
         return;
     chain->setEnabled(index, enabled);
@@ -449,7 +485,7 @@ void ProcessStack::toggleStrip(int strip, bool enabled)
 {
     if (strip < 0 || strip >= stripCount())
         return;
-    auto* chain = strips[(size_t) strip]->stage == PreStage::source ? source : slice;
+    auto* chain = strips[(size_t) strip]->stage == firstStage ? source : slice;
     if (chain == nullptr)
         return;
     chain->setEnabled(strips[(size_t) strip]->index, enabled);
@@ -567,7 +603,9 @@ juce::Component* ProcessStack::stripComponent(int strip) const
 void ProcessStack::paint(juce::Graphics& g)
 {
     Panel::paint(g);
-    // 事前処理は鳴らすピッチと一緒に周波数がずれる（マスター R-3）
+    // 事前処理は鳴らすピッチと一緒に周波数がずれる（マスター R-3）。FX（ボイスFX・マスターFX）はずれないので出さない
+    if (firstStage != PreStage::source)
+        return;
     g.setColour(palette::textDim());
     g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.08f));
     g.drawText("MOVES WITH PITCH", getTitleRow(), juce::Justification::centredRight);

@@ -114,9 +114,9 @@ void loadValues(juce::Component& c, const juce::Array<juce::var>& values, int& i
 }
 } // namespace
 
-std::array<juce::Component*, 4> MadizerAudioProcessorEditor::abRoots()
+std::array<juce::Component*, 5> MadizerAudioProcessorEditor::abRoots()
 {
-    return { &header, &mainPage, &prePage, &bottom };
+    return { &header, &mainPage, &prePage, &fxPage, &bottom };
 }
 
 juce::var MadizerAudioProcessorEditor::captureState()
