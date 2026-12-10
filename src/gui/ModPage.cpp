@@ -249,7 +249,7 @@ MatrixRow::MatrixRow()
 
     source.onChange = [this] {
         if (onRelink)
-            onRelink(source.getText(), targetIds[target.getSelectedId() - 1]);
+            onRelink(source.getText(), currentTarget);   // 先は変えない（一覧にない FX のつまみでも）
     };
     target.onChange = [this] {
         if (onRelink)
@@ -282,6 +282,7 @@ void MatrixRow::show(int newIndex, const ModLink& link, bool shouldHighlight)
     highlighted = shouldHighlight;
     const int s = modcatalog::allSources().indexOf(link.source);
     source.setSelectedId(s + 1, juce::dontSendNotification);
+    currentTarget = link.target;
     const int t = targetIds.indexOf(link.target);
     target.setSelectedId(t + 1, juce::dontSendNotification);
     if (t < 0)

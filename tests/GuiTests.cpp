@@ -2419,6 +2419,11 @@ TEST_CASE("FX knobs store their values, can be modulated, and A/B keeps the chai
     auto& matrix = modPageOf(editor).getMatrix();
     matrix.sync();
     REQUIRE(matrix.rowAt(0)->target.getText() == "VOICE FX " + juce::String(uid) + " CUTOFF");
+    // 行のソースを変えても、先（一覧にない FX のつまみ）はそのまま
+    matrix.rowAt(0)->source.setSelectedId(madizer::gui::modcatalog::allSources().indexOf("MACRO 3") + 1, juce::sendNotificationSync);
+    REQUIRE(hub.matrix.find("MACRO 3", cutoffTarget) != nullptr);
+    matrix.rowAt(0)->source.setSelectedId(madizer::gui::modcatalog::allSources().indexOf("LFO 2") + 1, juce::sendNotificationSync);
+    REQUIRE(hub.matrix.find("LFO 2", cutoffTarget) != nullptr);
     editor.showPage(3);
 
     // A/B：B で Filter を消すと、その FX へのつなぎも外れる。A に戻すと Filter もつなぎも戻る

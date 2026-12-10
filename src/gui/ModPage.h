@@ -96,6 +96,7 @@ public:
 
 private:
     juce::StringArray targetIds;   // target の項目の番号 - 1 → つなぐ先の名前
+    juce::String currentTarget;    // 今のつなぐ先（一覧にない FX のつまみでも持つ）
     int index = 0;
     bool highlighted = false;
 };
