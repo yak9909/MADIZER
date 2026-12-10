@@ -66,3 +66,24 @@ TEST_CASE("fit duration contains the whole envelope with a margin")
     REQUIRE(fitVisible(env) < whole * 1.2);
     REQUIRE(fitVisible(Adsr { 0.0, 0.0, 1.0, 0.0 }) >= 50.0);
 }
+
+TEST_CASE("segment curves bend A, D and R like the LFO segments (D-077)")
+{
+    Adsr env { 100.0, 200.0, 0.5, 300.0 };
+    // 直線：真ん中は始まりと終わりの真ん中
+    REQUIRE_THAT(segmentValue(env, 0, 0.5), WithinAbs(0.5, 1e-9));
+    REQUIRE_THAT(segmentValue(env, 1, 0.5), WithinAbs(0.75, 1e-9));
+    REQUIRE_THAT(segmentValue(env, 2, 0.5), WithinAbs(0.25, 1e-9));
+    // 端はカーブにかかわらず決まった高さ
+    setCurve(env, 1, 4.0);
+    REQUIRE_THAT(segmentValue(env, 1, 0.0), WithinAbs(1.0, 1e-9));
+    REQUIRE_THAT(segmentValue(env, 1, 1.0), WithinAbs(0.5, 1e-9));
+    // プラス：終わりに速く進む（LfoShape::curve と同じ）ので、下がる区間の真ん中は直線より高い
+    REQUIRE(segmentValue(env, 1, 0.5) > 0.75);
+    REQUIRE_THAT(segmentValue(env, 1, 0.5), WithinAbs(1.0 - 0.5 * madizer::gui::LfoShape::curve(0.5, 4.0), 1e-9));
+    // ほかの区間は変わらない。範囲は LFO と同じ ±maxPower
+    REQUIRE(env.attackCurve == 0.0);
+    REQUIRE(env.releaseCurve == 0.0);
+    setCurve(env, 2, 99.0);
+    REQUIRE(env.releaseCurve == madizer::gui::LfoShape::maxPower);
+}

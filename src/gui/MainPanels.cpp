@@ -1338,13 +1338,113 @@ void EnvGraph::zoomBy(double factor)
     repaint();
 }
 
-void EnvGraph::mouseDown(const juce::MouseEvent&)
+EnvGraph::Geometry EnvGraph::geometry() const
+{
+    Geometry g;
+    g.plot = plotBounds();
+    g.inner = g.plot.reduced(12.0f, 14.0f);
+    const double visible = getVisibleMs();
+    const auto toX = [&](double t) { return g.inner.getX() + (float) (t / visible) * g.inner.getWidth(); };
+    const auto yFor = [&](double level) { return g.inner.getBottom() - (float) level * g.inner.getHeight(); };
+    const double hold = envscale::sustainWidth(locked, visible, env);
+    const double t1 = env.attack, t2 = t1 + env.decay, t3 = t2 + hold, t4 = t3 + env.release;
+    g.p = { juce::Point<float>(toX(0.0), yFor(0.0)), { toX(t1), yFor(1.0) }, { toX(t2), yFor(env.sustain) },
+            { toX(t3), yFor(env.sustain) }, { toX(t4), yFor(0.0) } };
+    return g;
+}
+
+namespace
+{
+constexpr float envHandleRadius = 3.5f, envHitRadius = 8.0f;
+constexpr float minCurveWidth = 16.0f, minCurveHeight = 4.0f;   // これより小さい区間には丸を出さない（押せない・曲げても見えない）
+}
+
+std::optional<juce::Point<float>> EnvGraph::curveHandle(int segment) const
+{
+    const auto g = geometry();
+    // 区間の始まりと終わり：ATTACK は 0→1、DECAY は 1→2、RELEASE は 3→4
+    const auto a = g.p[(size_t) (segment == 2 ? 3 : segment)];
+    const auto b = g.p[(size_t) (segment == 2 ? 4 : segment + 1)];
+    if (b.x - a.x < minCurveWidth || std::abs(b.y - a.y) < minCurveHeight)
+        return std::nullopt;
+    const float y = g.inner.getBottom() - (float) envscale::segmentValue(env, segment, 0.5) * g.inner.getHeight();
+    const juce::Point<float> h((a.x + b.x) * 0.5f, y);
+    if (!g.plot.reduced(2.0f).contains(h))
+        return std::nullopt;   // 縮尺を固定していて、区間が表示の外にある
+    return h;
+}
+
+int EnvGraph::curveAt(juce::Point<float> pos) const
+{
+    for (int i = 0; i < envscale::numCurves; ++i)
+        if (const auto h = curveHandle(i); h && h->getDistanceFrom(pos) <= envHitRadius)
+            return i;
+    return -1;
+}
+
+void EnvGraph::mouseDown(const juce::MouseEvent& e)
 {
     dragStartMs = getVisibleMs();
+    dragCurve = e.mods.isPopupMenu() ? -1 : curveAt(e.position);
+    if (dragCurve >= 0)
+        dragStartPower = envscale::curveOf(env, dragCurve);
+}
+
+void EnvGraph::mouseUp(const juce::MouseEvent&)
+{
+    if (dragCurve >= 0)
+    {
+        dragCurve = -1;
+        repaint();
+    }
+}
+
+void EnvGraph::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    // Shift ＋ダブルクリックで直線に戻す（LFO と同じ）
+    if (const int i = curveAt(e.position); i >= 0 && e.mods.isShiftDown())
+    {
+        envscale::setCurve(env, i, 0.0);
+        if (onCurveChanged)
+            onCurveChanged(env);
+        repaint();
+    }
+}
+
+void EnvGraph::mouseMove(const juce::MouseEvent& e)
+{
+    const int i = curveAt(e.position);
+    if (i != hoverCurve)
+    {
+        hoverCurve = i;
+        repaint();
+    }
+    setMouseCursor(i >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+}
+
+void EnvGraph::mouseExit(const juce::MouseEvent&)
+{
+    if (hoverCurve >= 0)
+    {
+        hoverCurve = -1;
+        repaint();
+    }
 }
 
 void EnvGraph::mouseDrag(const juce::MouseEvent& e)
 {
+    if (dragCurve >= 0)
+    {
+        // LFO の区間の丸と同じ：上へドラッグで、丸が上へ動く向きに曲げる（12 px で 1）
+        const auto [from, to] = envscale::segmentLevels(env, dragCurve);
+        const double amount = e.getDistanceFromDragStartY() / 12.0;
+        envscale::setCurve(env, dragCurve, dragStartPower + (to >= from ? amount : -amount));
+        if (onCurveChanged)
+            onCurveChanged(env);
+        repaint();
+        return;
+    }
+
     // 目盛りの欄を上下にドラッグして拡大縮小する（上で拡大）
     if (e.getMouseDownY() < (int) plotBounds().getBottom())
         return;
@@ -1371,7 +1471,6 @@ void EnvGraph::paint(juce::Graphics& g)
     const double visible = getVisibleMs();
     const auto inner = plot.reduced(12.0f, 14.0f);
     const auto toX = [&](double t) { return inner.getX() + (float) (t / visible) * inner.getWidth(); };
-    const auto yFor = [&](double level) { return inner.getBottom() - (float) level * inner.getHeight(); };
 
     // 背景の縦線と、時間の目盛り
     // 数字が重ならないよう、目盛りの数はグラフの幅から決める（1 本あたり 48 px 以上）
@@ -1393,19 +1492,31 @@ void EnvGraph::paint(juce::Graphics& g)
                    i == 0 ? juce::Justification::centredLeft : juce::Justification::centred);
     }
 
-    // ENV の形
-    const double hold = envscale::sustainWidth(locked, visible, env);
-    const double t1 = env.attack, t2 = t1 + env.decay, t3 = t2 + hold, t4 = t3 + env.release;
-    const juce::Point<float> p0(toX(0.0), yFor(0.0)), p1(toX(t1), yFor(1.0)), p2(toX(t2), yFor(env.sustain)),
-        p3(toX(t3), yFor(env.sustain)), p4(toX(t4), yFor(0.0));
+    // ENV の形。A・D・R の区間はカーブ（D-077）なので、区間ごとに 2 px おきに値を読む
+    const auto geo = geometry();
+    const auto [p0, p1, p2, p3, p4] = geo.p;
 
     juce::Graphics::ScopedSaveState clip(g);
     g.reduceClipRegion(plot.reduced(2.0f).toNearestInt());
 
     juce::Path curve;
     curve.startNewSubPath(p0);
-    for (auto p : { p1, p2, p3, p4 })
-        curve.lineTo(p);
+    const auto addSegment = [&](int segment, juce::Point<float> a, juce::Point<float> b) {
+        const float width = b.x - a.x;
+        if (std::abs(envscale::curveOf(env, segment)) < 1e-4 || width < 1.0f)
+        {
+            curve.lineTo(b);
+            return;
+        }
+        // 2 px おき。表示の右の外に出たら、残りは終わりの点へ 1 本の線（とても長い区間で点を増やしすぎない）
+        for (float x = a.x + 2.0f; x < b.x && x <= plot.getRight() + 2.0f; x += 2.0f)
+            curve.lineTo(x, inner.getBottom() - (float) envscale::segmentValue(env, segment, (x - a.x) / width) * inner.getHeight());
+        curve.lineTo(b);
+    };
+    addSegment(0, p0, p1);
+    addSegment(1, p1, p2);
+    curve.lineTo(p3);
+    addSegment(2, p3, p4);
     juce::Path fill = curve;
     fill.lineTo(p0);
     fill.closeSubPath();
@@ -1435,6 +1546,17 @@ void EnvGraph::paint(juce::Graphics& g)
         skin::strokeGlow(g, ring, palette::line, 2.0f);
     }
 
+    // カーブを曲げる丸（区間の真ん中。LFO と同じ小さな輪）
+    for (int i = 0; i < envscale::numCurves; ++i)
+        if (const auto h = curveHandle(i))
+        {
+            const bool hot = i == hoverCurve || i == dragCurve;
+            g.setColour(palette::well());
+            g.fillEllipse(h->x - envHandleRadius, h->y - envHandleRadius, envHandleRadius * 2.0f, envHandleRadius * 2.0f);
+            g.setColour(hot ? palette::line : palette::textDim());
+            g.drawEllipse(h->x - envHandleRadius, h->y - envHandleRadius, envHandleRadius * 2.0f, envHandleRadius * 2.0f, 1.2f);
+        }
+
     // 縮尺の状態（右上）
     g.setColour(locked ? palette::accent.brighter(0.2f) : palette::textDim());
     g.setFont(uiFont(10.5f, true).withExtraKerningFactor(0.06f));
@@ -1457,6 +1579,12 @@ EnvPanel::EnvPanel() : Panel("env", "ENV")
     lockButton.setTooltip("Fit the envelope to the view");
     lockButton.onClick = [this] { graph.setLocked(lockButton.getToggleState()); };
     graph.onLockChanged = [this](bool isLocked) { lockButton.setToggleState(isLocked, juce::dontSendNotification); };
+    graph.onCurveChanged = [this](const envscale::Adsr& shaped) {
+        auto& e = sets[(size_t) currentSet];
+        e.attackCurve = shaped.attackCurve;
+        e.decayCurve = shaped.decayCurve;
+        e.releaseCurve = shaped.releaseCurve;
+    };
 
     for (juce::Component* c : { (juce::Component*) &envIndex, (juce::Component*) &handle, (juce::Component*) &lockButton,
                                 (juce::Component*) &graph })
@@ -1486,7 +1614,7 @@ juce::var EnvPanel::saveState() const
 {
     juce::Array<juce::var> list;
     for (auto& e : sets)
-        list.add(juce::Array<juce::var> { e.attack, e.decay, e.sustain, e.release });
+        list.add(juce::Array<juce::var> { e.attack, e.decay, e.sustain, e.release, e.attackCurve, e.decayCurve, e.releaseCurve });
     auto* o = new juce::DynamicObject();
     o->setProperty("sets", list);
     o->setProperty("locked", graph.isLocked());
@@ -1499,7 +1627,9 @@ void EnvPanel::loadState(const juce::var& state)
         for (int i = 0; i < juce::jmin(list->size(), (int) sets.size()); ++i)
         {
             const auto& e = (*list)[i];
-            sets[(size_t) i] = { (double) e[0], (double) e[1], (double) e[2], (double) e[3] };
+            // カーブ（4〜6 番目）は 2026-12-10 に足した。古い状態には無いので、あるときだけ読む
+            const auto at = [&e](int k) { return k < e.size() ? (double) e[k] : 0.0; };
+            sets[(size_t) i] = { at(0), at(1), at(2), at(3), at(4), at(5), at(6) };
         }
     graph.setLocked((bool) state["locked"]);
     lockButton.setToggleState(graph.isLocked(), juce::dontSendNotification);
@@ -1523,7 +1653,10 @@ void EnvPanel::storeKnobs()
     if (loading)
         return;
     auto& e = sets[(size_t) currentSet];
-    e = { a->getSlider().getValue(), d->getSlider().getValue(), s->getSlider().getValue(), r->getSlider().getValue() };
+    e.attack = a->getSlider().getValue();   // カーブはつまみでは変えないので残す
+    e.decay = d->getSlider().getValue();
+    e.sustain = s->getSlider().getValue();
+    e.release = r->getSlider().getValue();
     graph.setEnvelope(e);
 }
 

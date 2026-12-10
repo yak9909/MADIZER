@@ -8,6 +8,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace madizer::gui
@@ -200,7 +201,9 @@ private:
     bool loading = false;
 };
 
-// ENV のグラフ：時間の目盛り、縮尺の固定と自動（10 §3.8、D-062）
+// ENV のグラフ：時間の目盛り、縮尺の固定と自動（10 §3.8、D-062）。
+// A・D・R の区間の真ん中の丸を上下にドラッグしてカーブを曲げる（LFO と同じ操作。D-077）。
+// Shift ＋ダブルクリックで直線に戻す
 class EnvGraph : public juce::Component
 {
 public:
@@ -208,19 +211,35 @@ public:
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     void setEnvelope(const envscale::Adsr& env);
+    const envscale::Adsr& getEnvelope() const { return env; }
     void setLocked(bool shouldLock);
     bool isLocked() const { return locked; }
     void beginEdit();   // つまみのドラッグの間は、Lock 中でも縮尺を変えない
     void endEdit();
     double getVisibleMs() const;
     std::function<void(bool)> onLockChanged;
+    std::function<void(const envscale::Adsr&)> onCurveChanged;   // 丸でカーブを変えたあと
+
+    // カーブの丸の位置（グラフの座標）。押せない区間（幅や高さがほとんどない）は空
+    std::optional<juce::Point<float>> curveHandle(int segment) const;
 
 private:
+    struct Geometry
+    {
+        juce::Rectangle<float> plot, inner;
+        std::array<juce::Point<float>, 5> p;   // 始まり、ATTACK の頂点、DECAY の終わり、NOTE OFF、RELEASE の終わり
+    };
+    Geometry geometry() const;
     juce::Rectangle<float> plotBounds() const;
     void zoomBy(double factor);
+    int curveAt(juce::Point<float> pos) const;
 
     envscale::Adsr env;
     bool locked = false;
@@ -228,6 +247,8 @@ private:
     double visibleMs = 1000.0;   // 固定の縮尺のときの表示の長さ
     double frozenMs = 1000.0;    // ドラッグ中に保つ表示の長さ
     double dragStartMs = 1000.0;
+    int dragCurve = -1, hoverCurve = -1;
+    double dragStartPower = 0.0;
 };
 
 // 中身を A/B で入れ替える部品（10 §3.9）。つまみなどの値とは別に、部品の中だけにある状態を出し入れする

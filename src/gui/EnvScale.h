@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gui/LfoShape.h"
+
 #include <juce_core/juce_core.h>
 
 // ENV の表示の縮尺と時間の目盛り（10 §3.8、D-062）。時間はすべて ms。
@@ -8,7 +10,44 @@ namespace madizer::gui::envscale
 struct Adsr
 {
     double attack = 0.0, decay = 0.0, sustain = 1.0, release = 0.0;
+    // 区間ごとの曲がり具合（D-077）。LFO の区間と同じ式（LfoShape::curve）。0 で直線
+    double attackCurve = 0.0, decayCurve = 0.0, releaseCurve = 0.0;
 };
+
+// 区間：0 = ATTACK、1 = DECAY、2 = RELEASE（サステインの平らな区間は曲げない）
+inline constexpr int numCurves = 3;
+
+inline double& curveOf(Adsr& env, int segment)
+{
+    return segment == 0 ? env.attackCurve : (segment == 1 ? env.decayCurve : env.releaseCurve);
+}
+
+inline double curveOf(const Adsr& env, int segment)
+{
+    return curveOf(const_cast<Adsr&>(env), segment);
+}
+
+// 区間の始まりと終わりの高さ
+inline std::pair<double, double> segmentLevels(const Adsr& env, int segment)
+{
+    if (segment == 0)
+        return { 0.0, 1.0 };
+    if (segment == 1)
+        return { 1.0, env.sustain };
+    return { env.sustain, 0.0 };
+}
+
+// 区間の中の位置 t（0〜1）の高さ
+inline double segmentValue(const Adsr& env, int segment, double t)
+{
+    const auto [from, to] = segmentLevels(env, segment);
+    return from + (to - from) * LfoShape::curve(juce::jlimit(0.0, 1.0, t), curveOf(env, segment));
+}
+
+inline void setCurve(Adsr& env, int segment, double power)
+{
+    curveOf(env, segment) = juce::jlimit(-LfoShape::maxPower, LfoShape::maxPower, power);
+}
 
 inline constexpr double minVisible = 50.0;
 inline constexpr double maxVisible = 20000.0;

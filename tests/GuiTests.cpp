@@ -2003,3 +2003,48 @@ TEST_CASE("clicking a stretch marker with a tiny wobble does not move it")
     REQUIRE(std::abs(wave.stretchMarkerX(0) - (p.x + 20 - 4)) <= 1);
     wave.mouseUp(mouseAt(wave, p.translated(20, 0), {}, p));
 }
+
+TEST_CASE("dragging the round handle of an ENV segment bends its curve, and A/B keeps it (D-077)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto* graph = dynamic_cast<madizer::gui::EnvGraph*>(findById(editor, "env-graph"));
+    REQUIRE(graph != nullptr);
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+
+    // DECAY の区間（1 → SUSTAIN へ下がる）の丸を上へ：丸が上へ動く向き（区間の真ん中が直線より高い）に曲がる
+    const auto handle = graph->curveHandle(1);
+    REQUIRE(handle.has_value());
+    const auto grab = handle->roundToInt();
+    graph->mouseDown(mouseAt(*graph, grab, left));
+    graph->mouseDrag(mouseAt(*graph, grab.translated(0, -24), left, grab));
+    graph->mouseUp(mouseAt(*graph, grab.translated(0, -24), {}, grab));
+    const double bent = graph->getEnvelope().decayCurve;
+    REQUIRE(bent == Catch::Approx(2.0));
+    REQUIRE(graph->curveHandle(1)->y < handle->y);
+    REQUIRE(graph->getEnvelope().attackCurve == 0.0);
+
+    // つまみを回してもカーブは残る
+    auto* decay = findKnob(editor, "env1.decay");
+    REQUIRE(decay != nullptr);
+    decay->getSlider().setValue(500.0, juce::sendNotificationSync);
+    REQUIRE(graph->getEnvelope().decayCurve == Catch::Approx(bent));
+
+    // B で直線に戻す（Shift ＋ダブルクリック）。A に戻すと曲がったまま
+    editor.switchAb(1);
+    REQUIRE(graph->getEnvelope().decayCurve == Catch::Approx(bent));
+    const auto again = graph->curveHandle(1)->roundToInt();
+    graph->mouseDoubleClick(mouseAt(*graph, again, left | juce::ModifierKeys::shiftModifier));
+    REQUIRE(graph->getEnvelope().decayCurve == 0.0);
+    editor.switchAb(0);
+    REQUIRE(graph->getEnvelope().decayCurve == Catch::Approx(bent));
+    editor.switchAb(1);
+    REQUIRE(graph->getEnvelope().decayCurve == 0.0);
+
+    // SUSTAIN が 1 なら DECAY は平らなので丸を出さない
+    auto* sustain = findKnob(editor, "env1.sustain");
+    REQUIRE(sustain != nullptr);
+    sustain->getSlider().setValue(1.0, juce::sendNotificationSync);
+    REQUIRE_FALSE(graph->curveHandle(1).has_value());
+}

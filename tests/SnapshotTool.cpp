@@ -106,6 +106,20 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
                 return found;
         return nullptr;
     };
+
+    // ENV の区間のカーブ（D-077）：ATTACK を上へ、DECAY と RELEASE を下へ膨らませた形
+    if (auto* graph = dynamic_cast<madizer::gui::EnvGraph*>(findById(editor, "env-graph")))
+    {
+        auto env = graph->getEnvelope();
+        const auto saved = env;
+        env.attackCurve = -3.0;
+        env.decayCurve = -4.0;
+        env.releaseCurve = -4.0;
+        graph->setEnvelope(env);
+        write("page-0-env-curve");
+        graph->setEnvelope(saved);
+    }
+
     editor.showPage(1);
     write("page-1-flatten");
 
