@@ -200,13 +200,13 @@ TEST_CASE("stretching a segment pushes everything after it and lengthens the sam
     REQUIRE_THAT(model.stretchedLength(), WithinAbs(0.9f, 1e-5));
 }
 
-TEST_CASE("a stretch marker keeps its left segment between x0.25 and x4")
+TEST_CASE("a stretch marker keeps its left segment at x0.25 or more, with no upper limit")
 {
     SampleModel model;
     const int k = model.addStretchMarker(0.5f);
-    model.moveStretchMarker(k, 100.0f);
-    REQUIRE_THAT(model.stretchRate(0), WithinAbs(SampleModel::maxRate, 1e-4));
-    REQUIRE_THAT(model.stretchedLength(), WithinAbs(2.5f, 1e-4));
+    model.moveStretchMarker(k, 100.0f);   // 上限はない（2026-12-10 の指摘）
+    REQUIRE_THAT(model.stretchRate(0), WithinAbs(200.0f, 1e-2));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(100.5f, 1e-3));
     model.moveStretchMarker(k, -1.0f);
     REQUIRE_THAT(model.stretchRate(0), WithinAbs(SampleModel::minRate, 1e-4));
     // 行き来すると元に戻り、順は入れ替わらない
@@ -218,6 +218,21 @@ TEST_CASE("a stretch marker keeps its left segment between x0.25 and x4")
         if (s > 0)
             REQUIRE(model.warp(t) > model.warp((float) (s - 1) / 20.0f));
     }
+}
+
+TEST_CASE("stretching the segment between two markers keeps what is before it and pushes what is after")
+{
+    SampleModel model;
+    model.addStretchMarkers(0.2f, 0.4f);
+    model.setSegmentDuration(1, 0.6f);   // 0.2〜0.4 を 3 倍に
+    REQUIRE_THAT(model.stretchRate(0), WithinAbs(1.0f, 1e-5));
+    REQUIRE_THAT(model.stretchRate(1), WithinAbs(3.0f, 1e-4));
+    REQUIRE_THAT(model.segmentDuration(1), WithinAbs(0.6f, 1e-5));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(1.4f, 1e-5));
+    model.setSegmentDuration(1, 0.0f);   // 下限は 0.25 倍
+    REQUIRE_THAT(model.stretchRate(1), WithinAbs(SampleModel::minRate, 1e-4));
+    model.setSegmentDuration(2, 5.0f);   // 最後の印のうしろは変えられない
+    REQUIRE_THAT(model.stretchRate(2), WithinAbs(1.0f, 1e-5));
 }
 
 TEST_CASE("removing a stretch marker merges its two segments")

@@ -122,6 +122,10 @@ public:
     void runStretchMenu(int x, int result);
     int stretchMarkerAt(juce::Point<int> p) const;   // 印の縦の線の上（左右 5 px）なら印の番号、なければ -1
     int stretchMarkerX(int index) const;             // 印の x
+    // 印 index を x でつかんだとき、伸び縮みさせる区間の番号（左の区間は index、右の区間は index + 1）。
+    // 印と印の間（範囲）の側を選ぶ：右だけが印と印の間なら右、左だけなら左。どちらも違えば（印が 1 つ）左。
+    // どちらも印と印の間なら、印の線より右をつかんだら右、ほかは左
+    int stretchSegmentFor(int index, int x) const;
 
 private:
     enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker };
@@ -138,7 +142,14 @@ private:
     float fittedLength = 1.0f;
     // 新しい素材の長さで画面に収め直す。全体を見ていたら全体のまま、拡大していたら同じ時間の所を見続ける
     void rescaleView();
-    float markerGrabOffset = 0.0f;  // つかんだ位置と印の位置の差（つかんだだけでは印が跳ばない。REAPER と同じ）
+    // 印をつかんだときに決める、伸び縮みさせる区間（SampleModel の区間の番号）と、その向き。
+    // 右の区間を伸ばすとき（pushLeft）は、区間より前を左へ押す（データでは区間のうしろを右へずらし、
+    // ドラッグの間は表示を leftShift だけずらして、前が左へ動いて見えるようにする）
+    int draggedSegment = -1;
+    bool pushLeft = false;
+    int grabX = 0;                  // つかんだ x（動いた量だけを使うので、つかんだだけでは印が跳ばない）
+    float grabDuration = 0.0f;      // つかんだときの区間の長さ
+    float leftShift = 0.0f;         // ドラッグの間の表示のずれ（鳴らすときの位置）。離したら収め直して 0 に
     bool markerMoved = false;       // layout::dragStart 以上動いたら印を動かし始める
     juce::Rectangle<int> waveBounds() const;
     juce::Rectangle<int> cursorLane() const;   // 開始位置のカーソルを置く帯

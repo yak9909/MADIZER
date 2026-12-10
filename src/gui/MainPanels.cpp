@@ -410,14 +410,14 @@ float WaveformView::displayLength() const
 float WaveformView::viewX(float position) const
 {
     const auto inner = waveBounds().reduced(layout::space, 0);
-    return (float) inner.getX() + (position / displayLength() - viewStart) / viewLength * (float) inner.getWidth();
+    return (float) inner.getX() + ((position - leftShift) / displayLength() - viewStart) / viewLength * (float) inner.getWidth();
 }
 
 float WaveformView::viewTime(int x) const
 {
     const auto inner = waveBounds().reduced(layout::space, 0);
     const float u = viewStart + (float) (x - inner.getX()) / (float) inner.getWidth() * viewLength;
-    return juce::jmax(0.0f, u) * displayLength();
+    return juce::jmax(0.0f, u * displayLength() + leftShift);
 }
 
 // 素材の位置は伸び縮みの印で読み替えて描く（波形も印のとおりに伸び縮みし、スライスの区切りも動く）
@@ -905,12 +905,16 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
 
     if (marker >= 0)
     {
-        // 伸び縮みの印をつかむ（D-076）：左右にドラッグして左の区間を伸び縮みさせ、うしろを押す（引く）。
+        // 伸び縮みの印をつかむ（D-076）：左右にドラッグして、範囲の側の区間を伸び縮みさせ、ほかを押す（引く）。
         // スライスの選択は変えない（印はスライスと関係しない）。表示の長さはつかんだときのものに止める
         frozenLength = model.stretchedLength();
         drag = Drag::stretchMarker;
         draggedMarker = marker;
-        markerGrabOffset = viewTime(e.x) - model.getStretchMarkers()[(size_t) marker].position;
+        draggedSegment = stretchSegmentFor(marker, e.x);
+        pushLeft = draggedSegment > marker;
+        grabX = e.x;
+        grabDuration = model.segmentDuration(draggedSegment);
+        leftShift = 0.0f;
         markerMoved = false;
         clearSelection();
     }
@@ -970,12 +974,21 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
     }
     if (drag == Drag::stretchMarker)
     {
-        // 印を鳴らすときの位置（表示の位置）へ動かす。倍率の制限はモデルが押さえる
-        // 小さな動き（クリックの手ぶれ）では動かさない。つかんだ位置との差を保って動かす
+        // 動いた量（表示の時間）だけ、つかんだ区間を伸び縮みさせる。印はカーソルについてくる。倍率の下限はモデルが押さえる。
+        // 小さな動き（クリックの手ぶれ）では動かさない
         if (! markerMoved && std::abs(e.getDistanceFromDragStartX()) < layout::dragStart)
             return;
         markerMoved = true;
-        model.moveStretchMarker(draggedMarker, viewTime(e.x) - markerGrabOffset);
+        const float width = (float) waveBounds().reduced(layout::space, 0).getWidth();
+        const float moved = (float) (e.x - grabX) / juce::jmax(1.0f, width) * viewLength * frozenLength;
+        if (pushLeft)
+        {
+            // 左へ動かすと右の区間（範囲）が伸び、前は左へ押される
+            model.setSegmentDuration(draggedSegment, grabDuration - moved);
+            leftShift = model.segmentDuration(draggedSegment) - grabDuration;
+        }
+        else
+            model.setSegmentDuration(draggedSegment, grabDuration + moved);
         stretchChanged();
         return;
     }
@@ -1095,11 +1108,24 @@ int WaveformView::stretchMarkerAt(juce::Point<int> p) const
 
 void WaveformView::rescaleView()
 {
+    // 拡大していたら、画面の上の同じ所に同じ時間が見えるようにする（左へ押していたら、そのずれも入れる）
     const float length = juce::jmax(0.001f, model.stretchedLength());
-    const float scale = fittedLength / length;
+    const float start = (viewStart * fittedLength + leftShift) / length;
+    const float span = viewLength * fittedLength / length;
     fittedLength = length;
-    if (viewLength < 0.999f && std::abs(scale - 1.0f) > 1.0e-6f)
-        setView(viewStart * scale, viewLength * scale);
+    leftShift = 0.0f;
+    if (viewLength < 0.999f)
+        setView(start, span);
+}
+
+int WaveformView::stretchSegmentFor(int index, int x) const
+{
+    const int count = (int) model.getStretchMarkers().size();
+    const bool leftInner = index > 0;              // 左の区間の左の端も印
+    const bool rightInner = index + 1 < count;     // 右の区間の右の端も印
+    if (rightInner && (! leftInner || x > stretchMarkerX(index)))
+        return index + 1;
+    return index;
 }
 
 void WaveformView::stretchChanged()

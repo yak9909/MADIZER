@@ -208,10 +208,11 @@ public:
     }
 
     // ---- 伸び縮みの印（D-076。設計書 2026-12-09-stretch-push-design.md） ----
-    // 印は素材全体で持ち、スライスの区切りとは関係しない。印をドラッグすると左の区間だけが伸び縮みし、
-    // うしろ（右の印・スライスの区切り・素材の終わり）はそのぶん押される（引かれる）。素材全体の長さが変わる。
+    // 印は素材全体で持ち、スライスの区切りとは関係しない。印をドラッグすると隣の区間の 1 つだけが伸び縮みし、
+    // ほかの区間（スライスの区切り・素材の終わり）はそのぶん押される（引かれる）。素材全体の長さが変わる。
+    // どちらの区間を伸ばすかは画面が決める（WaveformView::stretchSideFor）。
     // 区切りは素材の位置で持つので、描くときに伸び縮みに合わせて動く。分け直しても印は残る（素材のものなので）
-    static constexpr float minRate = 0.25f, maxRate = 4.0f;   // 区間の倍率（鳴らすときの長さ ÷ 素材の長さ）
+    static constexpr float minRate = 0.25f;   // 区間の倍率（鳴らすときの長さ ÷ 素材の長さ）の下限。上限はない（2026-12-10 の指摘）
     static constexpr float minMarkerGap = 0.002f;             // ほかの印・素材の両端にこれより近い位置には付けない
 
     const std::vector<StretchMarker>& getStretchMarkers() const { return stretchMarkers; }
@@ -244,19 +245,32 @@ public:
         addStretchMarker(juce::jmax(a, b));
     }
 
-    // 印 k を鳴らすときの位置 position へ動かす。左の区間の倍率が minRate〜maxRate に入るよう押さえ、
+    // 印 k を鳴らすときの位置 position へ動かす。左の区間だけが伸び縮みし（倍率は minRate 以上。上限はない）、
     // うしろの印は同じだけずらす（右の区間の倍率は変わらない）
     void moveStretchMarker(int k, float position)
     {
-        if (k < 0 || k >= (int) stretchMarkers.size())
+        if (k >= 0 && k < (int) stretchMarkers.size())
+            setSegmentDuration(k, position - anchor(k).position);
+    }
+
+    // 区間 segment（印 segment - 1 と印 segment の間。0 は素材の頭から最初の印まで）を、鳴らすときの長さ duration にする。
+    // 倍率は minRate 以上（上限はない）。区間より前は動かさず、うしろの印・素材の終わりを同じだけずらす。
+    // 最後の印のうしろの区間は変えられない（いつも 1 倍）
+    void setSegmentDuration(int segment, float duration)
+    {
+        if (segment < 0 || segment >= (int) stretchMarkers.size())
             return;
-        const auto left = anchor(k);
-        const float s = stretchMarkers[(size_t) k].source;
-        const float lo = left.position + minRate * (s - left.source);
-        const float hi = left.position + maxRate * (s - left.source);
-        const float delta = juce::jlimit(lo, hi, position) - stretchMarkers[(size_t) k].position;
-        for (size_t j = (size_t) k; j < stretchMarkers.size(); ++j)
+        const auto a = anchor(segment), b = anchor(segment + 1);
+        const float d = juce::jmax(minRate * (b.source - a.source), duration);
+        const float delta = d - (b.position - a.position);
+        for (size_t j = (size_t) segment; j < stretchMarkers.size(); ++j)
             stretchMarkers[j].position += delta;
+    }
+
+    // 区間 segment の、鳴らすときの長さ
+    float segmentDuration(int segment) const
+    {
+        return anchor(segment + 1).position - anchor(segment).position;
     }
 
     // 印を消す。前後の区間は 1 つになり、うしろの印の位置は変わらない（最後の印なら、そのうしろは元の速さに戻る）

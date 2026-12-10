@@ -1800,6 +1800,43 @@ TEST_CASE("dragging a stretch marker pushes the rest of the sample and moves the
     REQUIRE(std::abs(wave.xOf(1.0f) - rightEdge) <= 1);
 }
 
+TEST_CASE("dragging the left marker of a range to the left stretches the range and pushes the head to the left")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    model.addStretchMarkers(0.3f, 0.4f);
+    wave.setView(0.2f, 0.4f);   // 拡大して、範囲の右の印のうしろの時間を見ておく
+    const float after = 0.5f;
+    const int afterX = wave.xOf(after);
+    const int rightMarkerX = wave.stretchMarkerX(1);
+    const int y = wave.getHeight() * 2 / 5;
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+    REQUIRE(wave.stretchSegmentFor(0, wave.stretchMarkerX(0)) == 1);   // 範囲の左の印は右の区間（範囲）
+    REQUIRE(wave.stretchSegmentFor(1, wave.stretchMarkerX(1)) == 1);   // 範囲の右の印は左の区間（範囲）
+
+    const juce::Point<int> grab { wave.stretchMarkerX(0), y };
+    const int width = rightMarkerX - grab.x;
+    const juce::Point<int> to = grab.translated(-width, 0);   // 範囲を 2 倍に
+    wave.mouseDown(mouseAt(wave, grab, left));
+    wave.mouseDrag(mouseAt(wave, to, left, grab));
+    // ドラッグの間：左の印はカーソルについてきて、右の印とうしろは動かない
+    REQUIRE(std::abs(wave.stretchMarkerX(0) - to.x) <= 1);
+    REQUIRE(std::abs(wave.stretchMarkerX(1) - rightMarkerX) <= 1);
+    REQUIRE(std::abs(wave.xOf(after) - afterX) <= 1);
+    wave.mouseUp(mouseAt(wave, to, {}, grab));
+    // 範囲の中が伸び、範囲の外の頭の区間は伸び縮みしない
+    REQUIRE(model.stretchRate(0) == Catch::Approx(1.0f).margin(1e-4));
+    REQUIRE(model.stretchRate(1) == Catch::Approx(2.0f).margin(0.05));
+    REQUIRE(model.stretchedLength() == Catch::Approx(1.1f).margin(0.01));
+    // 離したあとも、同じ時間の所は同じ x のまま
+    REQUIRE(std::abs(wave.stretchMarkerX(0) - to.x) <= 1);
+    REQUIRE(std::abs(wave.xOf(after) - afterX) <= 1);
+}
+
 TEST_CASE("while zoomed in, changing the sample length keeps the same time in place")
 {
     using namespace madizer::gui;
