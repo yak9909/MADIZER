@@ -240,13 +240,38 @@ TEST_CASE("removing a stretch marker merges its two segments")
     SampleModel model;
     model.addStretchMarkers(0.2f, 0.4f);
     model.moveStretchMarker(1, 0.6f);
-    const float length = model.stretchedLength();
-    model.removeStretchMarker(0);   // 0〜0.4 が 0〜0.6 に。うしろはそのまま
-    REQUIRE_THAT(model.stretchRate(0), WithinAbs(1.5f, 1e-4));
-    REQUIRE_THAT(model.stretchedLength(), WithinAbs(length, 1e-5));
-    model.removeStretchMarker(0);   // 最後の印：素材は元の長さに戻る
-    REQUIRE(model.getStretchMarkers().empty());
+    model.removeStretchMarker(0);   // 消した印が端の区間は 1 倍に戻る（2026-12-10 の指摘「消すとその範囲の伸縮は RESET」）
+    REQUIRE(model.getStretchMarkers().size() == 1);
+    REQUIRE_THAT(model.stretchRate(0), WithinAbs(1.0f, 1e-5));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(1.0f, 1e-5));
+    REQUIRE_THAT(model.getStretchMarkers()[0].position, WithinAbs(0.4f, 1e-5));
+    // ほかの範囲の伸びは残る
+    model.addStretchMarkers(0.6f, 0.8f);
+    model.moveStretchMarker(2, model.getStretchMarkers()[2].position + 0.2f);   // 0.6〜0.8 を 2 倍に
+    model.removeStretchMarker(0);
+    REQUIRE_THAT(model.stretchRate(1), WithinAbs(2.0f, 1e-4));
+    REQUIRE_THAT(model.stretchedLength(), WithinAbs(1.2f, 1e-5));
+}
+
+TEST_CASE("stretch markers pair up from the left: odd ones use the right neighbour, even ones the left")
+{
+    SampleModel model;
+    model.addStretchMarker(0.5f);
+    REQUIRE(model.stretchSegmentFor(0) == -1);   // 1 つなら印が動くだけ
+    model.moveLoneStretchMarker(0.3f);
+    REQUIRE_THAT(model.getStretchMarkers()[0].source, WithinAbs(0.3f, 1e-6));
     REQUIRE_THAT(model.stretchedLength(), WithinAbs(1.0f, 1e-6));
+    model.addStretchMarker(0.4f);
+    model.addStretchMarker(0.6f);
+    model.addStretchMarker(0.7f);
+    // 1・2 番目、3・4 番目が組（区間の番号：印 k の左は k、右は k + 1）
+    REQUIRE(model.stretchSegmentFor(0) == 1);
+    REQUIRE(model.stretchSegmentFor(1) == 1);
+    REQUIRE(model.stretchSegmentFor(2) == 3);
+    REQUIRE(model.stretchSegmentFor(3) == 3);
+    // 奇数個：一番右の印（5 番目）は左隣との間
+    model.addStretchMarker(0.9f);
+    REQUIRE(model.stretchSegmentFor(4) == 4);
 }
 
 TEST_CASE("stretch markers survive A/B and re-slicing")

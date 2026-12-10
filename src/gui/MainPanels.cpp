@@ -910,10 +910,11 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
         frozenLength = model.stretchedLength();
         drag = Drag::stretchMarker;
         draggedMarker = marker;
-        draggedSegment = stretchSegmentFor(marker, e.x);
+        draggedSegment = model.stretchSegmentFor(marker);
         pushLeft = draggedSegment > marker;
         grabX = e.x;
-        grabDuration = model.segmentDuration(draggedSegment);
+        grabDuration = draggedSegment >= 0 ? model.segmentDuration(draggedSegment)
+                                           : model.getStretchMarkers()[(size_t) marker].source;
         leftShift = 0.0f;
         markerMoved = false;
         clearSelection();
@@ -981,7 +982,9 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
         markerMoved = true;
         const float width = (float) waveBounds().reduced(layout::space, 0).getWidth();
         const float moved = (float) (e.x - grabX) / juce::jmax(1.0f, width) * viewLength * frozenLength;
-        if (pushLeft)
+        if (draggedSegment < 0)
+            model.moveLoneStretchMarker(grabDuration + moved);   // 印が 1 つ：印が動くだけ
+        else if (pushLeft)
         {
             // 左へ動かすと右の区間（範囲）が伸び、前は左へ押される
             model.setSegmentDuration(draggedSegment, grabDuration - moved);
@@ -1076,7 +1079,12 @@ void WaveformView::runStretchMenu(int x, int result)
             break;
         case StretchMenuItem::removeMarker:
             if (const int hit = stretchMarkerAt({ x, cursorLane().getBottom() + 20 }); hit >= 0)
+            {
                 model.removeStretchMarker(hit);
+                // ドラッグの途中で消したら、つかむのをやめる（番号がずれて別の印を動かさないように）
+                drag = Drag::none;
+                draggedMarker = -1;
+            }
             break;
     }
     stretchChanged();
@@ -1118,15 +1126,6 @@ void WaveformView::rescaleView()
         setView(start, span);
 }
 
-int WaveformView::stretchSegmentFor(int index, int x) const
-{
-    const int count = (int) model.getStretchMarkers().size();
-    const bool leftInner = index > 0;              // 左の区間の左の端も印
-    const bool rightInner = index + 1 < count;     // 右の区間の右の端も印
-    if (rightInner && (! leftInner || x > stretchMarkerX(index)))
-        return index + 1;
-    return index;
-}
 
 void WaveformView::stretchChanged()
 {

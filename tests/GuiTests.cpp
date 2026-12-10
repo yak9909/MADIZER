@@ -1815,8 +1815,8 @@ TEST_CASE("dragging the left marker of a range to the left stretches the range a
     const int rightMarkerX = wave.stretchMarkerX(1);
     const int y = wave.getHeight() * 2 / 5;
     const auto left = juce::ModifierKeys::leftButtonModifier;
-    REQUIRE(wave.stretchSegmentFor(0, wave.stretchMarkerX(0)) == 1);   // 範囲の左の印は右の区間（範囲）
-    REQUIRE(wave.stretchSegmentFor(1, wave.stretchMarkerX(1)) == 1);   // 範囲の右の印は左の区間（範囲）
+    REQUIRE(model.stretchSegmentFor(0) == 1);   // 範囲の左の印は右の区間（範囲）
+    REQUIRE(model.stretchSegmentFor(1) == 1);   // 範囲の右の印は左の区間（範囲）
 
     const juce::Point<int> grab { wave.stretchMarkerX(0), y };
     const int width = rightMarkerX - grab.x;
@@ -1864,7 +1864,7 @@ TEST_CASE("while zoomed in, changing the sample length keeps the same time in pl
     REQUIRE(wave.getViewLength() < 0.499f);
     REQUIRE(std::abs(wave.xOf(anchor) - anchorX) <= 1);
 
-    // 右の印（最後の印）をダブルクリックで消す：伸びが消えて長さは 1 に戻り、表示も収め直す
+    // 右の印をダブルクリックで消す：その範囲の伸びは 1 倍に戻って長さは 1 に、表示も収め直す
     const juce::Point<int> marker { wave.stretchMarkerX(1), y };
     wave.mouseDoubleClick(mouseAt(wave, marker, left));
     REQUIRE(model.getStretchMarkers().size() == 1);
@@ -1872,16 +1872,64 @@ TEST_CASE("while zoomed in, changing the sample length keeps the same time in pl
     REQUIRE(wave.getViewLength() == Catch::Approx(0.5f).margin(1e-4));
     REQUIRE(std::abs(wave.xOf(anchor) - anchorX) <= 1);
 
-    // 伸ばしてから A/B で伸ばす前の設定に戻す：表示を収め直す
-    wave.mouseDown(mouseAt(wave, { wave.stretchMarkerX(0), y }, left));
-    wave.mouseDrag(mouseAt(wave, { wave.stretchMarkerX(0) + 40, y }, left, { wave.stretchMarkerX(0), y }));
-    wave.mouseUp(mouseAt(wave, { wave.stretchMarkerX(0), y }, {}));
+    // 印を足して範囲にし、伸ばしてから A/B で伸ばす前の設定に戻す：表示を収め直す
+    model.addStretchMarker(0.35f);
+    const juce::Point<int> again { wave.stretchMarkerX(1), y };
+    wave.mouseDown(mouseAt(wave, again, left));
+    wave.mouseDrag(mouseAt(wave, again.translated(40, 0), left, again));
+    wave.mouseUp(mouseAt(wave, again.translated(40, 0), {}, again));
     REQUIRE(model.stretchedLength() > 1.01f);
     wave.setSelection(0.3f, 0.35f);
     page.loadState(unstretched);
     REQUIRE(model.stretchedLength() == Catch::Approx(1.0f).margin(1e-5));
     REQUIRE(wave.getViewLength() == Catch::Approx(0.5f).margin(1e-4));
     REQUIRE_FALSE(wave.hasSelection());   // A/B では範囲を消す
+}
+
+TEST_CASE("a lone stretch marker only moves, and removing a marker resets its range")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    const int y = wave.getHeight() * 2 / 5;
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+
+    // 範囲を伸ばしてから左の印を消す：範囲の伸びは残らない
+    model.addStretchMarkers(0.3f, 0.5f);
+    const juce::Point<int> grab { wave.stretchMarkerX(1), y };
+    wave.mouseDown(mouseAt(wave, grab, left));
+    wave.mouseDrag(mouseAt(wave, grab.translated(60, 0), left, grab));
+    wave.mouseUp(mouseAt(wave, grab.translated(60, 0), {}, grab));
+    REQUIRE(model.stretchedLength() > 1.01f);
+    wave.mouseDoubleClick(mouseAt(wave, { wave.stretchMarkerX(0), y }, left));
+    REQUIRE(model.getStretchMarkers().size() == 1);
+    REQUIRE(model.stretchedLength() == Catch::Approx(1.0f).margin(1e-5));
+
+    // 残った 1 つの印をドラッグ：印が動くだけで、伸び縮みはしない
+    const juce::Point<int> lone { wave.stretchMarkerX(0), y };
+    const juce::Point<int> to = lone.translated(-50, 0);
+    wave.mouseDown(mouseAt(wave, lone, left));
+    wave.mouseDrag(mouseAt(wave, to, left, lone));
+    REQUIRE(std::abs(wave.stretchMarkerX(0) - to.x) <= 1);
+    wave.mouseUp(mouseAt(wave, to, {}, lone));
+    REQUIRE(model.stretchedLength() == Catch::Approx(1.0f).margin(1e-5));
+    REQUIRE(model.stretchRate(0) == Catch::Approx(1.0f).margin(1e-5));
+    REQUIRE(model.getStretchMarkers()[0].source < 0.5f);
+
+    // ドラッグの途中で右クリックのメニューから消しても、伸びは残らず、つかむのもやめる
+    model.addStretchMarker(0.7f);
+    const juce::Point<int> right { wave.stretchMarkerX(1), y };
+    wave.mouseDown(mouseAt(wave, right, left));
+    wave.mouseDrag(mouseAt(wave, right.translated(40, 0), left, right));
+    REQUIRE(model.stretchRate(1) > 1.01f);
+    wave.runStretchMenu(wave.stretchMarkerX(1), (int) StretchMenuItem::removeMarker);
+    wave.mouseDrag(mouseAt(wave, right.translated(80, 0), left, right));
+    wave.mouseUp(mouseAt(wave, right.translated(80, 0), {}, right));
+    REQUIRE(model.getStretchMarkers().size() == 1);
+    REQUIRE(model.stretchedLength() == Catch::Approx(1.0f).margin(1e-5));
 }
 
 TEST_CASE("the selection stays when the waveform refreshes (loop candidates, SLICE panel edits)")

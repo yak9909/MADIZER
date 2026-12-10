@@ -210,7 +210,7 @@ public:
     // ---- 伸び縮みの印（D-076。設計書 2026-12-09-stretch-push-design.md） ----
     // 印は素材全体で持ち、スライスの区切りとは関係しない。印をドラッグすると隣の区間の 1 つだけが伸び縮みし、
     // ほかの区間（スライスの区切り・素材の終わり）はそのぶん押される（引かれる）。素材全体の長さが変わる。
-    // どちらの区間を伸ばすかは画面が決める（WaveformView::stretchSideFor）。
+    // どちらの区間を伸ばすかは stretchSegmentFor（左から 2 つずつ組にする）。
     // 区切りは素材の位置で持つので、描くときに伸び縮みに合わせて動く。分け直しても印は残る（素材のものなので）
     static constexpr float minRate = 0.25f;   // 区間の倍率（鳴らすときの長さ ÷ 素材の長さ）の下限。上限はない（2026-12-10 の指摘）
     static constexpr float minMarkerGap = 0.002f;             // ほかの印・素材の両端にこれより近い位置には付けない
@@ -273,11 +273,36 @@ public:
         return anchor(segment + 1).position - anchor(segment).position;
     }
 
-    // 印を消す。前後の区間は 1 つになり、うしろの印の位置は変わらない（最後の印なら、そのうしろは元の速さに戻る）
+    // 印を消す。印が端になっていた区間（左右）の伸び縮みを 1 倍に戻してから消す（2026-12-10 の指摘「消すとその範囲の伸縮は RESET」）。
+    // ほかの区間の伸び縮みは残り、うしろはそのぶん引かれる（押される）
     void removeStretchMarker(int k)
     {
-        if (k >= 0 && k < (int) stretchMarkers.size())
-            stretchMarkers.erase(stretchMarkers.begin() + k);
+        if (k < 0 || k >= (int) stretchMarkers.size())
+            return;
+        for (const int segment : { k + 1, k })   // 最後の印のうしろの区間は、setSegmentDuration が触らない（いつも 1 倍）
+            setSegmentDuration(segment, anchor(segment + 1).source - anchor(segment).source);
+        stretchMarkers.erase(stretchMarkers.begin() + k);
+    }
+
+    // 印が 1 つのとき、その印を素材の位置 source へ動かすだけ（伸び縮みはしない。2026-12-10 の指摘）。
+    // 素材の両端から minMarkerGap 以内には寄せない
+    void moveLoneStretchMarker(float source)
+    {
+        if (stretchMarkers.size() != 1)
+            return;
+        const float s = juce::jlimit(minMarkerGap, 1.0f - minMarkerGap, source);
+        stretchMarkers[0] = { s, s };
+    }
+
+    // 印 k をドラッグしたときに伸び縮みさせる区間（左の区間は k、右の区間は k + 1）。印が 1 つなら -1（印が動くだけ）。
+    // 左から 1・2 番目、3・4 番目…を組（範囲）にする：奇数番目の印は右隣との間、偶数番目の印は左隣との間。
+    // 奇数個のとき、一番右の印（奇数番目）は左隣との間（2026-12-10 の指摘）
+    int stretchSegmentFor(int k) const
+    {
+        const int count = (int) stretchMarkers.size();
+        if (count <= 1 || k < 0 || k >= count)
+            return -1;
+        return k % 2 == 0 && k + 1 < count ? k + 1 : k;   // k は 0 から数えるので、k が偶数なら奇数番目
     }
 
     // 区間 segment の倍率（0 は素材の頭から最初の印まで。印の数のときは最後の印から終わりまでで、いつも 1）
