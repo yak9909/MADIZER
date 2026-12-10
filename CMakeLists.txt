@@ -26,6 +26,12 @@ clap_juce_extensions_plugin(TARGET MADIZER
     CLAP_FEATURES instrument sampler stereo)
 
 target_sources(MADIZER PRIVATE
+    src/core/MaterialPool.cpp
+    src/core/AudioFileLoader.cpp
+    src/core/Pitch.cpp
+    src/core/Adsr.cpp
+    src/core/SamplerVoice.cpp
+    src/core/Engine.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
     src/gui/MadizerLookAndFeel.cpp
@@ -69,6 +75,7 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(madizer_tests
     tests/SmokeTests.cpp
+    tests/CoreTests.cpp
     tests/GuiTests.cpp
     tests/EnvScaleTests.cpp
     tests/SampleModelTests.cpp

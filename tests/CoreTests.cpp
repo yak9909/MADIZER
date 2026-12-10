@@ -1,0 +1,422 @@
+// 音を作る部分（src/core）のテスト。段階 1 の計画（2026-12-07-phase1-minimal-sampler.md）の Task 2〜6 と、
+// 2026-12-11-phase1-engine.md の Task 1〜4 で足したもの
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "TestHelpers.h"
+#include "core/Adsr.h"
+#include "core/AudioFileLoader.h"
+#include "core/Engine.h"
+#include "core/MaterialPool.h"
+#include "core/Pitch.h"
+#include "core/SamplerVoice.h"
+#include "gui/LfoShape.h"
+
+using namespace madizer;
+using Catch::Approx;
+
+// ---- 素材プール・読み込み ----
+TEST_CASE("add returns unique ids and get returns the material", "[core]")
+{
+    MaterialPool pool;
+    auto a = pool.add("a", {}, 48000.0, juce::AudioBuffer<float>(1, 10));
+    auto b = pool.add("b", {}, 44100.0, juce::AudioBuffer<float>(2, 20));
+    REQUIRE(a != b);
+    REQUIRE(pool.get(b)->sampleRate == 44100.0);
+    REQUIRE(pool.get(b)->audio.getNumChannels() == 2);
+    REQUIRE(pool.get(999) == nullptr);
+}
+
+TEST_CASE("replace keeps the id and retires the old material until unused", "[core]")
+{
+    MaterialPool pool;
+    auto id = pool.add("a", {}, 48000.0, juce::AudioBuffer<float>(1, 10));
+    MaterialPtr held = pool.get(id);
+    REQUIRE(pool.replace(id, {}, 48000.0, juce::AudioBuffer<float>(1, 30)));
+    REQUIRE(pool.get(id)->audio.getNumSamples() == 30);
+    pool.collectGarbage();
+    REQUIRE(pool.retiredCount() == 1);
+    held.reset();
+    pool.collectGarbage();
+    REQUIRE(pool.retiredCount() == 0);
+}
+
+TEST_CASE("loadAudioFile keeps sample rate and channel count", "[core]")
+{
+    auto file = test::writeTempWav(juce::AudioBuffer<float>(2, 100), 44100.0);
+    auto loaded = loadAudioFile(file);
+    file.deleteFile();
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->sampleRate == 44100.0);
+    REQUIRE(loaded->audio.getNumChannels() == 2);
+    REQUIRE(loaded->audio.getNumSamples() == 100);
+}
+
+TEST_CASE("loadAudioFile returns nullopt for a non-audio file", "[core]")
+{
+    auto file = juce::File::createTempFile(".txt");
+    file.replaceWithText("not audio");
+    REQUIRE_FALSE(loadAudioFile(file).has_value());
+    file.deleteFile();
+}
+
+// ---- ピッチ ----
+TEST_CASE("semitone offset follows the 05 formula", "[core]")
+{
+    PitchSettings s;
+    REQUIRE(computeSemitoneOffset(s, 72, 0.0f) == Approx(12.0f));
+    s.octave = 1;
+    s.semitone = -2;
+    s.fineCents = 50.0f;
+    s.coarseSemitones = 0.5f;
+    REQUIRE(computeSemitoneOffset(s, 60, 0.0f) == Approx(11.0f));
+}
+
+TEST_CASE("pitch bend uses separate up and down ranges", "[core]")
+{
+    PitchSettings s;
+    s.bendUpSemitones = 4.0f;
+    s.bendDownSemitones = 12.0f;
+    REQUIRE(computeSemitoneOffset(s, 60, 1.0f) == Approx(4.0f));
+    REQUIRE(computeSemitoneOffset(s, 60, -0.5f) == Approx(-6.0f));
+}
+
+TEST_CASE("keytrack off ignores the played note", "[core]")
+{
+    PitchSettings s;
+    s.keytrack = 0.0f;
+    REQUIRE(computeSemitoneOffset(s, 72, 0.0f) == Approx(0.0f));
+}
+
+TEST_CASE("playback ratio accounts for sample rate difference", "[core]")
+{
+    REQUIRE(playbackRatio(12.0f, 48000.0, 48000.0) == Approx(2.0));
+    REQUIRE(playbackRatio(0.0f, 44100.0, 48000.0) == Approx(0.91875));
+}
+
+TEST_CASE("pitch wheel normalisation", "[core]")
+{
+    REQUIRE(normalizePitchWheel(8192) == Approx(0.0f));
+    REQUIRE(normalizePitchWheel(16383) == Approx(1.0f).margin(1e-4));
+    REQUIRE(normalizePitchWheel(0) == Approx(-1.0f));
+}
+
+// ---- ENV 1 ----
+namespace
+{
+AdsrSettings adsrOf(float a, float d, float s, float r)
+{
+    AdsrSettings x;
+    x.attackSec = a;
+    x.decaySec = d;
+    x.sustainLevel = s;
+    x.releaseSec = r;
+    return x;
+}
+} // namespace
+
+TEST_CASE("attack decay sustain release are linear", "[core]")
+{
+    Adsr e;
+    e.setSampleRate(1000.0);
+    e.setSettings(adsrOf(0.01f, 0.01f, 0.5f, 0.01f));
+    e.noteOn();
+    for (int i = 0; i < 4; ++i)
+        e.next();
+    REQUIRE(e.next() == Approx(0.5f));
+    for (int i = 0; i < 5; ++i)
+        e.next();
+    REQUIRE(e.stage() == Adsr::Stage::Decay);
+    for (int i = 0; i < 10; ++i)
+        e.next();
+    REQUIRE(e.stage() == Adsr::Stage::Sustain);
+    REQUIRE(e.next() == Approx(0.5f));
+    e.noteOff();
+    for (int i = 0; i < 10; ++i)
+        e.next();
+    REQUIRE(e.stage() == Adsr::Stage::Idle);
+    REQUIRE_FALSE(e.isActive());
+}
+
+TEST_CASE("note off during attack releases from the current level", "[core]")
+{
+    Adsr e;
+    e.setSampleRate(1000.0);
+    e.setSettings(adsrOf(0.01f, 0.01f, 1.0f, 0.01f));
+    e.noteOn();
+    for (int i = 0; i < 4; ++i)
+        e.next();
+    e.noteOff();
+    REQUIRE(e.next() == Approx(0.36f));
+}
+
+TEST_CASE("zero attack reaches full level immediately", "[core]")
+{
+    Adsr e;
+    e.setSampleRate(1000.0);
+    e.setSettings(adsrOf(0.0f, 0.0f, 1.0f, 0.0f));
+    e.noteOn();
+    REQUIRE(e.next() == Approx(1.0f));
+}
+
+TEST_CASE("attack curve bends the segment like the GUI", "[core]")
+{
+    Adsr e;
+    e.setSampleRate(1000.0);
+    auto s = adsrOf(0.01f, 0.01f, 1.0f, 0.01f);
+    s.attackCurve = 4.0f;
+    e.setSettings(s);
+    e.noteOn();
+    for (int i = 0; i < 4; ++i)
+        e.next();
+    const float v = e.next();
+    REQUIRE(v == Approx(adsrCurve(0.5f, 4.0f)));
+    REQUIRE(v < 0.45f);
+}
+
+TEST_CASE("adsrCurve matches LfoShape::curve", "[core]")
+{
+    REQUIRE(adsrCurve(0.3f, -6.0f) == Approx(gui::LfoShape::curve(0.3, -6.0)).margin(1e-5));
+    REQUIRE(adsrCurve(0.7f, 0.0f) == Approx(0.7f));
+}
+
+// ---- ボイス ----
+namespace
+{
+MaterialPtr ramp(int channels = 1)
+{
+    juce::AudioBuffer<float> b(channels, 1000);
+    b.clear();
+    for (int i = 0; i < 1000; ++i)
+        b.setSample(0, i, (float) i / 1000.0f);
+    return test::makeMaterial(std::move(b), 1000.0);
+}
+
+juce::AudioBuffer<float> renderVoice(SamplerVoice& v, int n, int channels = 2)
+{
+    juce::AudioBuffer<float> out(channels, n);
+    out.clear();
+    v.renderAdd(out, 0, n);
+    return out;
+}
+
+SamplerVoice startedVoice(MaterialPtr m, double ratio, float velocity = 1.0f)
+{
+    SamplerVoice v;
+    v.setSampleRate(1000.0);
+    v.noteOn(60, velocity, std::move(m), ratio, adsrOf(0, 0, 1, 0), 1);
+    return v;
+}
+} // namespace
+
+TEST_CASE("ratio 1 reproduces the material", "[core]")
+{
+    auto v = startedVoice(ramp(), 1.0);
+    auto out = renderVoice(v, 500);
+    for (int i = 0; i < 500; i += 37)
+        REQUIRE(out.getSample(0, i) == Approx((float) i / 1000.0f).margin(1e-4));
+}
+
+TEST_CASE("ratio 2 reads every second sample", "[core]")
+{
+    auto v = startedVoice(ramp(), 2.0);
+    auto out = renderVoice(v, 400);
+    for (int i = 0; i < 400; i += 41)
+        REQUIRE(out.getSample(0, i) == Approx(2.0f * (float) i / 1000.0f).margin(1e-4));
+}
+
+TEST_CASE("voice stops at the end of the material without reading past it", "[core]")
+{
+    auto v = startedVoice(ramp(), 2.0);
+    auto out = renderVoice(v, 600);
+    for (int i = 500; i < 600; ++i)
+        REQUIRE(out.getSample(0, i) == 0.0f);
+    REQUIRE_FALSE(v.isActive());
+}
+
+TEST_CASE("very high ratio does not read out of bounds", "[core]")
+{
+    auto v = startedVoice(ramp(), 256.0);
+    renderVoice(v, 64);
+    REQUIRE_FALSE(v.isActive());
+}
+
+TEST_CASE("mono material is copied to both channels", "[core]")
+{
+    auto v = startedVoice(ramp(), 1.0);
+    auto out = renderVoice(v, 300);
+    for (int i = 0; i < 300; i += 13)
+        REQUIRE(out.getSample(0, i) == out.getSample(1, i));
+}
+
+TEST_CASE("stereo material keeps channels", "[core]")
+{
+    auto v = startedVoice(ramp(2), 1.0);
+    auto out = renderVoice(v, 300);
+    REQUIRE(out.getMagnitude(1, 0, 300) == 0.0f);
+    REQUIRE(out.getMagnitude(0, 0, 300) > 0.0f);
+}
+
+TEST_CASE("velocity scales the output", "[core]")
+{
+    auto v = startedVoice(ramp(), 1.0, 0.5f);
+    auto out = renderVoice(v, 300);
+    REQUIRE(out.getSample(0, 200) == Approx(0.5f * 0.2f).margin(1e-4));
+}
+
+TEST_CASE("left and right gains scale the channels", "[core]")
+{
+    SamplerVoice v;
+    v.setSampleRate(1000.0);
+    v.setGain(1.0f, 0.0f);
+    v.noteOn(60, 1.0f, ramp(), 1.0, adsrOf(0, 0, 1, 0), 1);
+    auto out = renderVoice(v, 300);
+    REQUIRE(out.getMagnitude(1, 0, 300) == 0.0f);
+    REQUIRE(out.getSample(0, 200) == Approx(0.2f).margin(1e-4));
+}
+
+// ---- エンジン ----
+namespace
+{
+constexpr double hostSr = 48000.0;
+
+juce::MidiBuffer midiOf(std::initializer_list<juce::MidiMessage> messages)
+{
+    juce::MidiBuffer b;
+    for (auto& m : messages)
+        b.addEvent(m, 0);
+    return b;
+}
+
+juce::AudioBuffer<float> run(Engine& e, int samples, const juce::MidiBuffer& midi = {})
+{
+    juce::AudioBuffer<float> out(2, samples);
+    e.process(out, midi);
+    return out;
+}
+
+void prepareEngine(Engine& e, MaterialPtr material)
+{
+    e.prepare(hostSr, 512);
+    if (material != nullptr)
+        e.setMaterial(std::move(material));
+}
+
+MaterialPtr sineMaterial(double freq = 440.0, double sr = hostSr)
+{
+    return test::makeMaterial(test::sine(freq, sr, (int) sr), sr);
+}
+} // namespace
+
+TEST_CASE("note on produces sound and note off releases it", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial());
+    auto out = run(e, 4800, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    REQUIRE(out.getMagnitude(0, 0, 4800) > 0.0f);
+    REQUIRE(e.activeVoiceCount() == 1);
+    run(e, 512, midiOf({ juce::MidiMessage::noteOff(1, 60) }));
+    run(e, (int) (0.3 * hostSr));
+    REQUIRE(e.activeVoiceCount() == 0);
+}
+
+TEST_CASE("no material means silence", "[core]")
+{
+    Engine e;
+    prepareEngine(e, nullptr);
+    auto out = run(e, 512, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    REQUIRE(out.getMagnitude(0, 0, 512) == 0.0f);
+    REQUIRE(e.activeVoiceCount() == 0);
+}
+
+TEST_CASE("oldest voice is stolen when the limit is reached", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial());
+    e.setMaxVoices(2);
+    juce::MidiBuffer m;
+    m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0);
+    m.addEvent(juce::MidiMessage::noteOn(1, 62, (juce::uint8) 100), 10);
+    m.addEvent(juce::MidiMessage::noteOn(1, 64, (juce::uint8) 100), 20);
+    run(e, 512, m);
+    REQUIRE(e.activeVoiceCount() == 2);
+    run(e, 512, midiOf({ juce::MidiMessage::noteOff(1, 60) }));
+    run(e, (int) (0.3 * hostSr));
+    REQUIRE(e.activeVoiceCount() == 2);   // 60 はもう鳴っていないので、62 と 64 が残る
+}
+
+TEST_CASE("note off for a note that is not playing does nothing", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial());
+    run(e, 512, midiOf({ juce::MidiMessage::noteOff(1, 70) }));
+    REQUIRE(e.activeVoiceCount() == 0);
+}
+
+TEST_CASE("repeated note on stacks voices and one note off releases all of them", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial());
+    juce::MidiBuffer m;
+    m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0);
+    m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 100);
+    run(e, 512, m);
+    REQUIRE(e.activeVoiceCount() == 2);
+    run(e, 512, midiOf({ juce::MidiMessage::noteOff(1, 60) }));
+    run(e, (int) (0.3 * hostSr));
+    REQUIRE(e.activeVoiceCount() == 0);
+}
+
+TEST_CASE("material sample rate different from host keeps the pitch", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial(441.0, 44100.0));
+    auto out = run(e, 24000, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    REQUIRE(test::estimateFrequency(out, hostSr, 2000) == Approx(441.0).margin(1.0));
+}
+
+TEST_CASE("pitch bend changes the pitch of sounding voices", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial());
+    run(e, 512, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    auto out = run(e, 12000, midiOf({ juce::MidiMessage::pitchWheel(1, 16383) }));
+    REQUIRE(test::estimateFrequency(out, hostSr) == Approx(440.0 * std::pow(2.0, 4.0 / 12.0)).margin(1.0));
+}
+
+TEST_CASE("setting a new material while voices sound keeps them playing", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial(440.0));
+    run(e, 512, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    e.setMaterial(sineMaterial(220.0));
+    auto out = run(e, 12000);
+    REQUIRE(e.activeVoiceCount() == 1);
+    REQUIRE(test::estimateFrequency(out, hostSr) == Approx(440.0).margin(1.0));
+    run(e, 512, midiOf({ juce::MidiMessage::allNotesOff(1) }));
+    auto fresh = run(e, 12000, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    REQUIRE(test::estimateFrequency(fresh, hostSr, 2000) == Approx(220.0).margin(1.0));
+}
+
+TEST_CASE("master gain of -6 dB halves the output", "[core]")
+{
+    Engine loud;
+    prepareEngine(loud, sineMaterial());
+    Engine quiet;
+    prepareEngine(quiet, sineMaterial());
+    quiet.setMasterGainDb(-6.0f);
+    run(quiet, 4800);   // なめらかに変わり終えるまで
+    auto a = run(loud, 9600, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    auto b = run(quiet, 9600, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    REQUIRE(b.getMagnitude(0, 4800, 4800) / a.getMagnitude(0, 4800, 4800) == Approx(0.501).margin(0.01));
+}
+
+TEST_CASE("pan fully left silences the right channel", "[core]")
+{
+    Engine e;
+    prepareEngine(e, sineMaterial());
+    e.setLayerMix({ 0.0f, -100.0f });
+    auto out = run(e, 4800, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    REQUIRE(out.getMagnitude(1, 0, 4800) < 1e-6f);
+    REQUIRE(out.getMagnitude(0, 0, 4800) > 0.1f);
+}
