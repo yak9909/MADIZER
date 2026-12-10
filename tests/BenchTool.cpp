@@ -61,6 +61,9 @@ TEST_CASE("measure painting and A/B switching", "[.][bench]")
     editor.showPage(1);
     paintSoft();
     std::cout << "whole window paint (software, PRE): " << averageMs(5, paintSoft) << " ms\n";
+    editor.showPage(2);   // MOD ページ（2026-12-10。大きな LFO の線に光を重ねる）
+    paintSoft();
+    std::cout << "whole window paint (software, MOD): " << averageMs(5, paintSoft) << " ms\n";
     editor.showPage(0);
     std::cout << "env area paint (software): " << averageMs(5, [&] {
         juce::Graphics g(softImage);
