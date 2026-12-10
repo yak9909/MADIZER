@@ -1409,6 +1409,7 @@ void EnvGraph::mouseDoubleClick(const juce::MouseEvent& e)
             onCurveChanged(env);
         repaint();
     }
+    dragCurve = -1;   // 2 回目の押下のあとの手ぶれで、押したときの曲がり具合を書き戻さない
 }
 
 void EnvGraph::mouseMove(const juce::MouseEvent& e)
@@ -1872,6 +1873,7 @@ void LfoEditor::mouseDoubleClick(const juce::MouseEvent& e)
             v = { LfoShape::snap(v.x, gridX), LfoShape::snap(v.y, gridY) };
         shape->addPoint(v.x, v.y);
     }
+    dragPoint = dragHandle = -1;   // 2 回目の押下のあとの手ぶれで、詰まった隣の点を動かさない
     if (onEdited)
         onEdited();
     repaint();

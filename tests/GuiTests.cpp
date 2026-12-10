@@ -2284,3 +2284,58 @@ TEST_CASE("the large LFO on the MOD page edits the same shape as the LFO on MAIN
     big.mouseDoubleClick(mouseAt(big, { big.getWidth() * 2 / 3, big.getHeight() / 2 }, juce::ModifierKeys::leftButtonModifier));
     REQUIRE(mainLfo->shapeOf(2).numPoints() == before + 2);
 }
+
+TEST_CASE("a small move right after a double-click does not undo it (ENV curve and LFO point)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+    const auto shiftLeft = left | juce::ModifierKeys::shiftModifier;
+
+    // ENV：曲げてから Shift ＋ダブルクリックで直線に戻し、そのまま 3 px 動く
+    auto* graph = dynamic_cast<madizer::gui::EnvGraph*>(findById(editor, "env-graph"));
+    REQUIRE(graph != nullptr);
+    auto p = graph->curveHandle(1)->roundToInt();
+    graph->mouseDown(mouseAt(*graph, p, left));
+    graph->mouseDrag(mouseAt(*graph, p.translated(0, -24), left, p));
+    graph->mouseUp(mouseAt(*graph, p.translated(0, -24), {}, p));
+    REQUIRE(graph->getEnvelope().decayCurve != 0.0);
+    p = graph->curveHandle(1)->roundToInt();
+    graph->mouseDown(mouseAt(*graph, p, shiftLeft));
+    graph->mouseUp(mouseAt(*graph, p, {}, p));
+    graph->mouseDown(mouseAt(*graph, p, shiftLeft));
+    graph->mouseDoubleClick(mouseAt(*graph, p, shiftLeft));
+    graph->mouseDrag(mouseAt(*graph, p.translated(0, 3), shiftLeft, p));
+    graph->mouseUp(mouseAt(*graph, p.translated(0, 3), {}, p));
+    REQUIRE(graph->getEnvelope().decayCurve == 0.0);
+
+    // LFO：点をダブルクリックで消し、そのまま 20 px 動いても、残りの点は動かない
+    auto* lfo = dynamic_cast<madizer::gui::LfoEditor*>(findById(editor, "lfo-graph"));
+    auto* panel = dynamic_cast<madizer::gui::LfoPanel*>(findById(editor, "lfo"));
+    REQUIRE(lfo != nullptr);
+    REQUIRE(panel != nullptr);
+    auto& shape = panel->shapeOf(0);
+    const int before = shape.numPoints();
+    const auto plot = lfo->getLocalBounds().toFloat().reduced(8.0f);
+    const auto at = [&](int i) {
+        return juce::Point<float>(plot.getX() + (float) shape.point(i).x * plot.getWidth(),
+                                  plot.getBottom() - (float) shape.point(i).y * plot.getHeight()).roundToInt();
+    };
+    const auto q = at(1);
+    lfo->mouseDown(mouseAt(*lfo, q, left));
+    lfo->mouseUp(mouseAt(*lfo, q, {}, q));
+    lfo->mouseDown(mouseAt(*lfo, q, left));
+    lfo->mouseDoubleClick(mouseAt(*lfo, q, left));
+    REQUIRE(shape.numPoints() == before - 1);
+    std::vector<std::pair<double, double>> kept;
+    for (int i = 0; i < shape.numPoints(); ++i)
+        kept.push_back({ shape.point(i).x, shape.point(i).y });
+    lfo->mouseDrag(mouseAt(*lfo, q.translated(20, 20), left, q));
+    lfo->mouseUp(mouseAt(*lfo, q.translated(20, 20), {}, q));
+    for (int i = 0; i < shape.numPoints(); ++i)
+    {
+        REQUIRE(shape.point(i).x == kept[(size_t) i].first);
+        REQUIRE(shape.point(i).y == kept[(size_t) i].second);
+    }
+}
