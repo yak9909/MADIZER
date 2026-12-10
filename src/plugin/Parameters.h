@@ -1,0 +1,33 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include <array>
+
+// パラメータの ID・範囲・初期値（設計書 2026-12-11-phase1-engine-design.md §3-2）。
+// 範囲・刻み・skew は画面のつまみと同じにする（つなぎがつまみの範囲をパラメータのもので置き換えるため）
+namespace madizer::params
+{
+inline constexpr const char* oct = "oct";
+inline constexpr const char* sem = "sem";
+inline constexpr const char* fin = "fin";
+inline constexpr const char* crs = "crs";
+inline constexpr const char* vol = "vol";
+inline constexpr const char* pan = "pan";
+inline constexpr const char* attack = "attack";
+inline constexpr const char* decay = "decay";
+inline constexpr const char* sustain = "sustain";
+inline constexpr const char* release = "release";
+inline constexpr const char* attackCurve = "attackcurve";
+inline constexpr const char* decayCurve = "decaycurve";
+inline constexpr const char* releaseCurve = "releasecurve";
+inline constexpr const char* bendUp = "bendup";
+inline constexpr const char* bendDown = "benddown";
+inline constexpr const char* master = "master";
+inline constexpr const char* voices = "voices";
+
+inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
+inline constexpr int defaultVoiceChoice = 4;   // 16 V
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+} // namespace madizer::params
