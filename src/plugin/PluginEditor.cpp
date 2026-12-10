@@ -147,6 +147,7 @@ void MadizerAudioProcessorEditor::applyState(const juce::var& state)
         loadValues(*root, *values, index);
     modulationHub.matrix.fromVar(state["modulation"]);
     modulationHub.changed();
+    modPage.refresh();   // MOD ページは A/B の値の集め方に入れない（中身はハブと LFO の欄にある）ので、表示だけ追いつかせる
     repaint();
 }
 

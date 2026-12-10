@@ -328,7 +328,17 @@ public:
     // 拍に合わせるときの長さの一覧（RATE の値は、この一覧の番号）
     static juce::StringArray divisions() { return { "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32" }; }
 
+    // MOD ページの LFO の大きな表示（10 §3.5.1）から使う。LFO の中身を持つのはこの欄だけ
+    static constexpr int count = 6;
+    LfoShape& shapeOf(int index) { return lfos[(size_t) juce::jlimit(0, count - 1, index)].shape; }
+    juce::Point<int> gridOf(int index) const;
+    int presetOf(int index) const;               // 見本の形と同じならその番号、違えば -1（Custom）
+    void loadPreset(int index, int kind);        // 見本の形で置き換える
+    void shapeEdited(int index);                 // ほかの場所で形を変えたあと：描き直し、見本の名前を合わせる
+    std::function<void()> onStateLoaded;         // A/B で中身が入れ替わったあと
+
 private:
+    void updatePresetName();
     struct Lfo
     {
         LfoShape shape;

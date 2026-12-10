@@ -91,6 +91,29 @@ public:
     const std::vector<ModLink>& all() const { return links; }
     void clear() { links.clear(); }
 
+    // ---- MOD ページの MATRIX から行の番号で編集する（10 §3.5.1） ----
+    int size() const { return (int) links.size(); }
+    ModLink* at(int index) { return juce::isPositiveAndBelow(index, size()) ? &links[(size_t) index] : nullptr; }
+
+    // 行のソースとつなぐ先を変える。つなげない組（自分を動かす）や、ほかの行と同じ組になるときは何もしない
+    bool relink(int index, const juce::String& source, const juce::String& target)
+    {
+        auto* link = at(index);
+        if (link == nullptr || !canConnect(source, target))
+            return false;
+        if (auto* other = find(source, target); other != nullptr && other != link)
+            return false;
+        link->source = source;
+        link->target = target;
+        return true;
+    }
+
+    void removeAt(int index)
+    {
+        if (juce::isPositiveAndBelow(index, size()))
+            links.erase(links.begin() + index);
+    }
+
     // つまみの値（0〜1 の割合）と接続から、値が動く範囲を求める（輪で描く範囲）
     static juce::Range<double> sweep(double value, const ModLink& link)
     {

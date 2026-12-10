@@ -787,6 +787,16 @@ void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
                 g.strokePath(p, stroke);
             break;
         }
+        case Icon::cross:
+        {
+            // 消すボタン（MOD の MATRIX の行）
+            p.startNewSubPath(c.x - r * 0.45f, c.y - r * 0.45f);
+            p.lineTo(c.x + r * 0.45f, c.y + r * 0.45f);
+            p.startNewSubPath(c.x + r * 0.45f, c.y - r * 0.45f);
+            p.lineTo(c.x - r * 0.45f, c.y + r * 0.45f);
+            g.strokePath(p, stroke);
+            break;
+        }
         case Icon::lock:
         {
             // 南京錠：四角い本体と、上の輪（外しているときは輪を右にずらして開いた形にする）

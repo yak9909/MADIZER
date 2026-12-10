@@ -33,6 +33,7 @@ target_sources(MADIZER PRIVATE
     src/gui/Widgets.cpp
     src/gui/MainPanels.cpp
     src/gui/Modulation.cpp
+    src/gui/ModPage.cpp
     src/gui/Chrome.cpp
     src/gui/PrePanels.cpp
     src/gui/ProcessStack.cpp)

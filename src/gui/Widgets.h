@@ -132,7 +132,7 @@ private:
 class IconButton : public juce::Button
 {
 public:
-    enum class Icon { undo, redo, gear, chevronLeft, chevronRight, power, lock };
+    enum class Icon { undo, redo, gear, chevronLeft, chevronRight, power, lock, cross };
     IconButton(const juce::String& name, Icon icon);
     void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
     bool raisedStyle = false; // 浮いたボタンの形にする（見出しのボタンなど）

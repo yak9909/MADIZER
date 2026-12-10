@@ -93,6 +93,7 @@ public:
     void loadState(const juce::var& state) override;
 
     SampleModel& getModel() { return model; }   // PRE ページと共有する
+    LfoPanel& getLfoPanel() { return lfo; }     // MOD ページの LFO の大きな表示と共有する
     void refreshSelection();                    // ほかのページで選ぶスライスを変えたあと
 
 private:

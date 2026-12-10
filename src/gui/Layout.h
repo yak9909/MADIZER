@@ -36,5 +36,10 @@ inline constexpr int eqPlot = 128;   // PRE の Harmonic EQ の棒の欄の高�
 // PRE ページ：左の列の上から下までが PROCESS（2026-12-09 のユーザーの図。幅は図の比で約 3 割）。
 // 右の残りの上に SOURCE CHAIN と SLICE CHAIN を半分ずつ、下に ANALYSIS（高さ lowerRow）
 inline constexpr int preProcessColumn = 384;
+// MOD ページ：左の列の上から下までが SOURCES（幅 leftColumn）、右の上に MATRIX、右の下に LFO（高さ lowerRow）。
+// MATRIX の 1 行（高さ layerRow）の列の幅
+inline constexpr int matrixSource = 144;
+inline constexpr int matrixTarget = 200;
+inline constexpr int matrixMode = 80;
 inline constexpr int ruler = 24;   // ENV の時間の目盛り（16 では数字の下が切れていた。2026-12-08）
 } // namespace madizer::gui::layout

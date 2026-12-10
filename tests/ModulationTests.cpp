@@ -103,3 +103,26 @@ TEST_CASE("copy on A and paste on B copies A to B")
     REQUIRE(ab.switchTo(0, juce::var(10)) == juce::var(10));
     REQUIRE(ab.switchTo(1, juce::var(10)) == juce::var(10));
 }
+
+TEST_CASE("a matrix row can change its source and destination, but not into a duplicate or a self link")
+{
+    ModMatrix m;
+    m.connect("LFO 1", "layer1.shift");
+    m.connect("ENV 2", "layer1.pan");
+    REQUIRE(m.size() == 2);
+
+    REQUIRE(m.relink(0, "MACRO 3", "layer1.shift"));
+    REQUIRE(m.at(0)->source == "MACRO 3");
+    REQUIRE_FALSE(m.relink(0, "ENV 2", "layer1.pan"));    // 2 行目と同じ組
+    REQUIRE_FALSE(m.relink(1, "LFO 2", "lfo2.rate"));     // 自分を動かす
+    REQUIRE_FALSE(m.relink(5, "LFO 2", "layer1.vol"));    // ない行
+    REQUIRE(m.at(1)->source == "ENV 2");
+    REQUIRE(m.relink(1, "ENV 2", "layer1.pan"));          // 同じ値のままは変えてよい
+
+    m.removeAt(0);
+    REQUIRE(m.size() == 1);
+    REQUIRE(m.at(0)->target == "layer1.pan");
+    m.removeAt(3);
+    REQUIRE(m.size() == 1);
+    REQUIRE(m.at(1) == nullptr);
+}

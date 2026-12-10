@@ -3,6 +3,7 @@
 #include "gui/AbSlots.h"
 #include "gui/Chrome.h"
 #include "gui/MadizerLookAndFeel.h"
+#include "gui/ModPage.h"
 #include "gui/Modulation.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -46,7 +47,7 @@ private:
     madizer::gui::HeaderBar header { { "MAIN", "PRE", "MOD", "FX" } };
     madizer::gui::MainPage mainPage;
     madizer::gui::PrePage prePage { mainPage.getModel(), [this] { mainPage.refreshSelection(); } };
-    madizer::gui::PlaceholderPage modPage { "page-mod", "MOD", "Modulation matrix. Layout to be decided. Drag a source handle onto a knob to connect." };
+    madizer::gui::ModPage modPage { mainPage.getLfoPanel() };
     madizer::gui::PlaceholderPage fxPage { "page-fx", "FX", "Voice FX and master FX. Layout to be decided." };
     madizer::gui::BottomBar bottom { keyboardState };
     juce::TooltipWindow tooltips { this, 700 };

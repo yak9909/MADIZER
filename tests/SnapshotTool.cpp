@@ -44,6 +44,15 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
     write("page-0-dragging");
     hub.dragging = {};
 
+    // MOD ページ：上の接続の一覧と、LFO 1 を選んだ状態（10 §3.5.1）
+    hub.matrix.connect("VELOCITY", "layer1.vol", 0.25);
+    hub.matrix.find("MACRO 2", "lfo1.rate")->bypass = true;
+    editor.showPage(2);
+    if (auto* page = dynamic_cast<madizer::gui::ModPage*>(editor.findChildWithID("page-mod")))
+        page->getSources().select("LFO 1");
+    write("page-2-matrix");
+    editor.showPage(0);
+
     // ループを探す範囲を引いて、3 番目の候補を選んだ状態（D-067）
     std::function<juce::Component*(juce::Component&)> findWaveform = [&](juce::Component& c) -> juce::Component* {
         if (c.getComponentID() == "waveform")

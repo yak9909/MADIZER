@@ -1971,12 +1971,7 @@ void LfoPanel::load()
     rateSync->getSlider().setValue(l.division, juce::sendNotificationSync);
     fade->getSlider().setValue(l.fade, juce::sendNotificationSync);
     delay->getSlider().setValue(l.delay, juce::sendNotificationSync);
-    // 見本の形と同じなら、その名前を出す
-    int match = -1;
-    for (int k = 0; k < LfoShape::presetNames().size(); ++k)
-        if (LfoShape::preset(k) == l.shape)
-            match = k;
-    preset.setSelectedItemIndex(match, juce::dontSendNotification);
+    updatePresetName();   // 見本の形と同じなら、その名前を出す
     loading = false;
     store();
 }
@@ -2030,6 +2025,43 @@ void LfoPanel::loadState(const juce::var& state)
         }
     editor.setShape(lfos[(size_t) current].shape);
     load();
+    if (onStateLoaded)
+        onStateLoaded();
+}
+
+juce::Point<int> LfoPanel::gridOf(int index) const
+{
+    const auto& l = lfos[(size_t) juce::jlimit(0, count - 1, index)];
+    return { l.gridX, l.gridY };
+}
+
+int LfoPanel::presetOf(int index) const
+{
+    const auto& shape = lfos[(size_t) juce::jlimit(0, count - 1, index)].shape;
+    for (int k = 0; k < LfoShape::presetNames().size(); ++k)
+        if (LfoShape::preset(k) == shape)
+            return k;
+    return -1;
+}
+
+void LfoPanel::loadPreset(int index, int kind)
+{
+    shapeOf(index) = LfoShape::preset(kind);
+    shapeEdited(index);
+}
+
+void LfoPanel::shapeEdited(int index)
+{
+    if (index == current)
+    {
+        updatePresetName();
+        editor.setShape(lfos[(size_t) current].shape);   // 点の数が変わっていてもよいよう、つかみの状態も消す
+    }
+}
+
+void LfoPanel::updatePresetName()
+{
+    preset.setSelectedItemIndex(presetOf(current), juce::dontSendNotification);
 }
 
 void LfoPanel::resized()

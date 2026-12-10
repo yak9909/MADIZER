@@ -2048,3 +2048,239 @@ TEST_CASE("dragging the round handle of an ENV segment bends its curve, and A/B 
     sustain->getSlider().setValue(1.0, juce::sendNotificationSync);
     REQUIRE_FALSE(graph->curveHandle(1).has_value());
 }
+
+namespace
+{
+madizer::gui::ModPage& modPageOf(MadizerAudioProcessorEditor& editor)
+{
+    auto* page = dynamic_cast<madizer::gui::ModPage*>(findById(editor, "page-mod"));
+    REQUIRE(page != nullptr);
+    return *page;
+}
+
+madizer::gui::Segmented& firstSegmented(juce::Component& root)
+{
+    juce::Array<juce::Component*> all;
+    collectAll(root, all);
+    for (auto* c : all)
+        if (auto* s = dynamic_cast<madizer::gui::Segmented*>(c))
+            return *s;
+    FAIL("no Segmented");
+    throw std::runtime_error("unreachable");
+}
+} // namespace
+
+TEST_CASE("MOD page: SOURCES on the left, MATRIX and the large LFO on the right, in multiples of 8 (10 section 3.5.1)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.showPage(2);
+
+    const juce::StringArray ids { "mod-sources", "mod-matrix", "mod-lfo" };
+    juce::Array<juce::Rectangle<int>> rects;
+    auto& page = modPageOf(editor);
+    for (auto& id : ids)
+    {
+        auto* c = findById(page, id);
+        REQUIRE(c != nullptr);
+        const auto r = c->getBounds();
+        INFO(id << " " << r.toString());
+        REQUIRE(page.getLocalBounds().contains(r));
+        REQUIRE(r.getX() % 8 == 0);
+        REQUIRE(r.getY() % 8 == 0);
+        REQUIRE(r.getWidth() % 8 == 0);
+        REQUIRE(r.getHeight() % 8 == 0);
+        rects.add(r);
+    }
+    for (int i = 0; i < rects.size(); ++i)
+        for (int j = i + 1; j < rects.size(); ++j)
+            REQUIRE_FALSE(rects[i].intersects(rects[j]));
+    REQUIRE(rects[0].getWidth() == madizer::gui::layout::leftColumn);
+    REQUIRE(rects[2].getHeight() == madizer::gui::layout::lowerRow);
+
+    // すべてのソースの札が欄の中に収まり、重ならない
+    juce::Array<juce::Rectangle<int>> chips;
+    for (auto& s : madizer::gui::modcatalog::allSources())
+    {
+        auto* chip = page.getSources().chipFor(s);
+        REQUIRE(chip != nullptr);
+        INFO(s);
+        REQUIRE(page.getSources().getLocalBounds().reduced(madizer::gui::layout::pad).contains(chip->getBounds()));
+        for (auto& other : chips)
+            REQUIRE_FALSE(other.intersects(chip->getBounds()));
+        chips.add(chip->getBounds());
+    }
+
+    // MOD ページの取っ手は、MAIN・下段の取っ手と別の ID（ID で探すと MAIN・下段のものが見つかる）
+    auto* macroHandle = findById(editor, "mod-handle-macro1");
+    REQUIRE(macroHandle != nullptr);
+    REQUIRE_FALSE(page.isParentOf(macroHandle));
+    auto* lfoHandle = findById(editor, "mod-handle-lfo1");
+    REQUIRE(lfoHandle != nullptr);
+    REQUIRE_FALSE(page.isParentOf(lfoHandle));
+}
+
+TEST_CASE("the destination list of the MATRIX matches the knobs that can be modulated")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+
+    juce::StringArray catalog;
+    for (auto& g : madizer::gui::modcatalog::targetGroups())
+        for (auto& t : g.items)
+            catalog.add(t.id);
+
+    // レイヤー・ENV・LFO の番号を切り替えながら、つなげるつまみをすべて集める
+    juce::StringArray knobs;
+    const auto collect = [&] {
+        juce::Array<juce::Component*> all;
+        collectAll(editor, all);
+        for (auto* c : all)
+            if (auto* k = dynamic_cast<madizer::gui::Knob*>(c); k != nullptr && k->getModTarget().isNotEmpty())
+                knobs.addIfNotAlreadyThere(k->getModTarget());
+    };
+    auto* layers = dynamic_cast<madizer::gui::LayerList*>(findById(editor, "layers"));
+    REQUIRE(layers != nullptr);
+    for (int i = 0; i < 4; ++i)
+    {
+        layers->onSelect(i);
+        for (auto method : { 0, 1, 2, 3 })   // 再生方式ごとのつまみ（SPEED・SCAN・FRAME）
+        {
+            juce::Array<juce::Component*> all;
+            collectAll(*findById(editor, "layer"), all);
+            for (auto* c : all)
+                if (auto* box = dynamic_cast<juce::ComboBox*>(c))
+                    box->setSelectedItemIndex(method, juce::sendNotificationSync);
+            collect();
+        }
+    }
+    for (auto [panel, n] : { std::pair { "env", 4 }, { "lfo", 6 } })
+        for (int i = 0; i < n; ++i)
+        {
+            firstSegmented(*findById(editor, panel)).setSelected(i, true);
+            collect();
+        }
+
+    for (auto& k : knobs)
+    {
+        INFO(k);
+        REQUIRE(catalog.contains(k));
+    }
+    for (auto& t : catalog)
+    {
+        INFO(t);
+        REQUIRE(knobs.contains(t));
+    }
+}
+
+TEST_CASE("the MATRIX lists the connections and edits them (09 section 3.4)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& hub = editor.getModulationHub();
+    auto& page = modPageOf(editor);
+    auto& matrix = page.getMatrix();
+
+    // つまみに落とした接続が行になる
+    dropSource(*findKnob(editor, "layer1.shift"), "ENV 2");
+    dropSource(*findKnob(editor, "master.volume"), "LFO 1");
+    editor.showPage(2);
+    REQUIRE(matrix.numRows() == 2);
+    REQUIRE(matrix.rowAt(0)->source.getText() == "ENV 2");
+    REQUIRE(matrix.rowAt(0)->target.getText() == "LAYER 1 SHIFT");
+    REQUIRE(matrix.rowAt(1)->target.getText() == "MASTER VOL");
+
+    // 量・両側・バイパス
+    auto& row = *matrix.rowAt(0);
+    row.amount.onChange(-0.25);
+    REQUIRE(hub.matrix.at(0)->amount == Catch::Approx(-0.25));
+    row.mode.setSelected(1, true);
+    REQUIRE(hub.matrix.at(0)->bipolar);
+    row.power.setToggleState(false, juce::sendNotificationSync);
+    REQUIRE(hub.matrix.at(0)->bypass);
+
+    // つなぐ先を変える。自分を動かす組とほかの行と同じ組は断り、行は元に戻る
+    row.onRelink("ENV 2", "layer1.pan");
+    REQUIRE(hub.matrix.at(0)->target == "layer1.pan");
+    REQUIRE(row.target.getText() == "LAYER 1 PAN");
+    row.onRelink("LFO 1", "master.volume");
+    REQUIRE(hub.matrix.at(0)->source == "ENV 2");
+    REQUIRE(row.source.getText() == "ENV 2");
+    row.onRelink("ENV 2", "env2.attack");
+    REQUIRE(hub.matrix.at(0)->target == "layer1.pan");
+
+    // + ADD と落とした先のメニュー：つなぐ先を選ぶとつながる。つないである先は選べない
+    page.getSources().select("MACRO 4");
+    REQUIRE(matrix.pendingSource() == "MACRO 4");
+    int glideId = 0, id = 1;
+    for (auto& g : madizer::gui::modcatalog::targetGroups())
+        for (auto& t : g.items)
+        {
+            if (t.id == "glide")
+                glideId = id;
+            ++id;
+        }
+    REQUIRE(matrix.connectFromMenu("MACRO 4", glideId));
+    REQUIRE_FALSE(matrix.connectFromMenu("MACRO 4", glideId));
+    REQUIRE(matrix.numRows() == 3);
+    REQUIRE(hub.matrix.find("MACRO 4", "glide") != nullptr);
+    REQUIRE(matrix.isInterestedInDragSource({ juce::var("mod:VELOCITY"), nullptr, {} }));
+    REQUIRE_FALSE(matrix.isInterestedInDragSource({ juce::var("other"), nullptr, {} }));
+
+    // 消す：行の × のあと、通知で行が減る
+    matrix.rowAt(1)->onRemove();
+    matrix.sync();   // 本番では通知（非同期）で呼ばれる
+    REQUIRE(hub.matrix.size() == 2);
+    REQUIRE(matrix.numRows() == 2);
+    REQUIRE(matrix.rowAt(1)->source.getText() == "MACRO 4");
+
+    // A/B のあとも一覧が追いつく
+    editor.switchAb(1);
+    hub.matrix.clear();
+    hub.changed();
+    editor.switchAb(0);
+    REQUIRE(matrix.numRows() == 2);
+
+    // あとから作った行の部品もキー入力を受け取らない（D-016）
+    juce::Array<juce::Component*> all;
+    collectAll(page, all);
+    for (auto* c : all)
+    {
+        INFO(c->getComponentID() << " " << typeid(*c).name());
+        REQUIRE_FALSE(c->getWantsKeyboardFocus());
+    }
+}
+
+TEST_CASE("the large LFO on the MOD page edits the same shape as the LFO on MAIN")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& page = modPageOf(editor);
+    editor.showPage(2);
+    auto* mainLfo = dynamic_cast<madizer::gui::LfoPanel*>(findById(editor, "lfo"));
+    REQUIRE(mainLfo != nullptr);
+    auto& big = page.getLfo().getEditor();
+    REQUIRE(big.getWidth() > 400);
+
+    // LFO 3 を選んで、大きな表示で点を足す → MAIN の LFO 3 の形も変わる
+    page.getLfo().selectLfo(2);
+    const int before = mainLfo->shapeOf(2).numPoints();
+    big.mouseDoubleClick(mouseAt(big, { big.getWidth() / 3, big.getHeight() / 5 }, juce::ModifierKeys::leftButtonModifier));
+    REQUIRE(mainLfo->shapeOf(2).numPoints() == before + 1);
+    REQUIRE(mainLfo->presetOf(2) == -1);
+    REQUIRE(mainLfo->shapeOf(0).numPoints() == madizer::gui::LfoShape().numPoints());
+
+    // A/B：B で LFO 3 を直してから A に戻すと、MOD の表示も A の形
+    editor.switchAb(1);
+    mainLfo->loadPreset(2, madizer::gui::LfoShape::square);
+    page.refresh();
+    REQUIRE(mainLfo->presetOf(2) == madizer::gui::LfoShape::square);
+    editor.switchAb(0);
+    REQUIRE(mainLfo->shapeOf(2).numPoints() == before + 1);
+    big.mouseDoubleClick(mouseAt(big, { big.getWidth() * 2 / 3, big.getHeight() / 2 }, juce::ModifierKeys::leftButtonModifier));
+    REQUIRE(mainLfo->shapeOf(2).numPoints() == before + 2);
+}
