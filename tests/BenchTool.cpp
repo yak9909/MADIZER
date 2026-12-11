@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "TestSignals.h"
+#include "core/Analysis.h"
 #include "core/PitchTracking.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
@@ -217,6 +218,26 @@ TEST_CASE("measure pitch tracking", "[.][bench]")
                 madizer::trackPitch(method, x.data(), (int) x.size(), 44100.0, 0.005, 50.0, 1100.0);
             });
             std::cout << (method == madizer::PitchMethod::harvest ? "Harvest " : "YIN ") << seconds << " s: " << ms << " ms\n";
+        }
+    }
+}
+
+// 解析全体の速さ（ピッチ・音量・発音の頭・周期の位置・包絡）
+TEST_CASE("measure whole analysis", "[.][bench]")
+{
+    for (const double seconds : { 10.0, 60.0 })
+    {
+        const auto x = testsignals::sawtooth(220.0, seconds, 44100.0, 50.0, 5.0);
+        juce::AudioBuffer<float> buffer(1, (int) x.size());
+        buffer.copyFrom(0, 0, x.data(), (int) x.size());
+        for (const auto method : { madizer::PitchMethod::harvest, madizer::PitchMethod::yin })
+        {
+            madizer::AnalysisSettings settings;
+            settings.pitch = method;
+            madizer::AnalysisPtr result;
+            const auto ms = averageMs(1, [&] { result = madizer::analyse(buffer, 44100.0, settings); });
+            std::cout << "analyse (" << (method == madizer::PitchMethod::harvest ? "Harvest" : "YIN") << ") " << seconds
+                      << " s: " << ms << " ms, envelope " << result->envelopeDb.size() * sizeof(float) / 1048576.0 << " MB\n";
         }
     }
 }

@@ -1,0 +1,61 @@
+#pragma once
+
+#include "core/PitchTracking.h"
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace madizer
+{
+// 解析の設定（02、設計書 2026-12-11-phase2-analysis-design.md §3-4）。
+// 裏のスレッドでは、先に YIN で全部を解析して出し、そのあと Harvest でピッチを求め直す（refinePitch。設計書 §6）
+struct AnalysisSettings
+{
+    PitchMethod pitch = PitchMethod::yin;
+    double framePeriodSec = 0.005, f0Floor = 50.0, f0Ceil = 1100.0;
+};
+
+// 発音の頭の候補（02 §3.1）。強さは 0〜1（一番強いものが 1）。感度（04）は強さのしきい値として使う
+struct Onset
+{
+    int sample = 0;
+    float strength = 0.0f;
+};
+
+// 素材 1 つの解析データ（02 §3.1）。左右を混ぜたモノラルの音に対して計算する（D-084）。作ったあとは変えない
+struct Analysis
+{
+    double sampleRate = 44100.0, framePeriodSec = 0.005;
+    int numSamples = 0;
+    PitchMethod pitchMethod = PitchMethod::yin;   // F0 をどの方式で求めたか
+    std::vector<float> mono;          // 左右の平均
+    std::vector<float> f0;            // 刻みごとの F0（Hz。無声は 0）。刻み i の中心は i × framePeriodSec 秒
+    std::vector<float> loudnessDb;    // 刻みごとの RMS（dB。下限 −120）
+    std::vector<Onset> onsets;        // 位置の順
+    std::vector<int> pitchMarks;      // 周期の位置（サンプル位置の順）。有声の所だけ
+    int envelopeBins = 0;             // スペクトル包絡の点の数（0 なら包絡なし。素材が短すぎるとき）
+    std::vector<float> envelopeDb;    // 刻み × envelopeBins（dB）
+
+    int frameCount() const { return (int) f0.size(); }
+    int frameAt(int sample) const;    // サンプル位置に一番近い刻み（範囲に収める）
+    float f0At(int sample) const;
+    const float* envelopeFrame(int frame) const;   // 包絡がなければ nullptr
+};
+
+using AnalysisPtr = std::shared_ptr<const Analysis>;
+
+// 解析する。段の間で shouldStop を見て、止めたら nullptr
+AnalysisPtr analyse(const juce::AudioBuffer<float>& audio, double sampleRate, const AnalysisSettings& settings,
+                    const std::function<bool()>& shouldStop = {});
+
+// ピッチを method で求め直し、ピッチに頼る部分（周期の位置・包絡）を作り直した写しを返す。
+// 音量と発音の頭はそのまま使う。止めたら nullptr
+AnalysisPtr refinePitch(const Analysis& quick, PitchMethod method, const AnalysisSettings& settings,
+                        const std::function<bool()>& shouldStop = {});
+
+// 範囲 [from, to) の代表ピッチ（有声の刻みの F0 の中央値。Hz）。有声がなければ 0（02 §3.1）
+float representativePitch(const Analysis& a, int from, int to);
+} // namespace madizer

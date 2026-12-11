@@ -38,6 +38,8 @@ target_sources(MADIZER PRIVATE
     src/core/SamplerVoice.cpp
     src/core/Engine.cpp
     src/core/PitchTracking.cpp
+    src/core/Analysis.cpp
+    src/core/LoopCandidates.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
