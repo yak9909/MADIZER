@@ -44,6 +44,14 @@ inline const juce::StringArray waveNames { "Sample", "Sine", "Saw", "Square", "T
 // MACRO 1〜8（D-045、M5。0〜100 %）。ID は "macro1"〜"macro8"
 inline juce::String macroId(int index) { return "macro" + juce::String(index + 1); }
 
+// レイヤー（D-037、M6）。レイヤーごとのパラメータの ID：レイヤー 1 は上の ID のまま、2〜4 は "_2"〜"_4" を付ける
+inline constexpr int numLayers = 4;
+inline juce::String layerId(const char* base, int layer) { return layer == 0 ? juce::String(base) : juce::String(base) + "_" + juce::String(layer + 1); }
+inline juce::String layerOnId(int layer) { return "layeron" + juce::String(layer + 1); }   // オンオフ。レイヤー 1 だけ初期でオン
+// レイヤーごとに持つパラメータ（この順に ID を作る）
+inline const std::array<const char*, 17> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
+                                                        playback, speed, formantKeep, formantShift, wave, frame, scan };
+
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V
 

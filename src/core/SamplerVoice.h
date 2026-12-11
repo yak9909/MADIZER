@@ -64,6 +64,8 @@ public:
     bool isActive() const { return active; }
     bool isReleasing() const { return adsr.stage() == Adsr::Stage::Release; }
     int note() const { return midiNote; }
+    void setLayer(int index) { layerIndex = index; }   // どのレイヤーのボイスか（M6。鳴らし始めにエンジンが決める）
+    int layer() const { return layerIndex; }
     int pitchNote() const { return pitchNoteNumber; }
     const RegionSpec& region() const { return spec; }
     double materialSampleRate() const { return material != nullptr ? material->sampleRate : hostRate; }
@@ -164,6 +166,7 @@ private:
     std::uint64_t startOrder = 0;
     bool active = false;
     ModState mod;
+    int layerIndex = 0;
     std::array<Adsr, 3> modEnvs;
 };
 } // namespace madizer

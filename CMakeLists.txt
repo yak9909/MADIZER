@@ -107,6 +107,7 @@ add_executable(madizer_tests
     tests/SampleModelTests.cpp
     tests/ModulationTests.cpp
     tests/EngineModulationTests.cpp
+    tests/LayerTests.cpp
     tests/LfoShapeTests.cpp
     tests/PreChainTests.cpp
     tests/PreLinksTests.cpp

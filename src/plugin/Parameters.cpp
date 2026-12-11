@@ -4,7 +4,7 @@ namespace madizer::params
 {
 namespace
 {
-std::unique_ptr<juce::AudioParameterFloat> number(const char* id, const char* name, float min, float max, float step,
+std::unique_ptr<juce::AudioParameterFloat> number(const juce::String& id, const juce::String& name, float min, float max, float step,
                                                   float initial, const char* unit = "")
 {
     return std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { id, 1 }, name,
@@ -19,6 +19,30 @@ std::unique_ptr<juce::AudioParameterFloat> time(const char* id, const char* name
     range.setSkewForCentre(500.0f);
     return std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { id, 1 }, name, range, initial,
                                                        juce::AudioParameterFloatAttributes().withLabel("ms"));
+}
+
+// レイヤー 2〜4 のパラメータ（M6）。範囲と初期値はレイヤー 1 と同じ。名前は "L2 OCT" など
+void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int layer)
+{
+    const auto id = [layer](const char* base) { return layerId(base, layer); };
+    const auto name = [layer](const char* n) { return "L" + juce::String(layer + 1) + " " + n; };
+    layout.add(number(id(oct), name("OCT"), -4.0f, 4.0f, 1.0f, 0.0f));
+    layout.add(number(id(sem), name("SEM"), -12.0f, 12.0f, 1.0f, 0.0f));
+    layout.add(number(id(fin), name("FIN"), -100.0f, 100.0f, 1.0f, 0.0f, "ct"));
+    layout.add(number(id(crs), name("CRS"), -48.0f, 48.0f, 1.0f, 0.0f));
+    layout.add(number(id(vol), name("VOL"), -60.0f, 6.0f, 0.1f, 0.0f, "dB"));
+    layout.add(number(id(pan), name("PAN"), -100.0f, 100.0f, 1.0f, 0.0f));
+    layout.add(number(id(unison), name("UNISON"), 1.0f, 16.0f, 1.0f, 1.0f));
+    layout.add(number(id(detune), name("DETUNE"), 0.0f, 100.0f, 0.0f, 20.0f, "%"));
+    layout.add(number(id(spread), name("SPREAD"), 0.0f, 100.0f, 0.0f, 50.0f, "%"));
+    layout.add(number(id(randomStart), name("RANDOM START"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { id(playback), 1 }, name("PLAYBACK"), playbackNames, 0));
+    layout.add(number(id(speed), name("SPEED"), 0.0f, 400.0f, 0.0f, 100.0f, "%"));
+    layout.add(number(id(formantKeep), name("FORMANT KEEP"), 0.0f, 100.0f, 0.0f, 100.0f, "%"));
+    layout.add(number(id(formantShift), name("FORMANT SHIFT"), -24.0f, 24.0f, 0.0f, 0.0f, "st"));
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { id(wave), 1 }, name("WAVE"), waveNames, 0));
+    layout.add(number(id(frame), name("FRAME"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
+    layout.add(number(id(scan), name("SCAN"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
 }
 } // namespace
 
@@ -60,6 +84,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { macroId(i), 1 }, "MACRO " + juce::String(i + 1),
                                                                juce::NormalisableRange<float>(0.0f, 100.0f), 0.0f,
                                                                juce::AudioParameterFloatAttributes().withLabel("%")));
+    for (int l = 1; l < numLayers; ++l)
+        addLayerParams(layout, l);
+    for (int l = 0; l < numLayers; ++l)   // オンオフ：レイヤー 1 だけ初期でオン
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { layerOnId(l), 1 }, "LAYER " + juce::String(l + 1) + " ON", l == 0));
     return layout;
 }
 } // namespace madizer::params

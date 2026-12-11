@@ -132,7 +132,7 @@ TEST_CASE("MATRIX links and macros reach the engine (M5)", "[binding]")
     matrix.find("LFO 2", "layer1.pan")->bipolar = true;
     matrix.connect("ENV 2", "layer1.fin");
     matrix.find("ENV 2", "layer1.fin")->bypass = true;   // バイパスの行は送らない
-    matrix.connect("LFO 1", "layer2.vol");               // レイヤー 2 は M6 まで送らない
+    matrix.connect("LFO 1", "glide");                    // ポルタメントがまだないので送らない
     editor.pushModMap();
     const auto map = processor.getModMap();
     REQUIRE(map != nullptr);

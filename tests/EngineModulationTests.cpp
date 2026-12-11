@@ -309,10 +309,8 @@ TEST_CASE("every source and target of the MOD page is known to the engine or lis
 {
     for (const auto& name : gui::modcatalog::allSources())
         REQUIRE(modSourceFromName(name).has_value());
-    // まだエンジンで動かさないつなぐ先（M6 のレイヤー 2〜4、ポルタメントがまだない GLIDE）。打ち間違いを拾うため、ここに書いたもの以外は対応が要る
-    const auto pending = [](const juce::String& id) {
-        return id.startsWith("layer2.") || id.startsWith("layer3.") || id.startsWith("layer4.") || id == "glide";
-    };
+    // まだエンジンで動かさないつなぐ先（ポルタメントがまだない GLIDE）。打ち間違いを拾うため、ここに書いたもの以外は対応が要る
+    const auto pending = [](const juce::String& id) { return id == "glide"; };
     int known = 0;
     for (const auto& group : gui::modcatalog::targetGroups())
         for (const auto& item : group.items)

@@ -72,11 +72,16 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         if (!owner.isAnalysing() && owner.getAnalysis() == nullptr)
             owner.requestAnalysis();
     };
-    owner.onMaterialChanged = [this] {
+    // 画面はまだレイヤー 1 だけを出す（M6b でレイヤーを選べるようにする）
+    owner.onMaterialChanged = [this](int layer) {
+        if (layer != 0)
+            return;
         showMaterial();
         updateAnalysisViews();
     };
-    owner.onAnalysisChanged = [this] {
+    owner.onAnalysisChanged = [this](int layer) {
+        if (layer != 0)
+            return;
         showMaterial();   // 見出しの ANALYZING・代表ピッチ
         updateAnalysisViews();
         // 画面から読み込んだ（切り直した）素材は、最初の解析が届いたら今の分け方で分け直す（見本の区切りを残さない）。

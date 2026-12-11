@@ -24,13 +24,14 @@ void Engine::prepare(double hostSampleRate, int)
     masterGain.setCurrentAndTargetValue(masterGain.getTargetValue());
 }
 
-void Engine::setMaterial(MaterialPtr material)
+void Engine::setMaterial(MaterialPtr material, int layer)
 {
-    currentMaterial.store(std::move(material));
+    at(layer).material.store(std::move(material));
 }
 
-void Engine::startPreview(juce::int64 from, juce::int64 to)
+void Engine::startPreview(juce::int64 from, juce::int64 to, int layer)
 {
+    previewLayer = juce::jlimit(0, numLayers - 1, layer);
     previewFrom = from;
     previewTo = to;
     ++previewRequest;
@@ -45,7 +46,7 @@ void Engine::renderPreview(juce::AudioBuffer<float>& out)
     if (const int request = previewRequest.load(); request != previewSeen)
     {
         previewSeen = request;
-        previewMaterial = currentMaterial.load();
+        previewMaterial = at(previewLayer.load()).material.load();
         previewPosition = (double) previewFrom.load();
         previewEnd = previewTo.load();
     }
@@ -92,8 +93,11 @@ int Engine::activeVoiceCount() const
 void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi)
 {
     out.clear();
-    blockMap = regionMap.load();
-    blockAnalysis = analysisPtr.load();
+    for (auto& l : layers)
+    {
+        l.blockMap = l.regionMap.load();
+        l.blockAnalysis = l.analysis.load();
+    }
     blockModMap = modMap.load();
     // つなぎが使うソース（使わない ENV 2〜4 は進めない、解析は読まない）
     usedSources.fill(false);
@@ -121,13 +125,13 @@ void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi
     const int total = out.getNumSamples();
     for (const auto meta : midi)
     {
-        const int at = juce::jlimit(0, total, meta.samplePosition);
-        if (at > position)
+        const int when = juce::jlimit(0, total, meta.samplePosition);
+        if (when > position)
         {
-            render(out, position, at - position);
-            position = at;
+            render(out, position, when - position);
+            position = when;
         }
-        eventTime = blockTime + at;
+        eventTime = blockTime + when;
         handle(meta.getMessage());
     }
     if (position < total)
@@ -276,22 +280,25 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     std::array<float, modTargetCount> offsets {};
     if (blockModMap != nullptr && !blockModMap->links.empty())
         offsets = modOffsets(*blockModMap, voiceSources(v));
-    const auto at = [&offsets](ModTarget t) { return offsets[(size_t) t]; };
+    const int layer = v.layer();
+    const auto& l = at(layer);
+    // つなぐ先は、ボイスのレイヤーのつまみ（M6）
+    const auto knob = [&offsets, layer](ModTarget t) { return offsets[(size_t) layerTarget(layer, t)]; };
     const auto& map = blockModMap != nullptr ? *blockModMap : emptyModMap;
     auto& state = v.modState();
 
     // 高さ（FIN・CRS、ユニゾンの DET：位置 × ±50 セント）
-    PitchSettings p = pitch;
-    p.fineCents = modulatedValue(ModTarget::fin, pitch.fineCents, at(ModTarget::fin));
-    p.coarseSemitones = modulatedValue(ModTarget::crs, pitch.coarseSemitones, at(ModTarget::crs));
-    const float detune = modulatedValue(ModTarget::detune, unison.detune * 100.0f, at(ModTarget::detune)) / 100.0f;
+    PitchSettings p = l.pitch;
+    p.fineCents = modulatedValue(ModTarget::fin, l.pitch.fineCents, knob(ModTarget::fin));
+    p.coarseSemitones = modulatedValue(ModTarget::crs, l.pitch.coarseSemitones, knob(ModTarget::crs));
+    const float detune = modulatedValue(ModTarget::detune, l.unison.detune * 100.0f, knob(ModTarget::detune)) / 100.0f;
     v.setRatio(playbackRatio(computeSemitoneOffset(p, v.pitchNote(), pitchBend) + v.region().tuneSemitones
                                  + state.unisonPosition * detune * 0.5f,
                              v.materialSampleRate(), hostRate));
     // 音量・PAN（スライスの VOL・PAN は全体のつまみに足す。04 §3.1）、ユニゾンの SPREAD：位置 × 左右いっぱい
-    const float spread = modulatedValue(ModTarget::spread, unison.spread * 100.0f, at(ModTarget::spread)) / 100.0f;
-    LayerMix mix { modulatedValue(ModTarget::vol, layerMix.volumeDb, at(ModTarget::vol)),
-                   modulatedValue(ModTarget::pan, layerMix.pan, at(ModTarget::pan)) + state.unisonPosition * spread * 100.0f };
+    const float spread = modulatedValue(ModTarget::spread, l.unison.spread * 100.0f, knob(ModTarget::spread)) / 100.0f;
+    LayerMix mix { modulatedValue(ModTarget::vol, l.mix.volumeDb, knob(ModTarget::vol)),
+                   modulatedValue(ModTarget::pan, l.mix.pan, knob(ModTarget::pan)) + state.unisonPosition * spread * 100.0f };
     applyMix(v, v.region(), mix);
     // ENV 1 の時間（鳴らしているセットのもの）と ENV 2〜4
     v.setEnvelope(modulatedEnvelope(envelopeFor(v.region()), 0, offsets));
@@ -303,16 +310,16 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     for (int i = 0; i < (int) map.lfos.size(); ++i)
     {
         const auto& lfo = map.lfos[(size_t) i];
-        state.lfoHz[(size_t) i] = modulatedLfoHz(lfo, at(lfoTarget(i, 0)), tempo);
-        state.lfoFadeMs[(size_t) i] = modulatedValue(lfoTarget(i, 1), lfo.fadeMs, at(lfoTarget(i, 1)));
-        state.lfoDelayMs[(size_t) i] = modulatedValue(lfoTarget(i, 2), lfo.delayMs, at(lfoTarget(i, 2)));
+        state.lfoHz[(size_t) i] = modulatedLfoHz(lfo, offsets[(size_t) lfoTarget(i, 0)], tempo);
+        state.lfoFadeMs[(size_t) i] = modulatedValue(lfoTarget(i, 1), lfo.fadeMs, offsets[(size_t) lfoTarget(i, 1)]);
+        state.lfoDelayMs[(size_t) i] = modulatedValue(lfoTarget(i, 2), lfo.delayMs, offsets[(size_t) lfoTarget(i, 2)]);
     }
     // 再生のしかた（SPEED・KEEP・SHIFT・FRAME。パラメータは %、ボイスは 0〜1 の倍率）
-    PlaybackSettings s = playback;
-    s.speed = modulatedValue(ModTarget::speed, playback.speed * 100.0f, at(ModTarget::speed)) / 100.0f;
-    s.formantKeep = modulatedValue(ModTarget::keep, playback.formantKeep * 100.0f, at(ModTarget::keep)) / 100.0f;
-    s.formantShift = modulatedValue(ModTarget::shift, playback.formantShift, at(ModTarget::shift));
-    s.frame = modulatedValue(ModTarget::frame, playback.frame * 100.0f, at(ModTarget::frame)) / 100.0f;
+    PlaybackSettings s = l.playback;
+    s.speed = modulatedValue(ModTarget::speed, l.playback.speed * 100.0f, knob(ModTarget::speed)) / 100.0f;
+    s.formantKeep = modulatedValue(ModTarget::keep, l.playback.formantKeep * 100.0f, knob(ModTarget::keep)) / 100.0f;
+    s.formantShift = modulatedValue(ModTarget::shift, l.playback.formantShift, knob(ModTarget::shift));
+    s.frame = modulatedValue(ModTarget::frame, l.playback.frame * 100.0f, knob(ModTarget::frame)) / 100.0f;
     v.setPlayback(s);
     return offsets;
 }
@@ -326,9 +333,11 @@ void Engine::applyMix(SamplerVoice& v, const RegionSpec& r, LayerMix mix) const
     v.setGain(left, right);
 }
 
+// ENV 1 のセット B は全レイヤーで共通（今はレイヤー 1 のリージョンの並びが持つ。M6b で全体の場所へ移す）
 const AdsrSettings& Engine::envelopeFor(const RegionSpec& r) const
 {
-    return r.envSet == 1 && blockMap != nullptr ? blockMap->envB : adsr;
+    const auto& map = layers[0].blockMap;
+    return r.envSet == 1 && map != nullptr ? map->envB : adsr;
 }
 
 // 高さはボイスが鳴らしている素材のサンプルレートで決まる（途中で素材を差し替えても、鳴っているボイスは古い素材のまま）。
@@ -363,49 +372,67 @@ RegionSpec toKeyPitch(RegionSpec region, float extraTune)
 }
 } // namespace
 
+// オンのレイヤーがそれぞれ鳴らす（M6）。順番のモードは、M6c まではレイヤー 1 のステップ列だけで鳴らす
 void Engine::noteOn(int note, float velocity)
 {
-    auto material = currentMaterial.load();
+    noteRandom = random.nextFloat();   // ソース RANDOM（ノートごと。全レイヤー・ユニゾンのボイスで同じ）
+    const auto& first = layers[0].blockMap;
+    if (first != nullptr && first->mode == PlayMode::sequence && ! first->regions.empty())
+    {
+        sequenceNoteOn(note, velocity);
+        return;
+    }
+    for (int l = 0; l < numLayers; ++l)
+        if (layers[(size_t) l].enabled)
+            noteOnLayer(l, note, velocity);
+}
+
+void Engine::noteOnLayer(int layer, int note, float velocity)
+{
+    const auto& l = at(layer);
+    auto material = l.material.load();
     if (material == nullptr || material->audio.getNumSamples() == 0)
     {
         // 素材がなくても、内蔵波形の波形テーブルは鳴らせる（無音の 1 サンプルの素材を代わりに渡す）
-        if (playback.method != PlaybackMethod::wavetable || playback.wave <= 0 || wavetables[(size_t) waveSlot()].load() == nullptr)
+        if (l.playback.method != PlaybackMethod::wavetable || l.playback.wave <= 0 || wavetableFor(l) == nullptr)
             return;
-        startVoice(note, velocity, silentMaterial, RegionSpec {}, note);
+        startVoice(layer, note, velocity, silentMaterial, RegionSpec {}, note);
         return;
     }
     // 並びがなければ素材全体
-    if (blockMap == nullptr || blockMap->regions.empty())
+    const auto& map = l.blockMap;
+    if (map == nullptr || map->regions.empty())
     {
-        startVoice(note, velocity, material, RegionSpec {}, note);
+        startVoice(layer, note, velocity, material, RegionSpec {}, note);
         return;
     }
-    switch (blockMap->mode)
+    switch (map->mode)
     {
         case PlayMode::keyMap:
+        case PlayMode::sequence:   // レイヤー 2〜4 は M6c まで、順番のときもキー割り当てで鳴らす
         {
             // 分けたときはキーが合うものだけ（なければ鳴らさない）。スライスは元の高さ（Slicex と同じ）
-            const auto* found = blockMap->find(note);
-            if (found != nullptr)
-                startVoice(note, velocity, material, *found, blockMap->sliced ? pitch.rootNote : note);
+            if (const auto* found = map->find(note))
+                startVoice(layer, note, velocity, material, *found, map->sliced ? l.pitch.rootNote : note);
             return;
         }
         case PlayMode::nearestPitch:
         {
             // 一番近い高さのスライスを、押したキーの高さで鳴らす（D-055。TUNE は判断に含め、鳴らす高さはキーに合わせる）
-            if (const auto* found = blockMap->nearest(note))
-                startVoice(note, velocity, material, toKeyPitch(*found, 0.0f), note);
+            if (const auto* found = map->nearest(note))
+                startVoice(layer, note, velocity, material, toKeyPitch(*found, 0.0f), note);
             return;
         }
-        case PlayMode::sequence: sequenceNoteOn(note, velocity, material); return;
     }
 }
 
 // 順番（04 §3.4）。C0〜B0 は位置を 1〜12 にするキースイッチ（音は鳴らさない）。
-// 30 ms 以内に押したノートは同じステップを鳴らす（和音の「同じステップ」。D-032）。最後のステップのあとは先頭へ
-void Engine::sequenceNoteOn(int note, float velocity, const MaterialPtr& material)
+// 30 ms 以内に押したノートは同じステップを鳴らす（和音の「同じステップ」。D-032）。最後のステップのあとは先頭へ。
+// M6c まではレイヤー 1 のステップ列とスライスだけ（レイヤー 1 がオフなら鳴らさない）
+void Engine::sequenceNoteOn(int note, float velocity)
 {
-    const auto& steps = blockMap->steps;
+    const auto& map = *layers[0].blockMap;
+    const auto& steps = map.steps;
     if (note >= keySwitchLow && note <= keySwitchHigh)
     {
         if (note - keySwitchLow < (int) steps.size())
@@ -423,23 +450,25 @@ void Engine::sequenceNoteOn(int note, float velocity, const MaterialPtr& materia
     }
     lastStep = step;
     lastStepTime = eventTime;
+    auto material = layers[0].material.load();
+    if (! layers[0].enabled || material == nullptr || material->audio.getNumSamples() == 0)
+        return;
     for (const int slice : steps[(size_t) step])
-        if (slice >= 0 && slice < (int) blockMap->regions.size())   // 数を超えた番号は鳴らさない（D-035）
+        if (slice >= 0 && slice < (int) map.regions.size())   // 数を超えた番号は鳴らさない（D-035）
         {
-            const auto& r = blockMap->regions[(size_t) slice];
-            startVoice(note, velocity, material, toKeyPitch(r, r.tuneSemitones), note);
+            const auto& r = map.regions[(size_t) slice];
+            startVoice(0, note, velocity, material, toKeyPitch(r, r.tuneSemitones), note);
         }
 }
 
 // ユニゾン（M3）：音量はリージョンの写しに入れる。ずれ（DET・SPREAD・RAND）はボイスの位置と乱数として持ち、
 // 変調した値を modulateVoice と鳴らし始め（RAND）で掛ける（M5）
-void Engine::startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
+void Engine::startVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
 {
-    const int count = juce::jlimit(1, 16, unison.voices);
-    noteRandom = random.nextFloat();   // ソース RANDOM（ノートごと）
+    const int count = juce::jlimit(1, 16, at(layer).unison.voices);
     if (count == 1)
     {
-        startOneVoice(note, velocity, material, region, pitchNote, 0.0f, 0.0f);
+        startOneVoice(layer, note, velocity, material, region, pitchNote, 0.0f, 0.0f);
         return;
     }
     const float gainDb = -10.0f * std::log10((float) count);   // 1/√count
@@ -448,11 +477,11 @@ void Engine::startVoice(int note, float velocity, MaterialPtr material, const Re
         const float position = 2.0f * (float) k / (float) (count - 1) - 1.0f;   // −1〜1
         RegionSpec r = region;
         r.volumeDb += gainDb;
-        startOneVoice(note, velocity, material, r, pitchNote, position, random.nextFloat());
+        startOneVoice(layer, note, velocity, material, r, pitchNote, position, random.nextFloat());
     }
 }
 
-void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
+void Engine::startOneVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
                            float unisonPosition, float startDraw)
 {
     SamplerVoice* target = nullptr;
@@ -465,7 +494,7 @@ void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const
             }
     if (target == nullptr)
     {
-        // 上限に達していたら一番古いボイスを奪う（05 §3.4）
+        // 上限に達していたら一番古いボイスを奪う（05 §3.4。上限は全レイヤーの合計）
         for (auto& v : voices)
             if (v.isActive() && (target == nullptr || v.order() < target->order()))
                 target = &v;
@@ -473,13 +502,16 @@ void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const
             return;
         target->kill();
     }
-    const double ratio = playbackRatio(computeSemitoneOffset(pitch, pitchNote, pitchBend) + region.tuneSemitones,
+    const auto& l = at(layer);
+    PitchSettings p = l.pitch;
+    const double ratio = playbackRatio(computeSemitoneOffset(p, pitchNote, pitchBend) + region.tuneSemitones,
                                        material->sampleRate, hostRate);
-    applyMix(*target, region, layerMix);   // 鳴らし始めから、このリージョンの VOL・PAN で（noteOn が今の値を目標の値にそろえる）
-    target->setPlayback(playback);
-    target->setAnalysis(blockAnalysis);   // 古い解析の参照はプロセッサも持っているので、ここで解放は起きない
-    target->setWavetable(wavetables[(size_t) waveSlot()].load());   // 同じく、古い波形テーブルはプロセッサが預かる
-    target->setStretch(blockMap);   // 古い並びもプロセッサが預かる
+    target->setLayer(layer);
+    applyMix(*target, region, l.mix);   // 鳴らし始めから、このリージョンの VOL・PAN で（noteOn が今の値を目標の値にそろえる）
+    target->setPlayback(l.playback);
+    target->setAnalysis(l.blockAnalysis);   // 古い解析の参照はプロセッサも持っているので、ここで解放は起きない
+    target->setWavetable(wavetableFor(l));  // 同じく、古い波形テーブルはプロセッサが預かる
+    target->setStretch(l.blockMap);         // 古い並びもプロセッサが預かる
     target->noteOn(note, velocity, std::move(material), ratio, envelopeFor(region), nextOrder++, region, pitchNote);
     // モジュレーション（M5）：LFO は最初から、時間は 0 から。乱数はノートごと（ユニゾンのボイスで同じ）
     const auto& map = blockModMap != nullptr ? *blockModMap : emptyModMap;
@@ -499,14 +531,14 @@ void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const
     const auto offsets = modulateVoice(*target);
     target->snapGain();
     // 鳴らし始めの位置：開始位置のばらつき（RAND。最大 50 ms 後ろへ）と、再合成の SCAN（リージョンの中の割合。0 なら開始位置）
-    const auto at = [&offsets](ModTarget t) { return offsets[(size_t) t]; };
-    const float rand = modulatedValue(ModTarget::rand, unison.randomStart * 100.0f, at(ModTarget::rand)) / 100.0f;
-    const float scan = modulatedValue(ModTarget::scan, playback.scan * 100.0f, at(ModTarget::scan)) / 100.0f;
+    const auto knob = [&offsets, layer](ModTarget t) { return offsets[(size_t) layerTarget(layer, t)]; };
+    const float rand = modulatedValue(ModTarget::rand, l.unison.randomStart * 100.0f, knob(ModTarget::rand)) / 100.0f;
+    const float scan = modulatedValue(ModTarget::scan, l.playback.scan * 100.0f, knob(ModTarget::scan)) / 100.0f;
     const double from = target->regionStartPosition(), to = target->regionEndPosition();
     double startAt = juce::jmax(from, (double) region.playStart) + startDraw * rand * 0.05 * target->materialSampleRate();
-    if (playback.method == PlaybackMethod::resynth && scan > 0.0f)
+    if (l.playback.method == PlaybackMethod::resynth && scan > 0.0f)
         startAt = from + scan * (to - from);
-    if (startDraw > 0.0f || at(ModTarget::scan) != 0.0f)
+    if (startDraw > 0.0f || knob(ModTarget::scan) != 0.0f)
         target->moveStart(startAt);
 }
 

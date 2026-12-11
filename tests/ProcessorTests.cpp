@@ -238,7 +238,11 @@ TEST_CASE("parameter layout matches the plan", "[processor]")
                       params::unison, params::detune, params::spread, params::randomStart })
         REQUIRE(p.getState().getParameter(id) != nullptr);
     // 段階 1 の 17 ＋ ユニゾンの 4（M3）＋ 再生方式・フォルマント・波形テーブル・再合成の 7（M4）＋ MACRO の 8（M5）
-    REQUIRE(p.getParameters().size() == 36);
+    // ＋ レイヤー 2〜4 の 17 × 3 とオンオフの 4（M6）
+    REQUIRE(p.getParameters().size() == 36 + 17 * 3 + 4);
+    REQUIRE(paramValue(p, params::layerOnId(0).toRawUTF8()) == 1.0f);
+    REQUIRE(paramValue(p, params::layerOnId(1).toRawUTF8()) == 0.0f);
+    REQUIRE(paramValue(p, params::layerId(params::speed, 3).toRawUTF8()) == 100.0f);
     for (int i = 0; i < 8; ++i)
         REQUIRE(paramValue(p, params::macroId(i).toRawUTF8()) == 0.0f);
     REQUIRE(paramValue(p, params::unison) == 1.0f);
@@ -326,7 +330,7 @@ TEST_CASE("analysis arrives after loading, first quick then refined", "[processo
     auto file = sineWav(220.0);
     MadizerAudioProcessor p;
     int changes = 0;
-    p.onAnalysisChanged = [&] { ++changes; };
+    p.onAnalysisChanged = [&](int) { ++changes; };
     REQUIRE(p.loadMaterialFile(file));
     REQUIRE(p.isAnalysing());
     REQUIRE(p.getAnalysis() == nullptr);

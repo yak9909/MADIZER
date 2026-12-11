@@ -17,9 +17,11 @@ const juce::StringArray& targetIds()
 {
     // ModTarget の順
     static const juce::StringArray ids = [] {
-        juce::StringArray out { "layer1.fin", "layer1.crs", "layer1.vol", "layer1.pan", "layer1.keep", "layer1.shift",
-                                "layer1.speed", "layer1.frame", "master.volume", "layer1.scan", "layer1.detune",
-                                "layer1.spread", "layer1.rand" };
+        juce::StringArray out;
+        for (int l = 1; l <= 4; ++l)
+            for (auto* knob : { "fin", "crs", "vol", "pan", "keep", "shift", "speed", "frame", "scan", "detune", "spread", "rand" })
+                out.add("layer" + juce::String(l) + "." + knob);
+        out.add("master.volume");
         for (int e = 1; e <= 4; ++e)
             for (auto* stage : { "attack", "decay", "sustain", "release" })
                 out.add("env" + juce::String(e) + "." + stage);
@@ -81,6 +83,8 @@ std::optional<ModTarget> modTargetFromName(const juce::String& id)
 
 juce::NormalisableRange<float> modTargetRange(ModTarget t)
 {
+    if ((int) t <= (int) ModTarget::layerLast)   // レイヤー 2〜4 はレイヤー 1 と同じ範囲
+        t = (ModTarget) ((int) t % layerKnobCount);
     switch (t)
     {
         case ModTarget::fin:    return { -100.0f, 100.0f };

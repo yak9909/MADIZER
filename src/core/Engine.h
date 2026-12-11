@@ -28,35 +28,47 @@ struct UnisonSettings
 // 等パワーの PAN（中央で左右とも 1 倍）と音量から、左右の倍率を決める
 std::pair<float, float> layerGains(const LayerMix& mix);
 
-// MIDI → ボイスの割り当て → 出力（05 §3.4）。ポリだけ（ボイスモードは段階 3 以降）
+// MIDI → ボイスの割り当て → 出力（05 §3.4）。ポリだけ（ボイスモードは段階 3 以降）。
+// レイヤーを 4 つ持つ（D-037、M6）。レイヤーごとに素材・解析・波形テーブル（素材から作ったもの）・リージョンの並び・設定を持ち、
+// オンのレイヤーがそれぞれ鳴る。layer を省いた呼び出しはレイヤー 1（番号 0）
 class Engine
 {
 public:
     static constexpr int kMaxVoices = 64;
+    static constexpr int numLayers = 4;
+    Engine() { layers[0].enabled = true; }
 
     void prepare(double hostSampleRate, int maxBlockSize);
-    void setMaterial(MaterialPtr material);   // メッセージスレッドから
-    MaterialPtr getMaterial() const { return currentMaterial.load(); }
+    void setMaterial(MaterialPtr material, int layer = 0);   // メッセージスレッドから
+    MaterialPtr getMaterial(int layer = 0) const { return at(layer).material.load(); }
     // 鳴らすリージョンの並び（メッセージスレッドから。次に鳴らし始めるノートから使う。nullptr なら素材全体）
-    void setRegionMap(RegionMapPtr map) { regionMap.store(std::move(map)); }
-    RegionMapPtr getRegionMap() const { return regionMap.load(); }
-    // 切り取り窓の試聴（メッセージスレッドから）：今の素材の元の音声の [from, to) を、元の高さで 1 回鳴らす
-    void startPreview(juce::int64 from, juce::int64 to);
+    void setRegionMap(RegionMapPtr map, int layer = 0) { at(layer).regionMap.store(std::move(map)); }
+    RegionMapPtr getRegionMap(int layer = 0) const { return at(layer).regionMap.load(); }
+    // 切り取り窓の試聴（メッセージスレッドから）：レイヤーの素材の元の音声の [from, to) を、元の高さで 1 回鳴らす
+    void startPreview(juce::int64 from, juce::int64 to, int layer = 0);
     void stopPreview() { previewOn = false; }
     bool isPreviewing() const { return previewOn; }
 
     // 以下はオーディオスレッドから（processBlock の先頭）
-    void setPitchSettings(const PitchSettings& s) { pitch = s; }
-    void setAdsrSettings(const AdsrSettings& s) { adsr = s; }
+    void setPitchSettings(const PitchSettings& s, int layer = 0) { at(layer).pitch = s; }
+    void setAdsrSettings(const AdsrSettings& s) { adsr = s; }   // ENV 1 のセット A（全レイヤーで共通）
     void setMaxVoices(int n);
-    void setLayerMix(const LayerMix& mix) { layerMix = mix; }
-    void setUnison(const UnisonSettings& u) { unison = u; }
-    void setPlayback(const PlaybackSettings& p) { playback = p; }
-    // 今の素材の解析（メッセージスレッドから。PSOLA などが使う。素材を替えるときは先に nullptr にする）
-    void setAnalysis(AnalysisPtr a) { analysisPtr.store(std::move(a)); }
-    // 波形テーブル（メッセージスレッドから）。slot 0 は素材から作ったもの、1〜5 は内蔵波形（Wavetable.h）
+    void setLayerMix(const LayerMix& mix, int layer = 0) { at(layer).mix = mix; }
+    void setUnison(const UnisonSettings& u, int layer = 0) { at(layer).unison = u; }
+    void setPlayback(const PlaybackSettings& p, int layer = 0) { at(layer).playback = p; }
+    void setLayerEnabled(int layer, bool on) { at(layer).enabled = on; }   // 初期はレイヤー 1 だけオン
+    // 素材の解析（メッセージスレッドから。PSOLA などが使う。素材を替えるときは先に nullptr にする）
+    void setAnalysis(AnalysisPtr a, int layer = 0) { at(layer).analysis.store(std::move(a)); }
+    // 波形テーブル（メッセージスレッドから）。slot 0 はレイヤー 1 の素材から作ったもの（setMaterialWavetable と同じ）、1〜5 は内蔵波形（Wavetable.h）
     static constexpr int waveSlots = 6;
-    void setWavetable(int slot, WavetablePtr w) { wavetables[(size_t) juce::jlimit(0, waveSlots - 1, slot)].store(std::move(w)); }
+    void setWavetable(int slot, WavetablePtr w)
+    {
+        if (slot <= 0)
+            setMaterialWavetable(std::move(w), 0);
+        else
+            wavetables[(size_t) juce::jmin(waveSlots - 1, slot)].store(std::move(w));
+    }
+    void setMaterialWavetable(WavetablePtr w, int layer) { at(layer).materialWavetable.store(std::move(w)); }
     void setMasterGainDb(float db) { masterDb = db; }
     // モジュレーション（M5）。つなぎと LFO はメッセージスレッドから（古いものはプロセッサが預かる）、
     // MACRO（0〜1）と DAW のテンポはオーディオスレッドから
@@ -85,11 +97,12 @@ private:
 
     static AdsrSettings modulatedEnvelope(AdsrSettings e, int env, const std::array<float, modTargetCount>& offsets);   // env 0〜3
     const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
-    void startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);   // ユニゾンぶん
-    void startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
+    void noteOnLayer(int layer, int note, float velocity);
+    void startVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);   // ユニゾンぶん
+    void startOneVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
                        float unisonPosition, float startDraw);   // ユニゾンの中の位置（-1〜1）と開始位置のばらつきの乱数
     void applyMix(SamplerVoice& v, const RegionSpec& r, LayerMix mix) const;   // 左右の倍率（全体の VOL・PAN ＋リージョンの VOL・PAN）
-    void sequenceNoteOn(int note, float velocity, const MaterialPtr& material);
+    void sequenceNoteOn(int note, float velocity);
 
 public:
     // 順番の位置（次に鳴らすステップの番号）。画面に出し、画面から動かす（メッセージスレッドから読み書きしてよい）
@@ -104,26 +117,43 @@ private:
     void render(juce::AudioBuffer<float>& out, int start, int count);
 
     std::array<SamplerVoice, kMaxVoices> voices;
-    std::atomic<std::shared_ptr<const Material>> currentMaterial;
-    std::atomic<RegionMapPtr> regionMap;
-    RegionMapPtr blockMap;   // ブロックの頭で読んだもの（オーディオスレッドだけ。古いものはプロセッサも持っているので、ここで解放は起きない）
+
+    // レイヤー 1 つ（M6）。atomic の 4 つはメッセージスレッドから、ほかはオーディオスレッドから
+    struct Layer
+    {
+        std::atomic<MaterialPtr> material;
+        std::atomic<RegionMapPtr> regionMap;
+        std::atomic<AnalysisPtr> analysis;
+        std::atomic<WavetablePtr> materialWavetable;   // 素材から作った波形テーブル（WAVE が Sample のとき）
+        PitchSettings pitch;
+        LayerMix mix;
+        UnisonSettings unison;
+        PlaybackSettings playback;
+        bool enabled = false;
+        // ブロックの頭で読んだもの（古いものはプロセッサも持っているので、ここで解放は起きない）
+        RegionMapPtr blockMap;
+        AnalysisPtr blockAnalysis;
+        int waveSlot() const { return juce::jlimit(0, waveSlots - 1, playback.wave); }
+    };
+    std::array<Layer, numLayers> layers;   // コンストラクタでレイヤー 1 だけオンにする
+    Layer& at(int layer) { return layers[(size_t) juce::jlimit(0, numLayers - 1, layer)]; }
+    const Layer& at(int layer) const { return layers[(size_t) juce::jlimit(0, numLayers - 1, layer)]; }
+    WavetablePtr wavetableFor(const Layer& l) const
+    {
+        return l.waveSlot() == 0 ? l.materialWavetable.load() : wavetables[(size_t) l.waveSlot()].load();
+    }
 
     void renderPreview(juce::AudioBuffer<float>& out);
     std::atomic<bool> previewOn { false };
     std::atomic<int> previewRequest { 0 };
     std::atomic<juce::int64> previewFrom { 0 }, previewTo { 0 };
+    std::atomic<int> previewLayer { 0 };
     int previewSeen = 0;            // 以下はオーディオスレッドだけ
     double previewPosition = 0.0;
     juce::int64 previewEnd = 0;
     MaterialPtr previewMaterial;
-    PitchSettings pitch;
     AdsrSettings adsr;
-    LayerMix layerMix;
-    UnisonSettings unison;
-    PlaybackSettings playback;
-    std::atomic<AnalysisPtr> analysisPtr;
-    std::array<std::atomic<WavetablePtr>, waveSlots> wavetables;
-    int waveSlot() const { return juce::jlimit(0, waveSlots - 1, playback.wave); }
+    std::array<std::atomic<WavetablePtr>, waveSlots> wavetables;   // 1〜5：内蔵波形（全レイヤーで共通。0 は使わない）
     // 素材がないときに内蔵波形を鳴らすための、無音の 1 サンプルの素材（作るのはメッセージスレッド）
     MaterialPtr silentMaterial = [] {
         auto m = std::make_shared<Material>();
@@ -131,7 +161,6 @@ private:
         m->audio.clear();
         return MaterialPtr(m);
     }();
-    AnalysisPtr blockAnalysis;   // ブロックの頭で読んだもの（オーディオスレッドだけ）
     juce::Random random;   // オーディオスレッドだけ（開始位置のばらつき）
     juce::SmoothedValue<float> masterGain { 1.0f };
     float masterDb = 0.0f;
