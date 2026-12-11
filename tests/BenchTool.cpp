@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestSignals.h"
+#include "core/PitchTracking.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 
@@ -201,4 +203,20 @@ TEST_CASE("measure painting and A/B switching", "[.][bench]")
         editor.switchAb(slot = 1 - slot);
         paintAll();
     }) << " ms\n";
+}
+
+// 解析の速さ（02 §6 の比較）。10 秒・60 秒のビブラートつきのこぎり波、44.1 kHz
+TEST_CASE("measure pitch tracking", "[.][bench]")
+{
+    for (const double seconds : { 10.0, 60.0 })
+    {
+        const auto x = testsignals::sawtooth(220.0, seconds, 44100.0, 50.0, 5.0);
+        for (const auto method : { madizer::PitchMethod::harvest, madizer::PitchMethod::yin })
+        {
+            const auto ms = averageMs(1, [&] {
+                madizer::trackPitch(method, x.data(), (int) x.size(), 44100.0, 0.005, 50.0, 1100.0);
+            });
+            std::cout << (method == madizer::PitchMethod::harvest ? "Harvest " : "YIN ") << seconds << " s: " << ms << " ms\n";
+        }
+    }
 }

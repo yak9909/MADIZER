@@ -8,6 +8,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_subdirectory(external/JUCE)
 add_subdirectory(external/clap-juce-extensions EXCLUDE_FROM_ALL)
 
+# WORLD（声の解析。Harvest・CheapTrick。修正 BSD。THIRD_PARTY_NOTICES.md）。部品の world だけを作る
+set(WORLD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WORLD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/World EXCLUDE_FROM_ALL)
+
 juce_add_plugin(MADIZER
     COMPANY_NAME "MADIZER"
     BUNDLE_ID "com.madizer.madizer"
@@ -32,6 +37,7 @@ target_sources(MADIZER PRIVATE
     src/core/Adsr.cpp
     src/core/SamplerVoice.cpp
     src/core/Engine.cpp
+    src/core/PitchTracking.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
@@ -62,6 +68,8 @@ target_compile_definitions(MADIZER PUBLIC
 
 target_link_libraries(MADIZER
     PRIVATE
+        world
+        juce::juce_dsp
         juce::juce_audio_utils
         juce::juce_audio_formats
     PUBLIC
@@ -83,6 +91,7 @@ add_executable(madizer_tests
     tests/BindingTests.cpp
     tests/GuiTests.cpp
     tests/FocusTests.cpp
+    tests/AnalysisTests.cpp
     tests/EnvScaleTests.cpp
     tests/SampleModelTests.cpp
     tests/ModulationTests.cpp
