@@ -2763,3 +2763,43 @@ TEST_CASE("a file loaded from the screen is sliced from its analysis and its sli
     file.deleteFile();
 }
 #endif
+
+TEST_CASE("restoring the editor state or switching A/B does not re-slice")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    auto file = madizer::test::writeTempWav(madizer::test::sine(220.0, 48000.0, 48000), 48000.0);
+    REQUIRE(processor.loadMaterialFile(file));
+    juce::String before;
+    {
+        MadizerAudioProcessorEditor editor(processor);
+        REQUIRE(processor.getAnalysisWorker().waitUntilIdle(60000));
+        madizer::test::pumpMessages();
+        auto& waveform = editor.getMainPage().getWaveform();
+        auto& model = editor.getMainPage().getModel();
+        auto* method = dynamic_cast<juce::ComboBox*>(findById(waveform, "slice-method"));
+        REQUIRE(method != nullptr);
+        method->setSelectedItemIndex(madizer::gui::SampleModel::equal, juce::sendNotificationSync);
+        REQUIRE(model.size() > 1);
+        model.moveBoundary(1, model.region(1).start + 0.01f);
+        waveform.setSearchRange(model.region(1).start, model.region(1).end);
+        before = juce::JSON::toString(model.toVar());
+
+        // A/B：B で別の分け方にして、A に戻すと区切りは元のまま
+        editor.switchAb(1);
+        auto* sens = dynamic_cast<juce::Slider*>(findById(waveform, "slice-sens"));
+        REQUIRE(sens != nullptr);
+        sens->setValue(0.0, juce::sendNotificationSync);   // B では SENS も変える（2 等分）
+        REQUIRE(model.size() == 2);
+        method->setSelectedItemIndex(madizer::gui::SampleModel::none, juce::sendNotificationSync);
+        editor.switchAb(0);
+        REQUIRE(juce::JSON::toString(model.toVar()) == before);
+        editor.pushRegionMap();
+    }
+    const auto savedMap = processor.getRegionMap();
+    MadizerAudioProcessorEditor reopened(processor);
+    REQUIRE(juce::JSON::toString(reopened.getMainPage().getModel().toVar()) == before);
+    reopened.pushRegionMap();
+    REQUIRE(*processor.getRegionMap() == *savedMap);
+    file.deleteFile();
+}

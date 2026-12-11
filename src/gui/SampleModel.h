@@ -450,6 +450,7 @@ public:
         auto* o = new juce::DynamicObject();
         o->setProperty("stretch", stretches);
         o->setProperty("method", method);
+        o->setProperty("sensitivity", sensitivity);
         o->setProperty("selected", selected);
         o->setProperty("generation", generation);
         o->setProperty("regions", list);
@@ -462,6 +463,7 @@ public:
         if (list == nullptr || list->isEmpty())
             return;
         method = (int) v["method"];
+        sensitivity = (float) v.getProperty("sensitivity", sensitivity);   // M1 より前の保存データにはない
         generation = (int) v.getProperty("generation", generation);
         regions.clear();
         for (auto& item : *list)

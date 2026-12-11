@@ -299,7 +299,9 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
 
     setupCaption(sliceByLabel, "SLICE BY");
     setupCombo(sliceMethod, SampleModel::methodNames(), model.getMethod());
+    sliceMethod.setComponentID("slice-method");
     sensitivity = std::make_unique<Knob>("SENS", 0.0, 100.0, 60.0, " %");
+    sensitivity->getSlider().setComponentID("slice-sens");
     sourceLabel.setFont(uiFont(12.5f));
     sourceLabel.setColour(juce::Label::textColourId, palette::textDim());
     sourceLabel.setJustificationType(juce::Justification::centredRight);
@@ -324,7 +326,12 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     sliceMethod.onChange = [this] { reslice(); };
     resliceButton.onClick = [this] { reslice(); };
     // SENS を動かすとすぐ区切りが変わる（04 §3.2.1。解析はやり直さない）。分けない・手で分けるときは何もしない
+    // 状態を戻すとき（A/B・画面を開く）は、モデルを戻したあとで同じ値が入るだけなので分け直さない（値がモデルと同じか見る）
     sensitivity->onChange = [this] {
+        const float value = (float) sensitivity->getSlider().getValue() / 100.0f;
+        if (std::abs(value - model.sensitivity) < 1e-4f)
+            return;
+        model.sensitivity = value;
         const int m = sliceMethod.getSelectedItemIndex();
         if (model.hasSliceSource() && m != SampleModel::none && m != SampleModel::manual)
             reslice();
