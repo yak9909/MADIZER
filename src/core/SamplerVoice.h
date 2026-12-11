@@ -51,6 +51,7 @@ public:
     void setPlayback(const PlaybackSettings& s) { playback = s; }
     void setAnalysis(AnalysisPtr a) { analysis = std::move(a); }
     void setWavetable(WavetablePtr w) { wavetable = std::move(w); }
+    void setStretch(RegionMapPtr map) { stretchMap = std::move(map); }   // 伸び縮みの印（PSOLA・再合成だけ。D-076）
     // pitchNote は高さを決めるノート（分けないときは押したノート、分けたときは基準の 60）
     void noteOn(int midiNote, float velocity, MaterialPtr material, double ratio, const AdsrSettings& env, std::uint64_t order,
                 const RegionSpec& region = {}, int pitchNote = -1);
@@ -78,6 +79,7 @@ private:
     MaterialPtr material;
     AnalysisPtr analysis;
     WavetablePtr wavetable;
+    RegionMapPtr stretchMap;
     double wavePhase = 0.0;
     bool usesWavetable() const { return playback.method == PlaybackMethod::wavetable && wavetable != nullptr; }
     PlaybackSettings playback;

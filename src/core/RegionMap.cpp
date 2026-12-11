@@ -1,5 +1,6 @@
 #include "core/RegionMap.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace madizer
@@ -34,6 +35,19 @@ const RegionSpec* RegionMap::nearest(int note) const
         }
     }
     return best;
+}
+
+double RegionMap::stretchRate(double source) const
+{
+    if (stretch.empty() || source >= stretch.back().first)
+        return 1.0;
+    // source を含む区間 [前の印, 次の印)。頭は (0, 0)
+    const auto next = std::upper_bound(stretch.begin(), stretch.end(), source,
+                                       [](double s, const std::pair<double, double>& p) { return s < p.first; });
+    const auto [s1, p1] = *next;
+    const double s0 = next == stretch.begin() ? 0.0 : std::prev(next)->first;
+    const double p0 = next == stretch.begin() ? 0.0 : std::prev(next)->second;
+    return s1 > s0 ? juce::jmax(0.01, (p1 - p0) / (s1 - s0)) : 1.0;
 }
 
 namespace
@@ -80,6 +94,10 @@ juce::var toVar(const RegionMap& map)
     o->setProperty("sliced", map.sliced);
     o->setProperty("mode", (int) map.mode);
     o->setProperty("steps", steps);
+    juce::Array<juce::var> marks;
+    for (const auto& [s, p] : map.stretch)
+        marks.addArray(juce::Array<juce::var> { s, p });
+    o->setProperty("stretch", marks);
     o->setProperty("regions", list);
     o->setProperty("envB", adsrToVar(map.envB));
     return juce::var(o);
@@ -123,6 +141,9 @@ RegionMap regionMapFromVar(const juce::var& v)
                     slices.push_back((int) s);
             map.steps.push_back(slices);
         }
+    if (const auto* marks = v["stretch"].getArray())
+        for (int k = 0; k + 1 < marks->size(); k += 2)
+            map.stretch.push_back({ (double) (*marks)[k], (double) (*marks)[k + 1] });
     return map;
 }
 } // namespace madizer

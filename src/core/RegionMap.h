@@ -44,6 +44,10 @@ struct RegionMap
     AdsrSettings envB;   // ENV 1 のセット B（D-027）
     PlayMode mode = PlayMode::keyMap;
     std::vector<std::vector<int>> steps;   // 順番のステップ列。ステップごとに鳴らすスライスの番号（レイヤーは M6）
+    // 伸び縮みの印（D-076。M4）：(素材の位置, 鳴らす位置) のサンプルの組を素材の位置の順に。頭の (0, 0) は含めない。
+    // 最後の印のうしろは 1 倍。PSOLA と再合成は、今いる区間の倍率で読む速さを割る（高さを変えずに長さを変える）
+    std::vector<std::pair<double, double>> stretch;
+    double stretchRate(double source) const;   // source のある区間の倍率（鳴らす長さ ÷ 素材の長さ）
 
     const RegionSpec* find(int note) const;   // キー割り当てで鳴らすリージョン。なければ nullptr
     // 近い音高：代表ピッチ（TUNE を含む）が note に一番近い有声のリージョン（同じなら番号の小さいほう。04 §3.3.2）。なければ nullptr

@@ -314,6 +314,7 @@ void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const
     target->setPlayback(playback);
     target->setAnalysis(blockAnalysis);   // 古い解析の参照はプロセッサも持っているので、ここで解放は起きない
     target->setWavetable(wavetables[(size_t) waveSlot()].load());   // 同じく、古い波形テーブルはプロセッサが預かる
+    target->setStretch(blockMap);   // 古い並びもプロセッサが預かる
     target->noteOn(note, velocity, std::move(material), ratio, envelopeFor(region), nextOrder++, region, pitchNote);
 }
 

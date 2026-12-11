@@ -201,6 +201,10 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
         const float level = velocity * adsr.next();
         const float gl = gainLeft.getNextValue(), gr = gainRight.getNextValue();
         float left = 0.0f, right = 0.0f;
+        // 伸び縮みの印：PSOLA・再合成は、今いる区間の倍率で読む速さを割る（高さは変えない。D-076）
+        double advance = step;
+        if ((usePsola || useResynth) && stretchMap != nullptr && ! stretchMap->stretch.empty())
+            advance = step / stretchMap->stretchRate(position);
         if (useWavetable)
         {
             // 波形テーブル：C3 を基準に、押したキー（と OCT などのつまみ）の高さで回す。素材の位置は進めない
@@ -215,7 +219,7 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
             const double formant = std::pow(2.0, ((double) playback.formantShift
                                                   + (1.0 - (double) playback.formantKeep) * 12.0 * std::log2(pitchScale)) / 12.0);
             if (usePsola)
-                psola.next(source, position, step * direction, pitchScale, formant, left, right);
+                psola.next(source, position, advance * direction, pitchScale, formant, left, right);
             else
                 left = right = resynth.next({ &material->audio, analysis.get(), hostRate }, position, pitchScale, formant);
         }
@@ -228,7 +232,7 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
             out.addSample(0, s, left * level * gl);
         if (outChannels > 1)
             out.addSample(1, s, right * level * gr);
-        position += step * direction;
+        position += advance * direction;
         advanceLoop();
         if (!adsr.isActive())
         {

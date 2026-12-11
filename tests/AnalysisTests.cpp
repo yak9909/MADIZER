@@ -350,6 +350,7 @@ TEST_CASE("PSOLA changes the pitch without changing the length, and the length w
 }
 
 #include "core/Engine.h"
+#include "core/RegionMap.h"
 #include "core/MaterialPool.h"
 
 TEST_CASE("the engine plays PSOLA at the key's pitch and falls back to resampling without analysis")
@@ -458,3 +459,41 @@ TEST_CASE("resynthesis plays the harmonics at the key's pitch with about the ori
     REQUIRE(ratio > 0.2);
     REQUIRE(ratio < 1.5);
 }
+
+TEST_CASE("stretch markers lengthen PSOLA without changing the pitch (D-076)")
+{
+    RegionMap map;
+    map.stretch = { { 1000.0, 3000.0 }, { 2000.0, 4000.0 } };   // 0〜1000 を 3 倍、1000〜2000 は 1 倍
+    REQUIRE(map.stretchRate(500.0) == Catch::Approx(3.0));
+    REQUIRE(map.stretchRate(1500.0) == Catch::Approx(1.0));
+    REQUIRE(map.stretchRate(2500.0) == Catch::Approx(1.0));
+    REQUIRE(regionMapFromVar(toVar(map)).stretch == map.stretch);
+
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    engine.setAnalysis(analyse(pool.get(id)->audio, fs, AnalysisSettings {}));
+    PlaybackSettings p;
+    p.method = PlaybackMethod::psola;
+    engine.setPlayback(p);
+    auto stretched = std::make_shared<RegionMap>();
+    stretched->stretch = { { fs, 2.0 * fs } };   // 素材全体を 2 倍の長さに
+    stretched->regions.push_back({});
+    engine.setRegionMap(stretched);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+    std::vector<float> out;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (1.5 * fs / 512); ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+    }
+    REQUIRE(engine.activeVoiceCount() == 1);   // 1 秒の素材が 1.5 秒たってもまだ鳴る
+    const std::vector<float> body(out.begin() + (long) (0.1 * fs), out.end());
+    REQUIRE(voicedMedian(track(PitchMethod::yin, body, fs)) == Catch::Approx(220.0).epsilon(0.02));
+}
+

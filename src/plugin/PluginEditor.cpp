@@ -131,6 +131,8 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     map.sliced = !model.isWhole();
     map.mode = (madizer::PlayMode) juce::jlimit(0, 2, mainPage.getSequencePanel().getMode());
     map.steps = model.steps;
+    for (const auto& m : model.getStretchMarkers())   // 伸び縮みの印（割合 → サンプル）
+        map.stretch.push_back({ (double) m.source * (double) n, (double) m.position * (double) n });
     const auto analysis = owner.getAnalysis();
     for (int i = 0; i < model.size(); ++i)
     {
