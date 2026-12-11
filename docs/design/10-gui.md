@@ -77,15 +77,15 @@ FL Studio と REAPER では必ず確かめる。Ableton Live、Cubase、Bitwig �
 3. 文字の入力欄で、スペースを含む文字列と日本語（IME）を入力できるか
 4. 入力を確定したあと、スペースキーがすぐ DAW に戻るか
 
-#### 段階 1 の確認結果（2026-12-11。ユーザーが確かめ、すべて OK）
+#### 段階 1 の確認結果（2026-12-11。ユーザーが確かめた。④だけ NG：数値を入力して Enter を押したあと、キー入力が DAW に戻らない。どの DAW・形式で起きたかの切り分けはまだ）
 確かめること（設計書 `superpowers/specs/2026-12-11-phase1-engine-design.md` §6）：①素材を読み込んで鍵盤で鳴り、OCT・ピッチベンドで高さが変わる　②つまみのあと、スペースで DAW の再生・停止　③数値入力欄に数字・小数点・マイナス・Enter・Esc が届く　④確定のあと、スペースがすぐ DAW に戻る　⑤保存して開き直すと、素材・つまみ・見本の中身が戻る
 
 | DAW | 形式 | ① | ② | ③ | ④ | ⑤ |
 |---|---|---|---|---|---|---|
-| FL Studio | VST3 | OK | OK | OK | OK | OK |
-| FL Studio | CLAP | OK | OK | OK | OK | OK |
-| REAPER | VST3 | OK | OK | OK | OK | OK |
-| REAPER | CLAP | OK | OK | OK | OK | OK |
+| FL Studio | VST3 | OK | OK | OK | NG | OK |
+| FL Studio | CLAP | OK | OK | OK | NG | OK |
+| REAPER | VST3 | OK | OK | OK | NG | OK |
+| REAPER | CLAP | OK | OK | OK | NG | OK |
 
 ### 3.4 文字と配色（D-059、D-068）
 - 画面の文字は英語にする（D-059）。他の VST に合わせる。
