@@ -57,6 +57,7 @@ public:
     void setRegionMap(const madizer::RegionMap& map);
     madizer::RegionMapPtr getRegionMap() const { return engine.getRegionMap(); }
     juce::int64 getMaterialLength() const;   // 切り取ったあとの長さ。素材がなければ 0
+    double getHostBpm() const { return hostBpm.load(); }   // DAW のテンポ（わからなければ 120。拍で分けるとき）
     // 切り取り窓の試聴（元の音声のサンプル位置。元の高さで 1 回）
     void startPreview(juce::Range<juce::int64> range) { engine.startPreview(range.getStart(), range.getEnd()); }
     void stopPreview() { engine.stopPreview(); }
@@ -103,6 +104,7 @@ private:
     juce::MidiMessageCollector guiMidi;
     juce::MidiBuffer guiBlock, combined;
     bool prepared = false;
+    std::atomic<double> hostBpm { 120.0 };
 
     mutable juce::CriticalSection snapshotLock;   // getStateInformation はメッセージスレッドの外からも呼ばれる
     juce::String snapshotJson;

@@ -58,6 +58,7 @@ private:
     void showMaterial();
     void updateAnalysisViews();   // 解析を SAMPLE のループ候補と PRE の ANALYSIS のピッチに渡す（段階 2）
     int analysisViewVersion = 0;
+    bool resliceOnAnalysis = false;   // 画面から読み込んだ・切り直した素材の、最初の解析で分け直す
     void timerCallback() override;   // 50 ms ごと：リージョンの並びをプロセッサに渡し、1 秒ごとに写しを預ける
 public:
     void pushRegionMap();            // 画面のスライス（SampleModel）と ENV のセット B を、鳴らすリージョンの並びにして渡す

@@ -2727,3 +2727,38 @@ TEST_CASE("the ANALYSIS pitch line is drawn from the pitch source")
     view.paintEntireComponent(g, true);
     REQUIRE(calls == 1);
 }
+
+#if JUCE_WINDOWS
+TEST_CASE("a file loaded from the screen is sliced from its analysis and its slices sound on their keys")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    const double fs = 48000.0;
+    const auto x = testsignals::join({ testsignals::silence(0.3, fs), testsignals::sawtooth(220.0, 0.3, fs),
+                                       testsignals::silence(0.3, fs), testsignals::sawtooth(330.0, 0.3, fs) });
+    juce::AudioBuffer<float> b(1, (int) x.size());
+    b.copyFrom(0, 0, x.data(), (int) x.size());
+    auto file = madizer::test::writeTempWav(b, fs);
+    auto& waveform = editor.getMainPage().getWaveform();
+    waveform.onFileChosen(file);
+    clickButton(editor.getCropWindow(), "crop-ok");
+    REQUIRE(processor.getAnalysisWorker().waitUntilIdle(60000));
+    madizer::test::pumpMessages();
+
+    auto& model = editor.getMainPage().getModel();
+    REQUIRE(model.getMethod() == madizer::gui::SampleModel::transient);
+    REQUIRE(model.size() >= 2);
+    REQUIRE(std::abs(model.region(1).start - 0.25f) < 0.02f);   // 0.3 秒 / 1.2 秒（5 ms 前に寄せる）
+    for (int i = 0; i < model.size(); ++i)
+        REQUIRE(model.region(i).settings.loop == madizer::gui::SliceSettings::loopOff);
+
+    editor.pushRegionMap();
+    const auto map = processor.getRegionMap();
+    REQUIRE(map != nullptr);
+    REQUIRE(map->sliced);
+    REQUIRE((int) map->regions.size() == model.size());
+    REQUIRE(map->regions[1].key == 61);
+    file.deleteFile();
+}
+#endif

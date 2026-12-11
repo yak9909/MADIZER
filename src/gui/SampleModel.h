@@ -70,29 +70,43 @@ public:
     std::vector<float> peaks = demoPeaks();
     juce::String sourceName { "NO FILE - CLICK TO LOAD" };
 
+    // 本物の区切り（解析。M1）：分け方と SENS（0〜1）を受け取り、スライスの範囲（割合）を返す関数。空の関数なら見本の区切り
+    using SliceSource = std::function<std::vector<std::pair<float, float>>(int method, float sensitivity)>;
+    void setSliceSource(SliceSource source) { sliceSource = std::move(source); }
+    bool hasSliceSource() const { return sliceSource != nullptr; }
+    float sensitivity = 0.6f;   // SENS（0〜1）。分け直すときに使う
+
     // 分け直す。手で直した内容（区切り、ループ、開始位置）は残さない（D-024）
     void reslice(int newMethod)
     {
         method = newMethod;
         ++generation;
-        std::vector<float> starts;
-        if (method == none)
-            starts = { 0.0f };
-        else if (method == equal || method == beat)
-            for (int i = 0; i < 8; ++i)
-                starts.push_back((float) i / 8.0f);
-        else
-            starts = { 0.0f, 0.16f, 0.29f, 0.48f, 0.60f, 0.80f }; // 見本の波形の言葉の頭
+        std::vector<std::pair<float, float>> ranges;
+        if (sliceSource)
+            ranges = sliceSource(method, sensitivity);
+        if (ranges.empty())
+        {
+            std::vector<float> starts;
+            if (method == none || (sliceSource && method == manual))
+                starts = { 0.0f };
+            else if (method == equal || method == beat)
+                for (int i = 0; i < 8; ++i)
+                    starts.push_back((float) i / 8.0f);
+            else
+                starts = { 0.0f, 0.16f, 0.29f, 0.48f, 0.60f, 0.80f }; // 見本の波形の言葉の頭
+            for (size_t i = 0; i < starts.size(); ++i)
+                ranges.push_back({ starts[i], i + 1 < starts.size() ? starts[i + 1] : 1.0f });
+        }
 
         regions.clear();
-        for (size_t i = 0; i < starts.size(); ++i)
+        for (size_t i = 0; i < ranges.size(); ++i)
         {
             Region r;
-            r.start = starts[i];
-            r.end = i + 1 < starts.size() ? starts[i + 1] : 1.0f;
+            r.start = ranges[i].first;
+            r.end = ranges[i].second;
             r.playStart = r.start;
             r.settings.key = (int) i;
-            r.settings.envSet = (i % 3 == 2) ? 1 : 0;
+            r.settings.envSet = (! sliceSource && i % 3 == 2) ? 1 : 0;   // 見本だけ B を混ぜる（本物は初期状態の A。04 §3.4.1）
             regions.push_back(r);   // ループと探す範囲はなし（人が Ctrl ＋ドラッグで引くまで）
         }
         selected = juce::jlimit(0, size() - 1, selected);
@@ -461,6 +475,7 @@ private:
     int generation = 0;
 
     CandidateSource candidateSource;
+    SliceSource sliceSource;
     int candidateVersion = 0;
     mutable std::map<std::pair<float, float>, std::vector<LoopCandidate>> candidateCache;
 };

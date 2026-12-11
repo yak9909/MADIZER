@@ -321,15 +321,14 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     prevLoop.onClick = [this] { stepCandidate(-1); };
     nextLoop.onClick = [this] { stepCandidate(+1); };
 
-    const auto reslice = [this] {
-        model.reslice(sliceMethod.getSelectedItemIndex());
-        clearSelection();
-        refresh();
-        if (onSliceSelected)
-            onSliceSelected(model.getSelected());
+    sliceMethod.onChange = [this] { reslice(); };
+    resliceButton.onClick = [this] { reslice(); };
+    // SENS を動かすとすぐ区切りが変わる（04 §3.2.1。解析はやり直さない）。分けない・手で分けるときは何もしない
+    sensitivity->onChange = [this] {
+        const int m = sliceMethod.getSelectedItemIndex();
+        if (model.hasSliceSource() && m != SampleModel::none && m != SampleModel::manual)
+            reslice();
     };
-    sliceMethod.onChange = reslice;
-    resliceButton.onClick = reslice;
     autoLoopButton.onClick = [this] {
         // 全リージョンのループを自動（一番よい候補）に戻す（04 §3.2.5）
         for (int i = 0; i < model.size(); ++i)
@@ -346,6 +345,16 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
                                 (juce::Component*) &candidateLabel })
         addAndMakeVisible(c);
     refresh();
+}
+
+void WaveformView::reslice()
+{
+    model.sensitivity = (float) sensitivity->getSlider().getValue() / 100.0f;
+    model.reslice(sliceMethod.getSelectedItemIndex());
+    clearSelection();
+    refresh();
+    if (onSliceSelected)
+        onSliceSelected(model.getSelected());
 }
 
 void WaveformView::stepCandidate(int delta)
@@ -1237,7 +1246,7 @@ SlicePanel::SlicePanel() : Panel("slice", "SLICE")
     setupCombo(envSet, { "Set A", "Set B" }, 0);
     setupCombo(loop, { "Off", "Auto", "Manual" }, 1);
     juce::StringArray keys;
-    for (int n = 60; n < 84; ++n)
+    for (int n = 60; n < 124; ++n)   // スライスは最大 64（Slicing.h）
         keys.add(noteName(n));
     setupCombo(key, keys, 0);
     start = std::make_unique<Knob>("START", 0.0, 100.0, 0.0, " %", 1);

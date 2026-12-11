@@ -5,6 +5,7 @@
 #include "plugin/Parameters.h"
 #include "plugin/PluginProcessor.h"
 #include "core/LoopCandidates.h"
+#include "core/Slicing.h"
 
 #include <cmath>
 #include <limits>
@@ -54,10 +55,17 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
     // 画面から読み込んだときは、切り取り窓を開き、閉じてから解析を頼む（設計書 §3-6）
     mainPage.getWaveform().onFileChosen = [this](const juce::File& file) {
         if (owner.loadMaterialFile(file, false))
+        {
+            resliceOnAnalysis = true;
             openCropWindow();
+        }
     };
     mainPage.getWaveform().onCropRequested = [this] { openCropWindow(); };
-    cropWindow.onApply = [this](juce::Range<juce::int64> range) { owner.setMaterialCrop(range.getStart(), range.getEnd()); };
+    cropWindow.onApply = [this](juce::Range<juce::int64> range) {
+        if (range != owner.getMaterialCrop())
+            resliceOnAnalysis = true;   // 切り直したら、前の区切りは別の音を指すので分け直す
+        owner.setMaterialCrop(range.getStart(), range.getEnd());
+    };
     cropWindow.onCancel = [this] {
         // 最初の読み込みで取り消したときは全体のまま。まだ解析していなければ頼む
         if (!owner.isAnalysing() && owner.getAnalysis() == nullptr)
@@ -70,6 +78,13 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
     owner.onAnalysisChanged = [this] {
         showMaterial();   // 見出しの ANALYZING・代表ピッチ
         updateAnalysisViews();
+        // 画面から読み込んだ（切り直した）素材は、最初の解析が届いたら今の分け方で分け直す（見本の区切りを残さない）。
+        // プロジェクトを開いたときは分け直さない（保存したスライスを消さないため）
+        if (resliceOnAnalysis && owner.getAnalysis() != nullptr)
+        {
+            resliceOnAnalysis = false;
+            mainPage.getWaveform().reslice();
+        }
     };
     owner.onSnapshotRestored = [this] {
         // 状態を戻したあと（DAW がプロジェクトを開いた）：つなぎを外してから写しを戻し、つなぎ直す。
@@ -383,12 +398,14 @@ void MadizerAudioProcessorEditor::updateAnalysisViews()
     {
         // 素材がない：見本の候補と見本のピッチ
         model.setCandidateSource({}, analysisViewVersion);
+        model.setSliceSource({});
         view.setPitchSource({});
     }
     else if (analysis == nullptr)
     {
-        // 解析中：候補もピッチもまだない（見本の値を本物の音に重ねない）
+        // 解析中：候補もピッチもまだない（見本の値を本物の音に重ねない）。分け直すと全体で 1 つ
         model.setCandidateSource([](float, float) { return std::vector<LoopCandidate> {}; }, analysisViewVersion);
+        model.setSliceSource([](int, float) { return std::vector<std::pair<float, float>> { { 0.0f, 1.0f } }; });
         view.setPitchSource([](float, float, int points, float, float) {
             return std::vector<float>((size_t) juce::jmax(0, points), std::numeric_limits<float>::quiet_NaN());
         });
@@ -407,6 +424,14 @@ void MadizerAudioProcessorEditor::updateAnalysisViews()
                 return out;
             },
             analysisViewVersion);
+        model.setSliceSource([analysis, n, this](int method, float sensitivity) {
+            std::vector<std::pair<float, float>> out;
+            if (n <= 0)
+                return out;
+            for (const auto& s : madizer::makeSlices(*analysis, (madizer::SliceMethod) method, sensitivity, owner.getHostBpm()))
+                out.push_back({ (float) s.start / (float) n, (float) s.end / (float) n });
+            return out;
+        });
         view.setPitchSource([analysis, n, toSample](float from, float to, int points, float regionStart, float regionEnd) {
             std::vector<float> out((size_t) juce::jmax(0, points), std::numeric_limits<float>::quiet_NaN());
             float centre = madizer::representativePitch(*analysis, toSample(regionStart), toSample(regionEnd));

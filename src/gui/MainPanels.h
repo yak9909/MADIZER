@@ -101,6 +101,7 @@ public:
     // 右クリックの Crop Sample...（切り取り窓を開き直す。D-048）。素材がないときは灰色
     std::function<void()> onCropRequested;
     void setCropAvailable(bool available) { cropAvailable = available; }
+    void reslice();   // 今の SLICE BY と SENS で分け直す（D-024：手で直した内容は残さない）
     void chooseFile();
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;

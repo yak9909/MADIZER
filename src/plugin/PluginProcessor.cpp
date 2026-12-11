@@ -63,6 +63,10 @@ void MadizerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
+    if (auto* head = getPlayHead())
+        if (const auto position = head->getPosition())
+            if (const auto bpm = position->getBpm(); bpm.hasValue() && *bpm > 0.0)
+                hostBpm = *bpm;
 
     // DAW の MIDI に、画面の鍵盤と PITCH ホイールを混ぜる（設計書 §3-6 のロックの例外）
     combined.clear();

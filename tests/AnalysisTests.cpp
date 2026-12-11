@@ -233,3 +233,64 @@ TEST_CASE("refining the pitch replaces only the pitch parts")
     REQUIRE(! fine->pitchMarks.empty());
     REQUIRE(refinePitch(*quick, PitchMethod::harvest, AnalysisSettings {}, [] { return true; }) == nullptr);
 }
+
+// ---- スライスの分け方（M1） ----
+#include "core/Slicing.h"
+
+namespace
+{
+void requireContiguousFromZero(const std::vector<SliceRange>& s)
+{
+    REQUIRE_FALSE(s.empty());
+    REQUIRE(s.front().start == 0);
+    for (size_t i = 1; i < s.size(); ++i)
+        REQUIRE(s[i].start == s[i - 1].end);
+}
+} // namespace
+
+TEST_CASE("slices are made from the analysis")
+{
+    const double fs = 44100.0;
+    const auto words = join({ silence(0.3, fs), sawtooth(220.0, 0.3, fs), silence(0.3, fs), sawtooth(330.0, 0.3, fs) });
+    const auto a = analyseSignal(words, fs);
+
+    SECTION("transient")
+    {
+        const auto s = makeSlices(*a, SliceMethod::transient, 0.5f, 120.0);
+        requireContiguousFromZero(s);
+        REQUIRE(s.size() >= 3);
+        REQUIRE(std::abs(s[1].start - (int) (0.3 * fs)) < (int) (0.02 * fs));
+    }
+    SECTION("equal and beat")
+    {
+        REQUIRE(makeSlices(*a, SliceMethod::equal, 0.5f, 120.0).size() == 8);
+        REQUIRE(makeSlices(*a, SliceMethod::equal, 0.0f, 120.0).size() == 2);
+        const auto beats = makeSlices(*a, SliceMethod::beat, 0.0f, 120.0);   // 1 拍 0.5 秒、1.2 秒の素材
+        requireContiguousFromZero(beats);
+        REQUIRE(beats.size() == 3);
+    }
+    SECTION("silence drops the quiet parts")
+    {
+        const auto s = makeSlices(*a, SliceMethod::silence, 0.5f, 120.0);
+        REQUIRE(s.size() == 2);
+        REQUIRE(std::abs(s[0].start - (int) (0.3 * fs)) < (int) (0.02 * fs));
+        REQUIRE(std::abs(s[0].end - (int) (0.6 * fs)) < (int) (0.02 * fs));
+        REQUIRE(std::abs(s[1].start - (int) (0.9 * fs)) < (int) (0.02 * fs));
+    }
+    SECTION("none and manual are one slice; the count is capped")
+    {
+        REQUIRE(makeSlices(*a, SliceMethod::none, 0.5f, 120.0).size() == 1);
+        REQUIRE(makeSlices(*a, SliceMethod::manual, 0.5f, 120.0).size() == 1);
+        REQUIRE(makeSlices(*a, SliceMethod::equal, 1.0f, 120.0, 4).size() == 4);
+    }
+}
+
+TEST_CASE("pitch slicing cuts where the note changes")
+{
+    const double fs = 44100.0;
+    const auto a = analyseSignal(join({ sawtooth(220.0, 0.5, fs), sawtooth(330.0, 0.5, fs) }), fs);
+    const auto s = makeSlices(*a, SliceMethod::pitch, 0.5f, 120.0);
+    requireContiguousFromZero(s);
+    REQUIRE(s.size() == 2);
+    REQUIRE(std::abs(s[1].start - (int) (0.5 * fs)) < (int) (0.04 * fs));
+}
