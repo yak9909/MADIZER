@@ -27,6 +27,17 @@ struct RegionSpec
     bool operator==(const RegionSpec&) const = default;
 };
 
+// 順番のステップに書く 1 つ：どのレイヤーの、どのスライスを鳴らすか（D-038、M6c）。
+// int から作るとレイヤー 1（M6b までのステップ列はスライスの番号だけ）
+struct StepSlice
+{
+    int slice = 0, layer = 0;
+    StepSlice() = default;
+    StepSlice(int sliceIndex, int layerIndex = 0) : slice(sliceIndex), layer(layerIndex) {}
+    bool operator==(const StepSlice&) const = default;
+};
+using StepList = std::vector<std::vector<StepSlice>>;
+
 // 鳴らし方のモード（D-054、04 §3.3.1）
 enum class PlayMode
 {
@@ -43,7 +54,8 @@ struct RegionMap
     std::vector<RegionSpec> regions;
     AdsrSettings envB;   // ENV 1 のセット B（D-027）
     PlayMode mode = PlayMode::keyMap;
-    std::vector<std::vector<int>> steps;   // 順番のステップ列。ステップごとに鳴らすスライスの番号（レイヤーは M6）
+    // M6b までの保存だけが持つ（モードとステップ列は全体で 1 つにし、ModMap に移した。M6c）。古い保存はレイヤー 1 の並びのもの
+    std::vector<std::vector<int>> steps;
     // 伸び縮みの印（D-076。M4）：(素材の位置, 鳴らす位置) のサンプルの組を素材の位置の順に。頭の (0, 0) は含めない。
     // 最後の印のうしろは 1 倍。PSOLA と再合成は、今いる区間の倍率で読む速さを割る（高さを変えずに長さを変える）
     std::vector<std::pair<double, double>> stretch;

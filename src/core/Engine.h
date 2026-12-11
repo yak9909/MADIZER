@@ -97,7 +97,8 @@ private:
 
     static AdsrSettings modulatedEnvelope(AdsrSettings e, int env, const std::array<float, modTargetCount>& offsets);   // env 0〜3
     const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
-    void noteOnLayer(int layer, int note, float velocity);
+    void noteOnLayer(int layer, int note, float velocity, PlayMode mode);   // キー割り当てか近い音高
+    PlayMode playMode() const;
     void startVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);   // ユニゾンぶん
     void startOneVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
                        float unisonPosition, float startDraw);   // ユニゾンの中の位置（-1〜1）と開始位置のばらつきの乱数

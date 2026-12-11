@@ -376,22 +376,31 @@ RegionSpec toKeyPitch(RegionSpec region, float extraTune)
 }
 } // namespace
 
-// オンのレイヤーがそれぞれ鳴らす（M6）。順番のモードは、M6c まではレイヤー 1 のステップ列だけで鳴らす
+// 鳴らし方のモードは全体で 1 つ（D-054）。モジュレーションと一緒に届く。M6b までの保存ではレイヤー 1 の並びのもの
+PlayMode Engine::playMode() const
+{
+    if (blockModMap != nullptr && blockModMap->hasPlayMode)
+        return blockModMap->mode;
+    const auto& first = layers[0].blockMap;
+    return first != nullptr ? first->mode : PlayMode::keyMap;
+}
+
+// オンのレイヤーがそれぞれ鳴らす（M6）。順番のモードはステップ列が決める（各レイヤーの選び方は使わない。D-038）
 void Engine::noteOn(int note, float velocity)
 {
     noteRandom = random.nextFloat();   // ソース RANDOM（ノートごと。全レイヤー・ユニゾンのボイスで同じ）
-    const auto& first = layers[0].blockMap;
-    if (first != nullptr && first->mode == PlayMode::sequence && ! first->regions.empty())
+    const auto mode = playMode();
+    if (mode == PlayMode::sequence)
     {
         sequenceNoteOn(note, velocity);
         return;
     }
     for (int l = 0; l < numLayers; ++l)
         if (layers[(size_t) l].enabled)
-            noteOnLayer(l, note, velocity);
+            noteOnLayer(l, note, velocity, mode);
 }
 
-void Engine::noteOnLayer(int layer, int note, float velocity)
+void Engine::noteOnLayer(int layer, int note, float velocity, PlayMode mode)
 {
     const auto& l = at(layer);
     auto material = l.material.load();
@@ -410,59 +419,62 @@ void Engine::noteOnLayer(int layer, int note, float velocity)
         startVoice(layer, note, velocity, material, RegionSpec {}, note);
         return;
     }
-    switch (map->mode)
+    if (mode == PlayMode::nearestPitch)
     {
-        case PlayMode::keyMap:
-        case PlayMode::sequence:   // レイヤー 2〜4 は M6c まで、順番のときもキー割り当てで鳴らす
-        {
-            // 分けたときはキーが合うものだけ（なければ鳴らさない）。スライスは元の高さ（Slicex と同じ）
-            if (const auto* found = map->find(note))
-                startVoice(layer, note, velocity, material, *found, map->sliced ? l.pitch.rootNote : note);
-            return;
-        }
-        case PlayMode::nearestPitch:
-        {
-            // 一番近い高さのスライスを、押したキーの高さで鳴らす（D-055。TUNE は判断に含め、鳴らす高さはキーに合わせる）
-            if (const auto* found = map->nearest(note))
-                startVoice(layer, note, velocity, material, toKeyPitch(*found, 0.0f), note);
-            return;
-        }
+        // 一番近い高さのスライスを、押したキーの高さで鳴らす（D-055。TUNE は判断に含め、鳴らす高さはキーに合わせる）
+        if (const auto* found = map->nearest(note))
+            startVoice(layer, note, velocity, material, toKeyPitch(*found, 0.0f), note);
+        return;
     }
+    // キー割り当て：分けたときはキーが合うものだけ（なければ鳴らさない）。スライスは元の高さ（Slicex と同じ）
+    if (const auto* found = map->find(note))
+        startVoice(layer, note, velocity, material, *found, map->sliced ? l.pitch.rootNote : note);
 }
 
 // 順番（04 §3.4）。C0〜B0 は位置を 1〜12 にするキースイッチ（音は鳴らさない）。
 // 30 ms 以内に押したノートは同じステップを鳴らす（和音の「同じステップ」。D-032）。最後のステップのあとは先頭へ。
-// M6c まではレイヤー 1 のステップ列とスライスだけ（レイヤー 1 がオフなら鳴らさない）
+// ステップに書いた（レイヤー, スライス）を鳴らす。オフのレイヤー、素材のないレイヤー、数を超えた番号は鳴らさない（D-035）
 void Engine::sequenceNoteOn(int note, float velocity)
 {
-    const auto& map = *layers[0].blockMap;
-    const auto& steps = map.steps;
+    // ステップ列：全体のもの（M6c）。なければ M6b までの保存のレイヤー 1 のもの（スライスの番号だけ）
+    const bool global = blockModMap != nullptr && blockModMap->hasPlayMode;
+    const auto& legacy = layers[0].blockMap;
+    const int count = global ? (int) blockModMap->steps.size() : (legacy != nullptr ? (int) legacy->steps.size() : 0);
     if (note >= keySwitchLow && note <= keySwitchHigh)
     {
-        if (note - keySwitchLow < (int) steps.size())
+        if (note - keySwitchLow < count)
             sequencePosition = note - keySwitchLow;
         return;
     }
-    if (steps.empty())
+    if (count == 0)
         return;
     const auto chordWindow = (std::int64_t) (0.03 * hostRate);
     int step = lastStep;
-    if (lastStep < 0 || eventTime - lastStepTime > chordWindow || lastStep >= (int) steps.size())
+    if (lastStep < 0 || eventTime - lastStepTime > chordWindow || lastStep >= count)
     {
-        step = juce::jlimit(0, (int) steps.size() - 1, sequencePosition.load() % (int) steps.size());
-        sequencePosition = (step + 1) % (int) steps.size();
+        step = juce::jlimit(0, count - 1, sequencePosition.load() % count);
+        sequencePosition = (step + 1) % count;
     }
     lastStep = step;
     lastStepTime = eventTime;
-    auto material = layers[0].material.load();
-    if (! layers[0].enabled || material == nullptr || material->audio.getNumSamples() == 0)
-        return;
-    for (const int slice : steps[(size_t) step])
-        if (slice >= 0 && slice < (int) map.regions.size())   // 数を超えた番号は鳴らさない（D-035）
-        {
-            const auto& r = map.regions[(size_t) slice];
-            startVoice(0, note, velocity, material, toKeyPitch(r, r.tuneSemitones), note);
-        }
+    const auto play = [&](const StepSlice& item) {
+        if (item.layer < 0 || item.layer >= numLayers)
+            return;
+        const auto& l = layers[(size_t) item.layer];
+        auto material = l.material.load();
+        if (! l.enabled || material == nullptr || material->audio.getNumSamples() == 0 || l.blockMap == nullptr)
+            return;
+        if (item.slice < 0 || item.slice >= (int) l.blockMap->regions.size())
+            return;
+        const auto& r = l.blockMap->regions[(size_t) item.slice];
+        startVoice(item.layer, note, velocity, material, toKeyPitch(r, r.tuneSemitones), note);
+    };
+    if (global)
+        for (const auto& item : blockModMap->steps[(size_t) step])
+            play(item);
+    else
+        for (const int slice : legacy->steps[(size_t) step])
+            play({ slice, 0 });
 }
 
 // ユニゾン（M3）：音量はリージョンの写しに入れる。ずれ（DET・SPREAD・RAND）はボイスの位置と乱数として持ち、

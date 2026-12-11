@@ -2828,18 +2828,19 @@ TEST_CASE("the MODE panel edits the step list and sends the mode")
     REQUIRE((int) model.steps.size() == model.size());
     model.select(1);
     findButton("+ STEP")->onClick();
-    REQUIRE(model.steps.back() == std::vector<int> { 1 });
+    REQUIRE(model.steps.back() == std::vector<madizer::StepSlice> { 1 });
     model.select(2);
     panel.runStepMenu(0, (int) madizer::gui::StepMenuChoice::addSelected);
-    REQUIRE(model.steps[0] == std::vector<int> { 0, 2 });
+    REQUIRE(model.steps[0] == std::vector<madizer::StepSlice> { 0, 2 });
     panel.runStepMenu(0, (int) madizer::gui::StepMenuChoice::moveDown);
-    REQUIRE(model.steps[1] == std::vector<int> { 0, 2 });
+    REQUIRE(model.steps[1] == std::vector<madizer::StepSlice> { 0, 2 });
     const auto count = model.steps.size();
     panel.runStepMenu(1, (int) madizer::gui::StepMenuChoice::remove);
     REQUIRE(model.steps.size() == count - 1);
 
-    editor.pushRegionMap();
-    const auto map = processor.getRegionMap();
+    editor.pushModMap();   // モードとステップ列は全体で 1 つ（M6c）
+    const auto map = processor.getModMap();
+    REQUIRE(map->hasPlayMode);
     REQUIRE(map->mode == madizer::PlayMode::sequence);
     REQUIRE(map->steps == model.steps);
 

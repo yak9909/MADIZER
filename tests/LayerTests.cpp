@@ -95,6 +95,49 @@ TEST_CASE("a link to layer2.crs moves only layer 2", "[core][layers][modulation]
     REQUIRE(modTargetFromName("layer3.shift") == layerTarget(2, ModTarget::shift));
 }
 
+TEST_CASE("sequence steps play (layer, slice) pairs across layers (D-038)", "[core][layers]")
+{
+    Engine e;
+    e.prepare(sr, 512);
+    e.setMaterial(sineAt(440.0), 0);
+    e.setMaterial(sineAt(660.0), 1);
+    e.setLayerEnabled(1, true);
+    auto sliced = [] {
+        auto m = std::make_shared<RegionMap>();
+        m->sliced = true;
+        for (int i = 0; i < 2; ++i)
+        {
+            RegionSpec r;
+            r.start = r.playStart = i * 20000;
+            r.end = (i + 1) * 20000;
+            m->regions.push_back(r);
+        }
+        return m;
+    };
+    e.setRegionMap(sliced(), 0);
+    e.setRegionMap(sliced(), 1);
+    auto map = std::make_shared<ModMap>();
+    map->hasPlayMode = true;
+    map->mode = PlayMode::sequence;
+    map->steps = { { StepSlice { 1, 1 } }, { StepSlice { 0, 0 }, StepSlice { 1, 1 } }, { StepSlice { 5, 1 } } };
+    e.setModMap(map);
+    auto first = render(e, 12000, noteOn60());
+    REQUIRE(e.activeVoiceCount() == 1);
+    REQUIRE(test::estimateFrequency(first, sr, 2000) == Approx(660.0).margin(2.0));   // レイヤー 2 のスライス 2
+    juce::MidiBuffer off;
+    off.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+    render(e, 2400, off);   // 30 ms より空ける（和音の同じステップにしない）
+    render(e, 64, noteOn60());
+    REQUIRE(e.activeVoiceCount() == 2);   // 重ねたステップ
+    render(e, 2400, off);   // 30 ms より空ける（和音の同じステップにしない）
+    render(e, 64, noteOn60());
+    REQUIRE(e.activeVoiceCount() == 0);   // 数を超えた番号は鳴らさない（D-035）
+    // オフのレイヤーのステップは鳴らさない
+    e.setLayerEnabled(1, false);
+    render(e, 64, noteOn60());
+    REQUIRE(e.activeVoiceCount() == 0);
+}
+
 TEST_CASE("layer parameters reach the engine", "[processor][layers]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;

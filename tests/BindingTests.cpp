@@ -183,7 +183,7 @@ TEST_CASE("slices and PRE chains belong to each layer, the step list is shared (
 
     page.selectLayer(3);
     REQUIRE(model.region(0).settings.tune == Approx(0.0f));
-    REQUIRE(model.steps == std::vector<std::vector<int>> { { 0 }, { 2, 1 } });
+    REQUIRE(model.steps == madizer::StepList { { 0 }, { 2, 1 } });
     REQUIRE(editor.getPrePage().allChains()[0]->size() == sourceSteps);
 
     page.selectLayer(0);
@@ -234,6 +234,69 @@ TEST_CASE("A/B keeps the parameters of every layer and the shown layer (M6b)", "
     REQUIRE(page.getCurrentLayer() == 1);
     REQUIRE(paramValue(processor, params::layerId(params::sem, 2).toRawUTF8()) == Approx(7.0f));
     REQUIRE(paramValue(processor, params::sem) == Approx(-3.0f));
+}
+
+TEST_CASE("opening the editor on layer 3 keeps parameter changes made while it was closed (M6b)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    {
+        MadizerAudioProcessorEditor editor(processor);
+        editor.getMainPage().selectLayer(2);
+        layerKnob(editor, "oct").setValue(1.0, juce::sendNotificationSync);
+        editor.getMainPage().getLayerPanel().getPlayback().setSelectedItemIndex(2, juce::sendNotificationSync);
+    }
+    const auto oct3 = params::layerId(params::oct, 2);
+    const auto playback3 = params::layerId(params::playback, 2);
+    setParam(processor, oct3.toRawUTF8(), -2.0f);
+    setParam(processor, playback3.toRawUTF8(), 1.0f);
+    {
+        MadizerAudioProcessorEditor editor(processor);
+        REQUIRE(editor.getMainPage().getCurrentLayer() == 2);
+        REQUIRE(paramValue(processor, oct3.toRawUTF8()) == Approx(-2.0f));
+        REQUIRE(juce::roundToInt(paramValue(processor, playback3.toRawUTF8())) == 1);
+        REQUIRE(layerKnob(editor, "oct").getValue() == Approx(-2.0));
+
+        // DAW がプロジェクトを開いたとき（onSnapshotRestored）も同じ。写しはレイヤー 3、今はレイヤー 1 を出している
+        juce::MemoryBlock data;
+        processor.getStateInformation(data);
+        editor.getMainPage().selectLayer(0);
+        setParam(processor, oct3.toRawUTF8(), 3.0f);
+        auto xml = processor.getXmlFromBinary(data.getData(), (int) data.getSize());
+        REQUIRE(xml != nullptr);
+        xml->setAttribute(oct3, 3.0);   // 保存したパラメータも 3 にしておく（写しの値は -2）
+        for (auto* child : xml->getChildIterator())
+            if (child->getStringAttribute("id") == oct3)
+                child->setAttribute("value", 3.0);
+        juce::MemoryBlock edited;
+        juce::AudioProcessor::copyXmlToBinary(*xml, edited);
+        processor.setStateInformation(edited.getData(), (int) edited.getSize());
+        REQUIRE(editor.getMainPage().getCurrentLayer() == 2);
+        REQUIRE(paramValue(processor, oct3.toRawUTF8()) == Approx(3.0f));
+        REQUIRE(layerKnob(editor, "oct").getValue() == Approx(3.0));
+    }
+}
+
+TEST_CASE("MODE and the step list are global, also while an empty layer is shown (M6c)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    auto a = madizer::test::writeTempWav(madizer::test::sine(220.0, 48000.0, 48000), 48000.0);
+    REQUIRE(processor.loadMaterialFile(a, false, 0));
+    MadizerAudioProcessorEditor editor(processor);
+    auto& page = editor.getMainPage();
+    page.selectLayer(1);   // 素材のないレイヤー
+    page.getSequencePanel().setMode(2);
+    editor.pushModMap();
+    REQUIRE(processor.getModMap()->mode == madizer::PlayMode::nearestPitch);
+    page.getSequencePanel().setMode(1);
+    page.getModel().makeStepsFromSlices(1);   // AUTO と同じ（レイヤー 2 のスライス）
+    editor.pushModMap();
+    REQUIRE(processor.getModMap()->mode == madizer::PlayMode::sequence);
+    REQUIRE(processor.getModMap()->steps.front().front() == madizer::StepSlice { 0, 1 });
+    page.selectLayer(0);   // レイヤーを替えてもステップ列はそのまま
+    REQUIRE(page.getModel().steps.front().front() == madizer::StepSlice { 0, 1 });
+    a.deleteFile();
 }
 
 TEST_CASE("env set B is sent with the modulation for every layer (M6b)", "[binding][layers]")

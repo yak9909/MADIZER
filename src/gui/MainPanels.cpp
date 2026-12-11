@@ -2297,11 +2297,11 @@ SequencePanel::SequencePanel(SampleModel& m) : Panel("sequence", "MODE"), model(
     addButton.setTooltip("Add the selected slice as a new step");
     autoButton.setTooltip("Make one step per slice (replaces the steps)");
     addButton.onClick = [this] {
-        model.steps.push_back({ model.getSelected() });
+        model.steps.push_back({ madizer::StepSlice { model.getSelected(), layer } });
         refresh();
     };
     autoButton.onClick = [this] {
-        model.makeStepsFromSlices();
+        model.makeStepsFromSlices(layer);
         refresh();
     };
     addAndMakeVisible(mode);
@@ -2325,10 +2325,13 @@ void SequencePanel::setPosition(int step)
 
 juce::String SequencePanel::stepText(int index) const
 {
-    // スライスの番号（1 から）を + でつなぐ。スライスの数を超えた番号は ? を付けて知らせる（鳴らさない。D-035）
+    // レイヤーとスライスの番号（1 から）を + でつなぐ（"L1 SLICE 3"）。スライスの数を超えた番号は ? を付けて知らせる（鳴らさない。D-035）
     juce::StringArray parts;
-    for (const int s : model.steps[(size_t) index])
-        parts.add("SLICE " + juce::String(s + 1) + (s >= model.size() ? " ?" : ""));
+    for (const auto& s : model.steps[(size_t) index])
+    {
+        const int count = s.layer == layer ? model.size() : (sliceCount ? sliceCount(s.layer) : model.size());
+        parts.add("L" + juce::String(s.layer + 1) + " SLICE " + juce::String(s.slice + 1) + (s.slice >= count ? " ?" : ""));
+    }
     return parts.joinIntoString(" + ");
 }
 
@@ -2342,8 +2345,9 @@ void SequencePanel::runStepMenu(int step, int choice)
         case StepMenuChoice::addSelected:
         {
             auto& slices = steps[(size_t) step];
-            if (std::find(slices.begin(), slices.end(), model.getSelected()) == slices.end())
-                slices.push_back(model.getSelected());
+            const madizer::StepSlice selected { model.getSelected(), layer };
+            if (std::find(slices.begin(), slices.end(), selected) == slices.end())
+                slices.push_back(selected);
             break;
         }
         case StepMenuChoice::remove: steps.erase(steps.begin() + step); break;

@@ -147,8 +147,6 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     const auto at = [n](float t) { return (juce::int64) std::llround((double) juce::jlimit(0.0f, 1.0f, t) * (double) n); };
     madizer::RegionMap map;
     map.sliced = !model.isWhole();
-    map.mode = (madizer::PlayMode) juce::jlimit(0, 2, mainPage.getSequencePanel().getMode());
-    map.steps = model.steps;
     for (const auto& m : model.getStretchMarkers())   // 伸び縮みの印（割合 → サンプル）
         map.stretch.push_back({ (double) m.source * (double) n, (double) m.position * (double) n });
     const auto analysis = owner.getAnalysis(layer);
@@ -220,6 +218,10 @@ void MadizerAudioProcessorEditor::pushModMap()
         map.envs[(size_t) i] = { (float) e.attack / 1000.0f, (float) e.decay / 1000.0f, (float) e.sustain, (float) e.release / 1000.0f,
                                  (float) e.attackCurve, (float) e.decayCurve, (float) e.releaseCurve };
     }
+    // 鳴らし方のモードと順番のステップ列（全体で 1 つ。M6c）
+    map.hasPlayMode = true;
+    map.mode = (madizer::PlayMode) juce::jlimit(0, 2, mainPage.getSequencePanel().getMode());
+    map.steps = mainPage.getModel().steps;
     // ENV 1 のセット B（全レイヤーで共通。M6b）
     const auto b = mainPage.getEnvPanel().getSet(1);
     map.hasEnvB = true;
@@ -285,8 +287,16 @@ void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
         const auto next = preStates[(size_t) newLayer];
         prePage.loadState(next.isVoid() ? defaultPreState : next);
         preStates[(size_t) newLayer] = juce::var();
+        attachLayerParameters();
     }
-    attachLayerParameters();
+    else
+    {
+        // 写しを戻している間はつながない：このあと部品に写しの値を入れるので、つないでいるとパラメータに書いてしまう
+        // （画面を開くときはパラメータが正。D-080）。つなぐのは applyState の終わりか attachParameters
+        layerAttachments.clear();
+        playbackAttachment.reset();
+        waveAttachment.reset();
+    }
     showMaterial();
     updateAnalysisViews();
     updateLayerRows();
@@ -525,6 +535,10 @@ void MadizerAudioProcessorEditor::applyState(const juce::var& state, bool setPar
     index = 0;
     for (auto* root : abRoots())
         loadValues(*root, *values, index);
+    // A/B の切り替え・貼り付け：出しているレイヤーのつまみをつなぐ（値はさきほどパラメータに入れた）。
+    // 写しを戻すとき（画面を開く・DAW がプロジェクトを開く）は、このあと attachParameters がつなぐ
+    if (setParameters)
+        attachLayerParameters();
     modulationHub.matrix.fromVar(state["modulation"]);
     modulationHub.changed();
     modPage.refresh();   // MOD ページは A/B の値の集め方に入れない（中身はハブと LFO の欄にある）ので、表示だけ追いつかせる

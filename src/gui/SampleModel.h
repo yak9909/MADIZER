@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/RegionMap.h"   // StepSlice（順番のステップ）
+
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
@@ -283,13 +285,14 @@ public:
         clampInside(after);
     }
 
-    // ---- 順番のステップ列（04 §3.4.0。M2）：ステップごとに鳴らすスライスの番号。分け直しても残す（D-035） ----
-    std::vector<std::vector<int>> steps;
-    void makeStepsFromSlices()   // AUTO：ステップ N ＝ スライス N（D-040。手で直したステップ列は残さない）
+    // ---- 順番のステップ列（04 §3.4.0。M2、M6c）：ステップごとに鳴らす（レイヤー, スライス）。分け直しても残す（D-035）。
+    // 全体で 1 本（D-038）なので、レイヤーを替えてもモデルから外さない（MainPage::selectLayer） ----
+    madizer::StepList steps;
+    void makeStepsFromSlices(int layer = 0)   // AUTO：ステップ N ＝ そのレイヤーのスライス N（D-040。手で直したステップ列は残さない）
     {
         steps.clear();
         for (int i = 0; i < size(); ++i)
-            steps.push_back({ i });
+            steps.push_back({ madizer::StepSlice { i, layer } });
     }
 
     int size() const { return (int) regions.size(); }
@@ -464,8 +467,8 @@ public:
         for (const auto& step : steps)
         {
             juce::Array<juce::var> slices;
-            for (const int s : step)
-                slices.add(s);
+            for (const auto& s : step)   // [レイヤー, スライス]（M6c）
+                slices.add(juce::Array<juce::var> { s.layer, s.slice });
             stepList.add(slices);
         }
         o->setProperty("steps", stepList);
@@ -486,10 +489,11 @@ public:
         if (const auto* stepList = v["steps"].getArray())   // M2 より前の保存データにはない
             for (const auto& step : *stepList)
             {
-                std::vector<int> slices;
+                std::vector<madizer::StepSlice> slices;
                 if (const auto* list = step.getArray())
-                    for (const auto& s : *list)
-                        slices.push_back((int) s);
+                    for (const auto& s : *list)   // M6b まではスライスの番号だけ（レイヤー 1）
+                        slices.push_back(s.isArray() ? madizer::StepSlice { (int) s[1], juce::jlimit(0, 3, (int) s[0]) }
+                                                     : madizer::StepSlice { (int) s, 0 });
                 steps.push_back(slices);
             }
         generation = (int) v.getProperty("generation", generation);

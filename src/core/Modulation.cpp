@@ -196,6 +196,19 @@ juce::var toVar(const ModMap& map)
     o->setProperty("links", links);
     o->setProperty("lfos", lfos);
     o->setProperty("envs", envs);
+    if (map.hasPlayMode)
+    {
+        o->setProperty("mode", (int) map.mode);
+        juce::Array<juce::var> stepList;
+        for (const auto& step : map.steps)
+        {
+            juce::Array<juce::var> items;
+            for (const auto& item : step)
+                items.add(juce::Array<juce::var> { item.layer, item.slice });
+            stepList.add(items);
+        }
+        o->setProperty("steps", stepList);
+    }
     if (map.hasEnvB)
     {
         const auto& e = map.envB;
@@ -240,6 +253,20 @@ ModMap modMapFromVar(const juce::var& v)
             const auto at = [&e](int k) { return (float) (double) e[k]; };
             map.envs[(size_t) i] = { at(0), at(1), at(2), at(3), at(4), at(5), at(6) };
         }
+    if (v.hasProperty("mode"))
+    {
+        map.hasPlayMode = true;
+        map.mode = (PlayMode) juce::jlimit(0, 2, (int) v["mode"]);
+        if (const auto* stepList = v["steps"].getArray())
+            for (const auto& step : *stepList)
+            {
+                std::vector<StepSlice> items;
+                if (const auto* list = step.getArray())
+                    for (const auto& item : *list)
+                        items.push_back({ (int) item[1], juce::jlimit(0, 3, (int) item[0]) });
+                map.steps.push_back(std::move(items));
+            }
+    }
     if (const auto& e = v["envB"]; e.size() >= 7)
     {
         const auto at = [&e](int k) { return (float) (double) e[k]; };

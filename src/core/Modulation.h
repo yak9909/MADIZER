@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Adsr.h"
+#include "core/RegionMap.h"
 
 #include <juce_core/juce_core.h>
 
@@ -94,6 +95,10 @@ struct ModMap
     // ENV 1 のセット B（全レイヤーで共通。M6b）。M6a までの保存にはないので、そのときはレイヤー 1 のリージョンの並びのものを使う
     bool hasEnvB = false;
     AdsrSettings envB;
+    // 鳴らし方のモードと順番のステップ列（全体で 1 つ。D-054・D-038、M6c）。M6b までの保存にはないので、そのときはレイヤー 1 の並びのもの
+    bool hasPlayMode = false;
+    PlayMode mode = PlayMode::keyMap;
+    StepList steps;
     bool operator==(const ModMap&) const = default;
 };
 

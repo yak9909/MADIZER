@@ -285,6 +285,14 @@ MainPage::MainPage()
 
     layers.onSelect = [this](int index) { selectLayer(index); };
     defaultModel = model.toVar();
+    // MODE の行の ? の判断：出していないレイヤーのスライスの数は、預かっている中身から数える
+    sequence.sliceCount = [this](int index) {
+        if (index == currentLayer)
+            return model.size();
+        const auto& v = layerModels[(size_t) juce::jlimit(0, (int) layerModels.size() - 1, index)];
+        const auto* regions = (v.isVoid() ? defaultModel : v)["regions"].getArray();
+        return regions != nullptr ? regions->size() : 0;
+    };
     waveform.onSliceSelected = [this](int index) { selectSlice(index); };
     // 波形の上で開始位置・ループを動かしたら、SLICE の欄の値（START、LOOP）を合わせる
     waveform.onRegionEdited = [this] {
@@ -351,6 +359,7 @@ void MainPage::selectLayer(int index)
     loadLayerModel(layerModels[(size_t) index]);
     layerModels[(size_t) index] = juce::var();
     currentLayer = index;
+    sequence.setLayer(index);
     layer.showLayer(index, layers.getName(index));
     waveform.setLayerName(layers.getName(index));
     waveform.clearSelection();
@@ -388,6 +397,7 @@ void MainPage::loadState(const juce::var& state)
     model.fromVar(layered ? state["model"] : state);
     layerModels[(size_t) next] = juce::var();
     currentLayer = next;
+    sequence.setLayer(next);
     layers.setSelected(next);
     layer.showLayer(next, layers.getName(next));
     waveform.setLayerName(layers.getName(next));

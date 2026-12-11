@@ -438,6 +438,11 @@ public:
     int getPosition() const { return current; }
     std::function<void(int)> onPositionChosen;    // 行をクリックしたとき
     void runStepMenu(int step, int choice);
+    // レイヤー（M6c）：+ STEP・AUTO・重ねるは出しているレイヤーのスライスで作る。行にはレイヤーとスライスを出し、
+    // そのレイヤーのスライスの数を超えた番号は ? で知らせる（sliceCount はレイヤーのスライスの数を返す）
+    void setLayer(int index) { layer = index; repaint(); }
+    std::function<int(int layer)> sliceCount;
+    void setMode(int index) { mode.setSelectedItemIndex(index, juce::sendNotificationSync); }
     void refresh();                               // ステップ列が変わったあと
 
 private:
@@ -446,6 +451,7 @@ private:
     int stepAt(juce::Point<int> p) const;   // 見えているステップの行の上なら番号、なければ -1
     juce::String stepText(int index) const;
     SampleModel& model;
+    int layer = 0;
     int hovered = -1;
     juce::ComboBox mode;
     int current = 0;
