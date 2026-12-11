@@ -2240,18 +2240,79 @@ void LfoPanel::resized()
 }
 
 // ---- SequencePanel ----
-SequencePanel::SequencePanel() : Panel("sequence", "MODE")
+SequencePanel::SequencePanel(SampleModel& m) : Panel("sequence", "MODE"), model(m)
 {
-    setupCombo(mode, { "Key Map", "Sequence", "Nearest Pitch" }, 1);
+    setupCombo(mode, { "Key Map", "Sequence", "Nearest Pitch" }, 0);
+    mode.setComponentID("play-mode");
     mode.onChange = [this] {
         const bool isSequence = mode.getSelectedItemIndex() == 1;
         addButton.setVisible(isSequence);
         autoButton.setVisible(isSequence);
         repaint();
     };
+    addButton.setTooltip("Add the selected slice as a new step");
+    autoButton.setTooltip("Make one step per slice (replaces the steps)");
+    addButton.onClick = [this] {
+        model.steps.push_back({ model.getSelected() });
+        refresh();
+    };
+    autoButton.onClick = [this] {
+        model.makeStepsFromSlices();
+        refresh();
+    };
     addAndMakeVisible(mode);
-    addAndMakeVisible(addButton);
-    addAndMakeVisible(autoButton);
+    addChildComponent(addButton);
+    addChildComponent(autoButton);
+}
+
+void SequencePanel::refresh()
+{
+    current = juce::jlimit(0, juce::jmax(0, (int) model.steps.size() - 1), current);
+    repaint();
+}
+
+void SequencePanel::setPosition(int step)
+{
+    if (step == current)
+        return;
+    current = step;
+    repaint(listBounds());
+}
+
+juce::String SequencePanel::stepText(int index) const
+{
+    // スライスの番号（1 から）を + でつなぐ。スライスの数を超えた番号は ? を付けて知らせる（鳴らさない。D-035）
+    juce::StringArray parts;
+    for (const int s : model.steps[(size_t) index])
+        parts.add("SLICE " + juce::String(s + 1) + (s >= model.size() ? " ?" : ""));
+    return parts.joinIntoString(" + ");
+}
+
+void SequencePanel::runStepMenu(int step, int choice)
+{
+    auto& steps = model.steps;
+    if (step < 0 || step >= (int) steps.size())
+        return;
+    switch ((StepMenuChoice) choice)
+    {
+        case StepMenuChoice::addSelected:
+        {
+            auto& slices = steps[(size_t) step];
+            if (std::find(slices.begin(), slices.end(), model.getSelected()) == slices.end())
+                slices.push_back(model.getSelected());
+            break;
+        }
+        case StepMenuChoice::remove: steps.erase(steps.begin() + step); break;
+        case StepMenuChoice::moveUp:
+            if (step > 0)
+                std::swap(steps[(size_t) step], steps[(size_t) step - 1]);
+            break;
+        case StepMenuChoice::moveDown:
+            if (step + 1 < (int) steps.size())
+                std::swap(steps[(size_t) step], steps[(size_t) step + 1]);
+            break;
+    }
+    refresh();
 }
 
 juce::Rectangle<int> SequencePanel::listBounds() const
@@ -2275,15 +2336,28 @@ void SequencePanel::paint(juce::Graphics& g)
         skin::drawInset(g, getContentBounds().toFloat(), 8.0f, palette::well(), 0.6f);
         g.setColour(palette::textDim());
         g.setFont(uiFont(12.5f));
-        g.drawFittedText(keyMap ? "Each slice plays on its own key.\nSlices start at C3. Keyswitches: C0 - B0."
-                                : "Each layer plays the slice whose pitch\nis nearest to the key you press.",
+        g.drawFittedText(keyMap ? "Each slice plays on its own key.\nSlices start at C3 (unsliced: C3 is the original pitch)."
+                                : "Plays the slice whose pitch is nearest\nto the key, at the pitch of the key.",
                          getContentBounds().reduced(layout::pad), juce::Justification::centred, 3);
         return;
     }
 
     skin::drawInset(g, list.toFloat().expanded(4.0f, 4.0f), 8.0f, palette::well(), 0.6f);
     g.setFont(uiFont(12.5f));
-    for (int i = 0; i < steps.size(); ++i)
+    // キースイッチの説明（下の行の右）
+    g.setColour(palette::textDim());
+    g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
+    g.drawText("C0 - B0: GO TO STEP 1 - 12", getContentBounds().removeFromBottom(layout::row).withTrimmedLeft(184),
+               juce::Justification::centredRight);
+    g.setFont(uiFont(12.5f));
+    if (model.steps.empty())
+    {
+        g.setColour(palette::textDim());
+        g.drawFittedText("No steps. Press AUTO (one step per slice)\nor select a slice and press + STEP.", list.reduced(layout::pad),
+                         juce::Justification::centred, 2);
+        return;
+    }
+    for (int i = 0; i < (int) model.steps.size(); ++i)
     {
         auto row = stepRow(i);
         if (row.getBottom() > list.getBottom())
@@ -2296,7 +2370,7 @@ void SequencePanel::paint(juce::Graphics& g)
         g.setColour(i == current ? palette::accent.brighter(0.3f) : palette::textDim());
         g.drawText(juce::String(i + 1), row.removeFromLeft(28), juce::Justification::centred);
         g.setColour(palette::text);
-        g.drawText(steps[i], row.withTrimmedLeft(4), juce::Justification::centredLeft);
+        g.drawText(stepText(i), row.withTrimmedLeft(4), juce::Justification::centredLeft);
     }
 }
 
@@ -2312,18 +2386,35 @@ void SequencePanel::resized()
 
 void SequencePanel::mouseDown(const juce::MouseEvent& e)
 {
-    if (const int i = stepAt(e.getPosition()); i >= 0)
+    const int i = stepAt(e.getPosition());
+    if (i < 0)
+        return;
+    if (e.mods.isPopupMenu())
     {
-        current = i;
-        repaint();
+        const auto id = [](StepMenuChoice c) { return (int) c; };
+        juce::PopupMenu menu;
+        menu.addItem(id(StepMenuChoice::addSelected), "Add Slice " + juce::String(model.getSelected() + 1) + " to This Step");
+        menu.addItem(id(StepMenuChoice::moveUp), "Move Up", i > 0);
+        menu.addItem(id(StepMenuChoice::moveDown), "Move Down", i + 1 < (int) model.steps.size());
+        menu.addSeparator();
+        menu.addItem(id(StepMenuChoice::remove), "Remove Step");
+        menu.showMenuAsync(menuAtMouse(*this), [safe = juce::Component::SafePointer<SequencePanel>(this), i](int result) {
+            if (safe != nullptr && result > 0)
+                safe->runStepMenu(i, result);
+        });
+        return;
     }
+    current = i;
+    repaint();
+    if (onPositionChosen)
+        onPositionChosen(i);
 }
 
 int SequencePanel::stepAt(juce::Point<int> p) const
 {
     if (mode.getSelectedItemIndex() != 1)
         return -1;
-    for (int i = 0; i < steps.size(); ++i)
+    for (int i = 0; i < (int) model.steps.size(); ++i)
         if (stepRow(i).contains(p) && stepRow(i).getBottom() <= listBounds().getBottom())
             return i;
     return -1;

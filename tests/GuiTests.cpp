@@ -2803,3 +2803,51 @@ TEST_CASE("restoring the editor state or switching A/B does not re-slice")
     REQUIRE(*processor.getRegionMap() == *savedMap);
     file.deleteFile();
 }
+
+TEST_CASE("the MODE panel edits the step list and sends the mode")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    auto file = madizer::test::writeTempWav(madizer::test::sine(220.0, 48000.0, 48000), 48000.0);
+    REQUIRE(processor.loadMaterialFile(file, false));
+    MadizerAudioProcessorEditor editor(processor);
+    auto& panel = editor.getMainPage().getSequencePanel();
+    auto& model = editor.getMainPage().getModel();
+    REQUIRE(panel.getMode() == 0);   // 初期は Key Map
+    auto* mode = dynamic_cast<juce::ComboBox*>(findById(panel, "play-mode"));
+    mode->setSelectedItemIndex(1, juce::sendNotificationSync);
+    REQUIRE(model.steps.empty());
+
+    auto findButton = [&](const juce::String& text) -> juce::Button* {
+        for (auto* c : panel.getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*>(c); b != nullptr && b->getButtonText() == text)
+                return b;
+        return nullptr;
+    };
+    findButton("AUTO")->onClick();
+    REQUIRE((int) model.steps.size() == model.size());
+    model.select(1);
+    findButton("+ STEP")->onClick();
+    REQUIRE(model.steps.back() == std::vector<int> { 1 });
+    model.select(2);
+    panel.runStepMenu(0, (int) madizer::gui::StepMenuChoice::addSelected);
+    REQUIRE(model.steps[0] == std::vector<int> { 0, 2 });
+    panel.runStepMenu(0, (int) madizer::gui::StepMenuChoice::moveDown);
+    REQUIRE(model.steps[1] == std::vector<int> { 0, 2 });
+    const auto count = model.steps.size();
+    panel.runStepMenu(1, (int) madizer::gui::StepMenuChoice::remove);
+    REQUIRE(model.steps.size() == count - 1);
+
+    editor.pushRegionMap();
+    const auto map = processor.getRegionMap();
+    REQUIRE(map->mode == madizer::PlayMode::sequence);
+    REQUIRE(map->steps == model.steps);
+
+    // 位置の表示はエンジンの位置に合わせ、行のクリックでエンジンの位置を変える
+    processor.setSequencePosition(2);
+    panel.setPosition(processor.getSequencePosition());
+    REQUIRE(panel.getPosition() == 2);
+    panel.onPositionChosen(0);
+    REQUIRE(processor.getSequencePosition() == 0);
+    file.deleteFile();
+}

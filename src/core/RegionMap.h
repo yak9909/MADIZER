@@ -23,7 +23,16 @@ struct RegionSpec
     int key = 60;                     // 割り当てるキー（分けたとき。§3.2.3）
     float tuneSemitones = 0.0f, volumeDb = 0.0f, pan = 0.0f;   // 全体のつまみに足す
     int envSet = 0;                   // 0：セット A（ENV 1 のパラメータ）、1：セット B（RegionMap::envB）
+    float pitchHz = 0.0f;             // 代表ピッチ（解析。無声なら 0）。近い音高・順番でキーの高さに合わせるときに使う
     bool operator==(const RegionSpec&) const = default;
+};
+
+// 鳴らし方のモード（D-054、04 §3.3.1）
+enum class PlayMode
+{
+    keyMap = 0,     // キー割り当て
+    sequence,       // 順番（ステップ列。04 §3.4）
+    nearestPitch    // 近い音高（D-055）
 };
 
 // 鳴らすリージョンの並び（04）。分けないとき（sliced が false）は、先頭の 1 つを全部のキーで鳴らす（ノート 60 が元の高さ）。
@@ -33,8 +42,12 @@ struct RegionMap
     bool sliced = false;
     std::vector<RegionSpec> regions;
     AdsrSettings envB;   // ENV 1 のセット B（D-027）
+    PlayMode mode = PlayMode::keyMap;
+    std::vector<std::vector<int>> steps;   // 順番のステップ列。ステップごとに鳴らすスライスの番号（レイヤーは M6）
 
-    const RegionSpec* find(int note) const;   // 鳴らすリージョン。なければ nullptr
+    const RegionSpec* find(int note) const;   // キー割り当てで鳴らすリージョン。なければ nullptr
+    // 近い音高：代表ピッチ（TUNE を含む）が note に一番近い有声のリージョン（同じなら番号の小さいほう。04 §3.3.2）。なければ nullptr
+    const RegionSpec* nearest(int note) const;
     bool operator==(const RegionMap&) const = default;
 };
 

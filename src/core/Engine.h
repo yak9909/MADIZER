@@ -52,6 +52,19 @@ private:
     void updateVoices();   // 鳴っているボイスの高さ・ENV・左右の倍率を今の設定に合わせる
     void retune();
     const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
+    void startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);
+    void sequenceNoteOn(int note, float velocity, const MaterialPtr& material);
+
+public:
+    // 順番の位置（次に鳴らすステップの番号）。画面に出し、画面から動かす（メッセージスレッドから読み書きしてよい）
+    int getSequencePosition() const { return sequencePosition.load(); }
+    void setSequencePosition(int step) { sequencePosition = juce::jmax(0, step); }
+    static constexpr int keySwitchLow = 24, keySwitchHigh = 35;   // C0〜B0：位置を 1〜12 にする
+
+private:
+    std::atomic<int> sequencePosition { 0 };
+    int lastStep = -1;                      // 以下はオーディオスレッドだけ
+    std::int64_t lastStepTime = 0, eventTime = 0, blockTime = 0;
     void render(juce::AudioBuffer<float>& out, int start, int count);
 
     std::array<SamplerVoice, kMaxVoices> voices;

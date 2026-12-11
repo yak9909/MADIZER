@@ -393,10 +393,15 @@ private:
 };
 
 // MODE：鳴らし方のモード（D-054）と、モードで変わる中身（順番ならステップ列）
+// 順番のステップ列は SampleModel が持つ（スライスと一緒に保存・A/B）。M2
+//   + STEP：選んでいるスライスを新しいステップとして末尾に足す。AUTO：ステップ N ＝ スライス N で作り直す
+//   行をクリック：次に鳴らす位置にする。右クリック：選んでいるスライスをそのステップに重ねる・ステップを消す・上下へ動かす
+enum class StepMenuChoice { addSelected = 1, remove, moveUp, moveDown };
+
 class SequencePanel : public Panel
 {
 public:
-    SequencePanel();
+    explicit SequencePanel(SampleModel& model);
     void paint(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
@@ -404,14 +409,22 @@ public:
     void mouseExit(const juce::MouseEvent& e) override;
     int getHoveredRow() const { return hovered; }
 
+    int getMode() const { return mode.getSelectedItemIndex(); }   // 0：Key Map、1：Sequence、2：Nearest Pitch（D-054）
+    void setPosition(int step);                   // エンジンの位置を出す（次に鳴らすステップ）
+    int getPosition() const { return current; }
+    std::function<void(int)> onPositionChosen;    // 行をクリックしたとき
+    void runStepMenu(int step, int choice);
+    void refresh();                               // ステップ列が変わったあと
+
 private:
     juce::Rectangle<int> listBounds() const;
     juce::Rectangle<int> stepRow(int index) const;
     int stepAt(juce::Point<int> p) const;   // 見えているステップの行の上なら番号、なければ -1
+    juce::String stepText(int index) const;
+    SampleModel& model;
     int hovered = -1;
     juce::ComboBox mode;
-    juce::StringArray steps { "L1:3 + L2:7", "L3:2", "L1:4 + L2:8", "L1:5 + L2:9", "L3:6", "L1:6 + L2:10" };
-    int current = 1;
+    int current = 0;
     juce::TextButton addButton { "+ STEP" }, autoButton { "AUTO" };
 };
 

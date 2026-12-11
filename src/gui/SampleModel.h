@@ -283,6 +283,15 @@ public:
         clampInside(after);
     }
 
+    // ---- 順番のステップ列（04 §3.4.0。M2）：ステップごとに鳴らすスライスの番号。分け直しても残す（D-035） ----
+    std::vector<std::vector<int>> steps;
+    void makeStepsFromSlices()   // AUTO：ステップ N ＝ スライス N（D-040。手で直したステップ列は残さない）
+    {
+        steps.clear();
+        for (int i = 0; i < size(); ++i)
+            steps.push_back({ i });
+    }
+
     int size() const { return (int) regions.size(); }
     bool isWhole() const { return method == none; }
     int getMethod() const { return method; }
@@ -451,6 +460,15 @@ public:
         o->setProperty("stretch", stretches);
         o->setProperty("method", method);
         o->setProperty("sensitivity", sensitivity);
+        juce::Array<juce::var> stepList;
+        for (const auto& step : steps)
+        {
+            juce::Array<juce::var> slices;
+            for (const int s : step)
+                slices.add(s);
+            stepList.add(slices);
+        }
+        o->setProperty("steps", stepList);
         o->setProperty("selected", selected);
         o->setProperty("generation", generation);
         o->setProperty("regions", list);
@@ -464,6 +482,16 @@ public:
             return;
         method = (int) v["method"];
         sensitivity = (float) v.getProperty("sensitivity", sensitivity);   // M1 より前の保存データにはない
+        steps.clear();
+        if (const auto* stepList = v["steps"].getArray())   // M2 より前の保存データにはない
+            for (const auto& step : *stepList)
+            {
+                std::vector<int> slices;
+                if (const auto* list = step.getArray())
+                    for (const auto& s : *list)
+                        slices.push_back((int) s);
+                steps.push_back(slices);
+            }
         generation = (int) v.getProperty("generation", generation);
         regions.clear();
         for (auto& item : *list)

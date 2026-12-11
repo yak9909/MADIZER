@@ -102,6 +102,7 @@ public:
     EnvPanel& getEnvPanel() { return env; }
     LayerPanel& getLayerPanel() { return layer; }
     WaveformView& getWaveform() { return waveform; }
+    SequencePanel& getSequencePanel() { return sequence; }
     // 素材を読み込んだあと：波形と名前を差し替えて描き直す（peaks が空なら見本の波形のまま）
     void showMaterial(std::vector<float> peaks, const juce::String& name);
 
@@ -115,7 +116,7 @@ private:
     SlicePanel slice;
     EnvPanel env;
     LfoPanel lfo;
-    SequencePanel sequence;
+    SequencePanel sequence { model };
 };
 
 // PRE の処理の右クリックのメニューの項目（CHAIN の行と PROCESS の帯の見出しで同じ。設計書 §4.2）

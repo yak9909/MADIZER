@@ -290,6 +290,106 @@ TEST_CASE("sliced region maps play the slice on its key at the original pitch", 
     REQUIRE(regionMapFromVar(toVar(*map)) == *map);
 }
 
+namespace
+{
+std::shared_ptr<RegionMap> threeSlices(PlayMode mode)
+{
+    auto map = std::make_shared<RegionMap>();
+    map->sliced = true;
+    map->mode = mode;
+    for (int i = 0; i < 3; ++i)
+    {
+        RegionSpec r;
+        r.start = r.playStart = i * 300;
+        r.end = (i + 1) * 300;
+        r.key = 60 + i;
+        map->regions.push_back(r);
+    }
+    return map;
+}
+
+// 1 ブロック鳴らし、ノートを鳴らしたボイスの最初のサンプル（＝読み始めた位置）を返す
+float firstSample(Engine& engine, std::initializer_list<int> notes, int length = 64)
+{
+    juce::MidiBuffer midi;
+    for (const int n : notes)
+        midi.addEvent(juce::MidiMessage::noteOn(1, n, 1.0f), 0);
+    juce::AudioBuffer<float> out(1, length);
+    engine.process(out, midi);
+    return out.getSample(0, 0);
+}
+
+void releaseAll(Engine& engine)
+{
+    // 次のノートが和音（30 ms 以内）とみなされないよう、2048 サンプル（約 43 ms）進める
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+    juce::AudioBuffer<float> out(1, 2048);
+    engine.process(out, midi);
+}
+} // namespace
+
+TEST_CASE("sequence mode steps through the step list (04 section 3.4)", "[core]")
+{
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, 48000.0, counting(1000));
+    Engine engine;
+    engine.prepare(48000.0, 64);
+    engine.setMaterial(pool.get(id));
+    AdsrSettings env;
+    env.attackSec = env.decaySec = env.releaseSec = 0.0f;
+    env.sustainLevel = 1.0f;
+    engine.setAdsrSettings(env);
+    auto map = threeSlices(PlayMode::sequence);
+    map->steps = { { 2 }, { 0 }, { 7 } };   // 3 つ目は数を超えた番号：鳴らさない（D-035）
+    engine.setRegionMap(map);
+
+    REQUIRE(firstSample(engine, { 60 }) == Approx(600.0f));   // どのキーでもステップ 1（スライス 3）。C3 が元の高さ
+    REQUIRE(engine.getSequencePosition() == 1);
+    releaseAll(engine);
+    REQUIRE(firstSample(engine, { 64 }) == Approx(0.0f));
+    releaseAll(engine);
+    REQUIRE(firstSample(engine, { 60 }) == 0.0f);          // 数を超えた番号
+    REQUIRE(engine.getSequencePosition() == 0);            // 最後のあとは先頭へ
+    releaseAll(engine);
+
+    // 同時に押した和音は同じステップ（D-032）
+    firstSample(engine, { 60, 64 });
+    REQUIRE(engine.getSequencePosition() == 1);
+    REQUIRE(engine.activeVoiceCount() == 2);
+    releaseAll(engine);
+
+    // キースイッチ C0〜B0：位置を 1〜12 にする。音は鳴らさない
+    REQUIRE(firstSample(engine, { Engine::keySwitchLow + 2 }) == 0.0f);
+    REQUIRE(engine.getSequencePosition() == 2);
+    REQUIRE(engine.activeVoiceCount() == 0);
+}
+
+TEST_CASE("nearest pitch mode picks the closest slice and plays it at the key", "[core]")
+{
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, 48000.0, counting(1000));
+    Engine engine;
+    engine.prepare(48000.0, 64);
+    engine.setMaterial(pool.get(id));
+    AdsrSettings env;
+    env.attackSec = env.decaySec = env.releaseSec = 0.0f;
+    env.sustainLevel = 1.0f;
+    engine.setAdsrSettings(env);
+    auto map = threeSlices(PlayMode::nearestPitch);
+    map->regions[0].pitchHz = 220.0f;   // A2（ノート 57）
+    map->regions[1].pitchHz = 440.0f;   // A3（ノート 69）
+    map->regions[2].pitchHz = 0.0f;     // 無声：選ばない
+    engine.setRegionMap(map);
+
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 68, 1.0f), 0);
+    juce::AudioBuffer<float> out(1, 64);
+    engine.process(out, midi);
+    REQUIRE(out.getSample(0, 0) == Approx(300.0f));                                      // 440 Hz のスライス
+    REQUIRE(out.getSample(0, 50) == Approx(300.0f + 50.0f * std::pow(2.0f, -1.0f / 12.0f)).margin(0.5f));   // 1 半音下げて鳴らす
+}
+
 TEST_CASE("crop preview plays the original audio range once", "[core]")
 {
     MaterialPool pool;

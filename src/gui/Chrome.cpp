@@ -337,6 +337,7 @@ void MainPage::loadState(const juce::var& state)
     waveform.clearSelection();   // A/B：範囲は前の設定のものなので消す
     waveform.refresh();
     selectSlice(model.getSelected());
+    sequence.refresh();
 }
 
 void MainPage::paint(juce::Graphics& g)

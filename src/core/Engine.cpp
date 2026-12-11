@@ -109,10 +109,12 @@ void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi
             render(out, position, at - position);
             position = at;
         }
+        eventTime = blockTime + at;
         handle(meta.getMessage());
     }
     if (position < total)
         render(out, position, total - position);
+    blockTime += total;
     renderPreview(out);
 
     // マスターの音量（ブロックの中でなめらかに）
@@ -177,24 +179,81 @@ void Engine::handle(const juce::MidiMessage& m)
             v.kill();
 }
 
+namespace
+{
+// 代表ピッチの音を、押したキーの高さで鳴らすための TUNE（pitchNote を押したキーにして使う）。無声ならそのまま（C3 が元の高さ）
+RegionSpec toKeyPitch(RegionSpec region, float extraTune)
+{
+    if (region.pitchHz > 0.0f)
+        region.tuneSemitones = extraTune + (float) (60.0 - (69.0 + 12.0 * std::log2(region.pitchHz / 440.0)));
+    return region;
+}
+} // namespace
+
 void Engine::noteOn(int note, float velocity)
 {
     auto material = currentMaterial.load();
     if (material == nullptr || material->audio.getNumSamples() == 0)
         return;
-    // 鳴らすリージョン：並びがなければ素材全体。分けたときはキーが合うものだけ（なければ鳴らさない）
-    RegionSpec region;
-    int pitchNote = note;
-    if (blockMap != nullptr && ! blockMap->regions.empty())
+    // 並びがなければ素材全体
+    if (blockMap == nullptr || blockMap->regions.empty())
     {
-        const auto* found = blockMap->find(note);
-        if (found == nullptr)
-            return;
-        region = *found;
-        if (blockMap->sliced)
-            pitchNote = pitch.rootNote;   // スライスは元の高さで鳴らす（Slicex と同じ）
+        startVoice(note, velocity, material, RegionSpec {}, note);
+        return;
     }
+    switch (blockMap->mode)
+    {
+        case PlayMode::keyMap:
+        {
+            // 分けたときはキーが合うものだけ（なければ鳴らさない）。スライスは元の高さ（Slicex と同じ）
+            const auto* found = blockMap->find(note);
+            if (found != nullptr)
+                startVoice(note, velocity, material, *found, blockMap->sliced ? pitch.rootNote : note);
+            return;
+        }
+        case PlayMode::nearestPitch:
+        {
+            // 一番近い高さのスライスを、押したキーの高さで鳴らす（D-055。TUNE は判断に含め、鳴らす高さはキーに合わせる）
+            if (const auto* found = blockMap->nearest(note))
+                startVoice(note, velocity, material, toKeyPitch(*found, 0.0f), note);
+            return;
+        }
+        case PlayMode::sequence: sequenceNoteOn(note, velocity, material); return;
+    }
+}
 
+// 順番（04 §3.4）。C0〜B0 は位置を 1〜12 にするキースイッチ（音は鳴らさない）。
+// 30 ms 以内に押したノートは同じステップを鳴らす（和音の「同じステップ」。D-032）。最後のステップのあとは先頭へ
+void Engine::sequenceNoteOn(int note, float velocity, const MaterialPtr& material)
+{
+    const auto& steps = blockMap->steps;
+    if (note >= keySwitchLow && note <= keySwitchHigh)
+    {
+        if (note - keySwitchLow < (int) steps.size())
+            sequencePosition = note - keySwitchLow;
+        return;
+    }
+    if (steps.empty())
+        return;
+    const auto chordWindow = (std::int64_t) (0.03 * hostRate);
+    int step = lastStep;
+    if (lastStep < 0 || eventTime - lastStepTime > chordWindow || lastStep >= (int) steps.size())
+    {
+        step = juce::jlimit(0, (int) steps.size() - 1, sequencePosition.load() % (int) steps.size());
+        sequencePosition = (step + 1) % (int) steps.size();
+    }
+    lastStep = step;
+    lastStepTime = eventTime;
+    for (const int slice : steps[(size_t) step])
+        if (slice >= 0 && slice < (int) blockMap->regions.size())   // 数を超えた番号は鳴らさない（D-035）
+        {
+            const auto& r = blockMap->regions[(size_t) slice];
+            startVoice(note, velocity, material, toKeyPitch(r, r.tuneSemitones), note);
+        }
+}
+
+void Engine::startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
+{
     SamplerVoice* target = nullptr;
     if (activeVoiceCount() < maxVoices)
         for (auto& v : voices)

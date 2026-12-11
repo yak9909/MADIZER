@@ -61,6 +61,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         }
     };
     mainPage.getWaveform().onCropRequested = [this] { openCropWindow(); };
+    mainPage.getSequencePanel().onPositionChosen = [this](int step) { owner.setSequencePosition(step); };
     cropWindow.onApply = [this](juce::Range<juce::int64> range) {
         if (range != owner.getMaterialCrop())
             resliceOnAnalysis = true;   // 切り直したら、前の区切りは別の音を指すので分け直す
@@ -109,6 +110,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
 void MadizerAudioProcessorEditor::timerCallback()
 {
     pushRegionMap();
+    mainPage.getSequencePanel().setPosition(owner.getSequencePosition());
     if (++timerTicks % 20 == 0)
         storeSnapshot();
 }
@@ -125,6 +127,9 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     const auto at = [n](float t) { return (juce::int64) std::llround((double) juce::jlimit(0.0f, 1.0f, t) * (double) n); };
     madizer::RegionMap map;
     map.sliced = !model.isWhole();
+    map.mode = (madizer::PlayMode) juce::jlimit(0, 2, mainPage.getSequencePanel().getMode());
+    map.steps = model.steps;
+    const auto analysis = owner.getAnalysis();
     for (int i = 0; i < model.size(); ++i)
     {
         const auto& region = model.region(i);
@@ -145,6 +150,8 @@ void MadizerAudioProcessorEditor::pushRegionMap()
         r.volumeDb = s.volume;
         r.pan = s.pan;
         r.envSet = s.envSet;
+        if (analysis != nullptr)   // 近い音高・順番でキーの高さに合わせる基準（解析がまだなら 0：C3 が元の高さ）
+            r.pitchHz = madizer::representativePitch(*analysis, (int) r.start, (int) r.end);
         map.regions.push_back(r);
         if (model.isWhole())
             break;

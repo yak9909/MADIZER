@@ -56,6 +56,8 @@ public:
     // 画面を開いていなくても DAW の書き出しで鳴る
     void setRegionMap(const madizer::RegionMap& map);
     madizer::RegionMapPtr getRegionMap() const { return engine.getRegionMap(); }
+    int getSequencePosition() const { return engine.getSequencePosition(); }   // 順番の次のステップ（M2）
+    void setSequencePosition(int step) { engine.setSequencePosition(step); }
     juce::int64 getMaterialLength() const;   // 切り取ったあとの長さ。素材がなければ 0
     double getHostBpm() const { return hostBpm.load(); }   // DAW のテンポ（わからなければ 120。拍で分けるとき）
     // 切り取り窓の試聴（元の音声のサンプル位置。元の高さで 1 回）
