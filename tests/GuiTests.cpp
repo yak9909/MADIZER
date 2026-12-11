@@ -2546,6 +2546,32 @@ TEST_CASE("crop window whole, trim, ok and cancel")
     REQUIRE(cancels == 1);
     REQUIRE(applies == 1);
 
+    // 開いている間のキー（D-086）：スペースで試聴の再生・停止、Esc で CANCEL、Enter で OK。ほかのキーは受け取らない
+    auto source = cropSource();
+    juce::Range<juce::int64> previewed;
+    bool playing = false;
+    source.preview = [&](juce::Range<juce::int64> r) {
+        previewed = r;
+        playing = true;
+    };
+    source.stopPreview = [&] { playing = false; };
+    source.isPreviewing = [&] { return playing; };
+    w.open(source, { 1000, 2000 });
+    REQUIRE(w.getWantsKeyboardFocus());
+    REQUIRE(w.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
+    REQUIRE(playing);
+    REQUIRE(previewed == juce::Range<juce::int64>(1000, 2000));
+    REQUIRE(w.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
+    REQUIRE_FALSE(playing);
+    REQUIRE_FALSE(w.keyPressed(juce::KeyPress('a')));
+    w.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+    REQUIRE(w.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+    REQUIRE(cancels == 2);
+    REQUIRE_FALSE(playing);   // 閉じたら試聴を止める
+    w.open(source, { 1000, 2000 });
+    REQUIRE(w.keyPressed(juce::KeyPress(juce::KeyPress::returnKey)));
+    REQUIRE(applies == 2);
+
     // キーは受け取らない（D-016）
     juce::Array<juce::Component*> all;
     collectAll(w, all);

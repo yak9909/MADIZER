@@ -419,5 +419,8 @@ void MadizerAudioProcessorEditor::openCropWindow()
     source.sampleRate = owner.getMaterialSampleRate();
     source.snap = [this](juce::int64 pos) { return owner.snapToZeroCrossing(pos); };
     source.trim = [this](juce::Range<juce::int64> range) { return owner.trimSilence(range); };
+    source.preview = [this](juce::Range<juce::int64> range) { owner.startPreview(range); };
+    source.stopPreview = [this] { owner.stopPreview(); };
+    source.isPreviewing = [this] { return owner.isPreviewing(); };
     cropWindow.open(std::move(source), owner.getMaterialCrop());
 }

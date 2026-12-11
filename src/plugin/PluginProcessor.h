@@ -55,6 +55,10 @@ public:
     // 鳴らす範囲とループ（素材のサンプル位置。画面の選んでいるスライスから。メッセージスレッドから）
     void setPlaySpan(const madizer::PlaySpan& span) { engine.setPlaySpan(span); }
     juce::int64 getMaterialLength() const;   // 切り取ったあとの長さ。素材がなければ 0
+    // 切り取り窓の試聴（元の音声のサンプル位置。元の高さで 1 回）
+    void startPreview(juce::Range<juce::int64> range) { engine.startPreview(range.getStart(), range.getEnd()); }
+    void stopPreview() { engine.stopPreview(); }
+    bool isPreviewing() const { return engine.isPreviewing(); }
     // 今の素材（と範囲）の解析。まだ来ていなければ nullptr。先に YIN の結果が来て、あとで Harvest の結果に入れ替わる
     madizer::AnalysisPtr getAnalysis() const;
     bool isAnalysing() const { return analysing; }   // 頼んだ解析（Harvest まで）が終わっていない

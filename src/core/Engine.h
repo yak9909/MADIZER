@@ -29,6 +29,10 @@ public:
     MaterialPtr getMaterial() const { return currentMaterial.load(); }
     // 次に鳴らし始めるノートの範囲とループ（メッセージスレッドから。鳴っているノートは変えない）
     void setPlaySpan(const PlaySpan& span);
+    // 切り取り窓の試聴（メッセージスレッドから）：今の素材の元の音声の [from, to) を、元の高さで 1 回鳴らす
+    void startPreview(juce::int64 from, juce::int64 to);
+    void stopPreview() { previewOn = false; }
+    bool isPreviewing() const { return previewOn; }
 
     // 以下はオーディオスレッドから（processBlock の先頭）
     void setPitchSettings(const PitchSettings& s) { pitch = s; }
@@ -52,6 +56,15 @@ private:
     std::atomic<std::shared_ptr<const Material>> currentMaterial;
     std::atomic<juce::int64> spanStart { 0 }, spanEnd { 0 }, spanPlayStart { 0 }, spanLoopStart { 0 }, spanLoopEnd { 0 };
     std::atomic<bool> spanLoop { false }, spanExitOnRelease { false };
+
+    void renderPreview(juce::AudioBuffer<float>& out);
+    std::atomic<bool> previewOn { false };
+    std::atomic<int> previewRequest { 0 };
+    std::atomic<juce::int64> previewFrom { 0 }, previewTo { 0 };
+    int previewSeen = 0;            // 以下はオーディオスレッドだけ
+    double previewPosition = 0.0;
+    juce::int64 previewEnd = 0;
+    MaterialPtr previewMaterial;
     PitchSettings pitch;
     AdsrSettings adsr;
     LayerMix layerMix;

@@ -22,6 +22,10 @@ public:
         double sampleRate = 44100.0;
         std::function<juce::int64(juce::int64)> snap;   // 0 をまたぐ位置に寄せる
         std::function<juce::Range<juce::int64>(juce::Range<juce::int64>)> trim;   // 両端の無音を詰める
+        // 試聴（スペース）：範囲を鳴らす・止める・鳴っているか
+        std::function<void(juce::Range<juce::int64>)> preview;
+        std::function<void()> stopPreview;
+        std::function<bool()> isPreviewing;
     };
 
     // 波形の欄：ドラッグで範囲を引き、範囲の端の近く（6 画素）をつかむと端だけ動かす
@@ -46,7 +50,10 @@ public:
     ~CropWindow() override;
     void open(Source source, juce::Range<juce::int64> current);
     juce::Range<juce::int64> getRange() const { return range; }
-    void dismiss() { setVisible(false); }   // 何も呼ばずに閉じる（素材が入れ替わったとき）
+    void dismiss();   // 何も呼ばずに閉じる（素材が入れ替わったとき）
+    // 開いている間だけキーを受け取る（D-086。D-016 の例外）：スペースで試聴の再生・停止、Enter で OK、Esc で CANCEL
+    bool keyPressed(const juce::KeyPress& key) override;
+    void togglePreview();
     std::function<void(juce::Range<juce::int64>)> onApply;
     std::function<void()> onCancel;
 
@@ -59,6 +66,7 @@ private:
     void setRange(juce::int64 start, juce::int64 end, bool snapEdges);
     void updateInfo();
     void close(bool apply);
+    void releaseKeys();
 
     Source source;
     juce::Range<juce::int64> range, initial;

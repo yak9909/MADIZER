@@ -41,6 +41,53 @@ void Engine::setPlaySpan(const PlaySpan& span)
     spanExitOnRelease = span.exitLoopOnRelease;
 }
 
+void Engine::startPreview(juce::int64 from, juce::int64 to)
+{
+    previewFrom = from;
+    previewTo = to;
+    ++previewRequest;
+    previewOn = true;
+}
+
+void Engine::renderPreview(juce::AudioBuffer<float>& out)
+{
+    if (! previewOn)
+        return;
+    // 新しく頼まれたら、そのときの素材の元の音声の始まりから
+    if (const int request = previewRequest.load(); request != previewSeen)
+    {
+        previewSeen = request;
+        previewMaterial = currentMaterial.load();
+        previewPosition = (double) previewFrom.load();
+        previewEnd = previewTo.load();
+    }
+    if (previewMaterial == nullptr || previewMaterial->original == nullptr)
+    {
+        previewOn = false;
+        return;
+    }
+    const auto& audio = *previewMaterial->original;
+    const juce::int64 end = juce::jmin<juce::int64>(previewEnd, audio.getNumSamples());
+    const double step = previewMaterial->sampleRate / hostRate;   // 元の高さで鳴らす
+    for (int s = 0; s < out.getNumSamples(); ++s)
+    {
+        const auto i = (juce::int64) previewPosition;
+        if (i + 1 >= end)
+        {
+            previewOn = false;
+            return;
+        }
+        const float t = (float) (previewPosition - (double) i);
+        for (int c = 0; c < out.getNumChannels(); ++c)
+        {
+            const int source = juce::jmin(c, audio.getNumChannels() - 1);
+            const float a = audio.getSample(source, (int) i), b = audio.getSample(source, (int) i + 1);
+            out.addSample(c, s, a + (b - a) * t);
+        }
+        previewPosition += step;
+    }
+}
+
 void Engine::setMaxVoices(int n)
 {
     maxVoices = juce::jlimit(1, kMaxVoices, n);
@@ -77,6 +124,7 @@ void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi
     }
     if (position < total)
         render(out, position, total - position);
+    renderPreview(out);
 
     // マスターの音量（ブロックの中でなめらかに）
     for (int s = 0; s < total; ++s)

@@ -157,6 +157,24 @@ TEST_CASE("voice plays from the start position, loops and stops at the span end"
     REQUIRE_FALSE(v.isActive());
 }
 
+TEST_CASE("crop preview plays the original audio range once", "[core]")
+{
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, 48000.0, counting(1000));
+    REQUIRE(pool.recrop(id, 500, 600));   // 試聴は切り取る前の元の音声から鳴らす
+    Engine engine;
+    engine.prepare(48000.0, 512);
+    engine.setMaterial(pool.get(id));
+    engine.startPreview(100, 300);
+    REQUIRE(engine.isPreviewing());
+    juce::AudioBuffer<float> out(2, 512);
+    engine.process(out, {});
+    REQUIRE(out.getSample(0, 0) == Approx(100.0f).margin(1.0f));
+    REQUIRE(out.getSample(1, 150) == Approx(250.0f).margin(1.0f));
+    REQUIRE(out.getSample(0, 300) == 0.0f);
+    REQUIRE_FALSE(engine.isPreviewing());
+}
+
 TEST_CASE("loadAudioFile keeps sample rate and channel count", "[core]")
 {
     auto file = test::writeTempWav(juce::AudioBuffer<float>(2, 100), 44100.0);

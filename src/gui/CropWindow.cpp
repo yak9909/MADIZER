@@ -1,4 +1,5 @@
 #include "gui/CropWindow.h"
+#include "gui/HostFocus.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/Palette.h"
@@ -145,7 +146,7 @@ CropWindow::CropWindow() : body(std::make_unique<Body>())
     cancelButton.onClick = [this] { close(false); };
     okButton.onClick = [this] { close(true); };
 
-    // キーは受け取らない（D-016）。エディタの一括の処理より後に作られることもあるので、ここで外す
+    // 中の部品はキーを受け取らない（D-016）。窓そのものは開いている間だけ受け取る（open）
     disableKeyboardFocus(*this);
 }
 
@@ -160,6 +161,53 @@ void CropWindow::open(Source newSource, juce::Range<juce::int64> current)
     setVisible(true);
     toFront(false);
     repaint();
+    // 開いている間だけキーを受け取る（D-086）。閉じたら DAW の窓に返す（HostFocus.h）
+    setWantsKeyboardFocus(true);
+    if (isShowing())
+    {
+        rememberHostFocus(*this);
+        grabKeyboardFocus();
+    }
+}
+
+void CropWindow::releaseKeys()
+{
+    if (source.stopPreview)
+        source.stopPreview();
+    if (hasKeyboardFocus(true))
+        giveAwayKeyboardFocus();
+    setWantsKeyboardFocus(false);
+    giveBackHostFocus(*this);
+}
+
+void CropWindow::dismiss()
+{
+    releaseKeys();
+    setVisible(false);
+}
+
+void CropWindow::togglePreview()
+{
+    if (source.isPreviewing && source.isPreviewing())
+    {
+        if (source.stopPreview)
+            source.stopPreview();
+    }
+    else if (source.preview)
+        source.preview(range);
+}
+
+bool CropWindow::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::spaceKey)
+        togglePreview();
+    else if (key == juce::KeyPress::returnKey)
+        close(true);
+    else if (key == juce::KeyPress::escapeKey)
+        close(false);
+    else
+        return false;
+    return true;
 }
 
 void CropWindow::setRange(juce::int64 start, juce::int64 end, bool snapEdges)
@@ -187,12 +235,13 @@ void CropWindow::updateInfo()
 {
     const double rate = source.sampleRate > 0.0 ? source.sampleRate : 44100.0;
     info.setText("START " + seconds(range.getStart(), rate) + "     END " + seconds(range.getEnd(), rate) + "     LENGTH "
-                     + seconds(range.getLength(), rate),
+                     + seconds(range.getLength(), rate) + "          SPACE: PREVIEW   ENTER: OK   ESC: CANCEL",
                  juce::dontSendNotification);
 }
 
 void CropWindow::close(bool apply)
 {
+    releaseKeys();
     setVisible(false);
     if (apply)
     {
