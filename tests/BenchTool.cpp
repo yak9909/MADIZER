@@ -280,7 +280,7 @@ TEST_CASE("measure playback methods", "[.][bench]")
                      { (madizer::ModSource) ((int) madizer::ModSource::env1 + 1), madizer::ModTarget::crs, 0.1f, false },
                      { madizer::ModSource::macro1, madizer::lfoTarget(0, 0), 0.3f, false } };
     for (const bool withLinks : { false, true })
-    for (const int method : { 0, 1, 2, 3 })
+    for (const int method : { 0, 1, 2, 3, 4 })   // 4 はリサンプル再生 ＋ STRETCH
         for (const auto [notes, unison] : { std::pair { 8, 1 }, std::pair { 1, 16 }, std::pair { 8, 16 } })
         {
             madizer::Engine engine;
@@ -290,7 +290,8 @@ TEST_CASE("measure playback methods", "[.][bench]")
             engine.setWavetable(0, table);
             engine.setMaxVoices(64);
             madizer::PlaybackSettings p;
-            p.method = (madizer::PlaybackMethod) method;
+            p.method = method == 4 ? madizer::PlaybackMethod::resample : (madizer::PlaybackMethod) method;
+            p.stretch = method == 4;
             engine.setPlayback(p);
             engine.setUnison({ unison, 0.3f, 0.5f, 0.0f });
             if (withLinks)
@@ -306,7 +307,7 @@ TEST_CASE("measure playback methods", "[.][bench]")
                 for (int b = 0; b < (int) (fs / 512); ++b)
                     engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
             });
-            std::cout << (withLinks ? "[4 links] " : "") << madizer::params::playbackNames[method] << " " << notes << " notes x UNI " << unison << ": " << ms
+            std::cout << (withLinks ? "[4 links] " : "") << (method == 4 ? juce::String ("Resample+STRETCH") : madizer::params::playbackNames[method]) << " " << notes << " notes x UNI " << unison << ": " << ms
                       << " ms per second (" << ms / 10.0 << " % of real time)\n";
         }
 }

@@ -13,6 +13,8 @@ class Stretcher
 public:
     Stretcher();
     ~Stretcher();
+    Stretcher(Stretcher&&) noexcept;   // ボイスを値で動かせるように（テストの startedVoice など）
+    Stretcher& operator=(Stretcher&&) noexcept;
     void prepare(double hostRate);   // メッセージスレッド（Engine::prepare）
     static constexpr int maxInput = 1 << 15;   // 1 回に詰められる入力の数（チャンネルごと）
 

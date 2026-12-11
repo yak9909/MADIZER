@@ -489,3 +489,31 @@ TEST_CASE("without the demo content, SLICE BY follows the model through reopenin
     file.deleteFile();
 }
 #endif
+
+TEST_CASE("the STRETCH button sets the layer's parameter and shows SPEED and the formant knobs (2026-12-12)", "[binding]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& panel = editor.getMainPage().getLayerPanel();
+    REQUIRE(panel.getPlayback().getSelectedItemIndex() == 0);   // Resample
+    REQUIRE(panel.getStretch().isVisible());
+    REQUIRE_FALSE(panel.knob("speed").isVisible());
+    REQUIRE_FALSE(panel.knob("shift").isEnabled());   // リサンプル再生ではフォルマントが効かない
+
+    panel.getStretch().setToggleState(true, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::stretch) == 1.0f);
+    REQUIRE(panel.knob("speed").isVisible());
+    REQUIRE(panel.knob("shift").isEnabled());
+    REQUIRE(panel.knob("keep").isEnabled());
+
+    // レイヤー 2 は別のパラメータ
+    editor.getMainPage().selectLayer(1);
+    REQUIRE_FALSE(panel.getStretch().getToggleState());
+    panel.getStretch().setToggleState(true, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::layerId(params::stretch, 1).toRawUTF8()) == 1.0f);
+
+    // PSOLA ではボタンを隠す
+    panel.getPlayback().setSelectedItemIndex(1, juce::sendNotificationSync);
+    REQUIRE_FALSE(panel.getStretch().isVisible());
+}

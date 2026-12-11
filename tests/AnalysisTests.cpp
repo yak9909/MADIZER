@@ -526,3 +526,129 @@ TEST_CASE("SPEED 0% with Trigger still releases on note off")
         engine.process(block, {});
     REQUIRE(engine.activeVoiceCount() == 0);
 }
+
+// ---- タイムストレッチ（リサンプル再生の STRETCH。2026-12-12-playback-rework-design.md §1-3） ----
+namespace
+{
+struct StretchRun
+{
+    std::vector<float> out;
+    double stoppedAt = -1.0;   // 鳴り終わった時刻（秒）。上限まで鳴っていたら -1
+};
+
+// 素材を STRETCH で鳴らし、鳴り終わるか seconds までの出力（左）を返す
+StretchRun runStretch(const std::vector<float>& x, double materialRate, int note, float speed, float keep, double seconds)
+{
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("x", {}, materialRate, bufferOf(x));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    PlaybackSettings p;
+    p.method = PlaybackMethod::resample;
+    p.stretch = true;
+    p.speed = speed;
+    p.formantKeep = keep;
+    engine.setPlayback(p);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
+    StretchRun run;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (seconds * fs / 512); ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        run.out.insert(run.out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+        if (engine.activeVoiceCount() == 0)
+        {
+            run.stoppedAt = (double) (b + 1) * 512.0 / fs;
+            break;
+        }
+    }
+    return run;
+}
+
+std::vector<float> slice(const std::vector<float>& x, double fromSec, double toSec, double fs)
+{
+    return { x.begin() + (long) (fromSec * fs), x.begin() + (long) std::min((double) x.size(), toSec * fs) };
+}
+
+// 倍音の大きさの重心（Hz）。f0 の倍音ごとに、その周波数の成分の強さを求める
+double harmonicCentroid(const std::vector<float>& x, double f0, double fs)
+{
+    double weighted = 0.0, total = 0.0;
+    for (int k = 1; k * f0 < 8000.0; ++k)
+    {
+        double re = 0.0, im = 0.0;
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const double ph = 6.283185307179586 * k * f0 * (double) i / fs;
+            re += x[i] * std::cos(ph);
+            im += x[i] * std::sin(ph);
+        }
+        const double power = re * re + im * im;
+        weighted += power * k * f0;
+        total += power;
+    }
+    return total > 0.0 ? weighted / total : 0.0;
+}
+
+// 220 Hz の倍音を、1000 Hz を山にした包絡（フォルマントの代わり）で足した音
+std::vector<float> formantVowel(double seconds, double fs)
+{
+    std::vector<float> out((size_t) (seconds * fs));
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        double v = 0.0;
+        for (int k = 1; k * 220.0 < 8000.0; ++k)
+        {
+            const double f = k * 220.0;
+            const double amp = std::exp(-std::pow((f - 1000.0) / 500.0, 2.0));
+            v += amp * std::sin(6.283185307179586 * f * (double) i / fs);
+        }
+        out[i] = (float) (0.3 * v);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("time stretch changes the pitch without the length, and SPEED changes the length without the pitch")
+{
+    const double fs = 44100.0;
+    const auto saw = sawtooth(220.0, 1.0, fs);
+
+    SECTION("an octave up keeps the length of the material")
+    {
+        const auto run = runStretch(saw, fs, 72, 1.0f, 1.0f, 2.0);
+        REQUIRE(voicedMedian(track(PitchMethod::yin, slice(run.out, 0.1, 0.8, fs), fs)) == Catch::Approx(440.0).epsilon(0.02));
+        REQUIRE(run.stoppedAt > 0.95);    // リサンプル再生なら 0.5 秒で終わる
+        REQUIRE(run.stoppedAt < 1.35);    // 素材の 1 秒 ＋ 出力の遅れ ＋ 50 ms
+    }
+    SECTION("SPEED 50% doubles the length at the original pitch")
+    {
+        const auto run = runStretch(saw, fs, 60, 0.5f, 1.0f, 2.6);
+        REQUIRE(voicedMedian(track(PitchMethod::yin, slice(run.out, 0.1, 1.8, fs), fs)) == Catch::Approx(220.0).epsilon(0.02));
+        REQUIRE(run.stoppedAt > 1.9);
+        REQUIRE(run.stoppedAt < 2.4);
+    }
+    SECTION("a material at another sample rate keeps its length and pitch")
+    {
+        const auto run = runStretch(sawtooth(220.0, 1.0, 22050.0), 22050.0, 60, 1.0f, 1.0f, 2.0);
+        REQUIRE(voicedMedian(track(PitchMethod::yin, slice(run.out, 0.1, 0.8, fs), fs)) == Catch::Approx(220.0).epsilon(0.02));
+        REQUIRE(run.stoppedAt > 0.95);
+        REQUIRE(run.stoppedAt < 1.35);
+    }
+}
+
+TEST_CASE("time stretch keeps the formant by KEEP when the pitch changes")
+{
+    const double fs = 44100.0;
+    const auto vowel = formantVowel(1.0, fs);
+    const auto kept = runStretch(vowel, fs, 72, 1.0f, 1.0f, 0.8);
+    const auto moved = runStretch(vowel, fs, 72, 1.0f, 0.0f, 0.8);
+    const double keptCentroid = harmonicCentroid(slice(kept.out, 0.2, 0.7, fs), 440.0, fs);
+    const double movedCentroid = harmonicCentroid(slice(moved.out, 0.2, 0.7, fs), 440.0, fs);
+    INFO("KEEP 100%: " << keptCentroid << " Hz, KEEP 0%: " << movedCentroid << " Hz");
+    REQUIRE(keptCentroid < 1500.0);    // 元の山（1000 Hz）の近く
+    REQUIRE(movedCentroid > 1700.0);   // 高さと一緒に 2000 Hz の方へ
+}

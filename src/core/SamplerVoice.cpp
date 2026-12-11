@@ -229,7 +229,8 @@ int SamplerVoice::gatherStretchInput(int count)
 void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample, int numSamples)
 {
     const double sourcePerHost = material->sampleRate / hostRate;
-    const double rate = juce::jmax(0.0, (double) playback.speed);   // 出力 1 に対する入力の数（素材の速さ）
+    // 出力 1 に対する入力（素材のサンプル）の数。素材とホストのサンプルレートが違っても、SPEED 100% で元の長さ
+    const double rate = juce::jmax(0.0, (double) playback.speed) * sourcePerHost;
     const double pitchScale = ratio / sourcePerHost;
     stretcher.setTranspose(ratio);
     // compensate で高さを変えてもフォルマントを保ち、そこから (高さ)^(1 − KEEP) と SHIFT だけ動かす。

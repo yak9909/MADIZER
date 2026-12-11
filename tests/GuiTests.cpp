@@ -72,11 +72,11 @@ TEST_CASE("dropping a source on a knob connects them, and own knobs refuse their
     MadizerAudioProcessorEditor editor(processor);
     auto& matrix = editor.getModulationHub().matrix;
 
-    auto* shift = findKnob(editor, "layer1.shift");
+    auto* shift = findKnob(editor, "layer1.vol");
     REQUIRE(shift != nullptr);
     dropSource(*shift, "ENV 2");
     dropSource(*shift, "MACRO 3");
-    REQUIRE(matrix.linksTo("layer1.shift").size() == 2);
+    REQUIRE(matrix.linksTo("layer1.vol").size() == 2);
 
     auto* master = findKnob(editor, "master.volume");
     REQUIRE(master != nullptr);
@@ -1458,10 +1458,10 @@ TEST_CASE("Alt-dragging a modulated knob changes the amount, not the value")
     MadizerAudioProcessor processor;
     MadizerAudioProcessorEditor editor(processor);
     auto& matrix = editor.getModulationHub().matrix;
-    auto* shift = findKnob(editor, "layer1.shift");
+    auto* shift = findKnob(editor, "layer1.vol");
     REQUIRE(shift != nullptr);
     dropSource(*shift, "ENV 2");
-    const double before = matrix.find("ENV 2", "layer1.shift")->amount;
+    const double before = matrix.find("ENV 2", "layer1.vol")->amount;
     auto& slider = shift->getSlider();
     const double value = slider.getValue();
     const auto alt = juce::ModifierKeys(juce::ModifierKeys::altModifier | juce::ModifierKeys::leftButtonModifier);
@@ -1469,7 +1469,7 @@ TEST_CASE("Alt-dragging a modulated knob changes the amount, not the value")
     slider.mouseDown(mouseAt(slider, press, alt));
     slider.mouseDrag(mouseAt(slider, press.translated(0, 60), alt, press));
     slider.mouseUp(mouseAt(slider, press.translated(0, 60), juce::ModifierKeys::altModifier, press));
-    REQUIRE(matrix.find("ENV 2", "layer1.shift")->amount == Catch::Approx(before - 0.5));
+    REQUIRE(matrix.find("ENV 2", "layer1.vol")->amount == Catch::Approx(before - 0.5));
     REQUIRE(slider.getValue() == Catch::Approx(value));
 }
 
@@ -1479,7 +1479,7 @@ TEST_CASE("the modulation ring can be grabbed anywhere outside the dial")
     juce::ScopedJuceInitialiser_GUI juceInit;
     MadizerAudioProcessor processor;
     MadizerAudioProcessorEditor editor(processor);
-    auto* shift = findKnob(editor, "layer1.shift");
+    auto* shift = findKnob(editor, "layer1.vol");
     REQUIRE(shift != nullptr);
     const auto corner = shift->getSlider().getBounds().getTopLeft().translated(1, 1);   // 本体の四角の角：輪の外
     REQUIRE(shift->getComponentAt(corner) == &shift->getSlider());   // つないでいなければ本体
@@ -2194,12 +2194,12 @@ TEST_CASE("the MATRIX lists the connections and edits them (09 section 3.4)")
     auto& matrix = page.getMatrix();
 
     // つまみに落とした接続が行になる
-    dropSource(*findKnob(editor, "layer1.shift"), "ENV 2");
+    dropSource(*findKnob(editor, "layer1.vol"), "ENV 2");
     dropSource(*findKnob(editor, "master.volume"), "LFO 1");
     editor.showPage(2);
     REQUIRE(matrix.numRows() == 2);
     REQUIRE(matrix.rowAt(0)->source.getText() == "ENV 2");
-    REQUIRE(matrix.rowAt(0)->target.getText() == "LAYER 1 SHIFT");
+    REQUIRE(matrix.rowAt(0)->target.getText() == "LAYER 1 VOL");
     REQUIRE(matrix.rowAt(1)->target.getText() == "MASTER VOL");
 
     // 量・両側・バイパス

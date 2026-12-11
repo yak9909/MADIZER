@@ -15,6 +15,8 @@ struct Stretcher::Impl
 
 Stretcher::Stretcher() : impl(std::make_unique<Impl>()) {}
 Stretcher::~Stretcher() = default;
+Stretcher::Stretcher(Stretcher&&) noexcept = default;
+Stretcher& Stretcher::operator=(Stretcher&&) noexcept = default;
 
 void Stretcher::prepare(double hostRate)
 {
