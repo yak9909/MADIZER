@@ -1753,7 +1753,8 @@ TEST_CASE("the range menu only adds stretch markers at both ends")
     wave.setSelection(0.25f, 0.55f);   // スライスをまたいでよい
     const int x = wave.xOf(0.4f);
     const auto items = menuItems(wave.stretchMenu(x));
-    REQUIRE(items.size() == 3);   // 伸び縮みの項目 1 つ、Add Slice Here（M1）、Crop Sample...（段階 2）
+    REQUIRE(items.size() == 4);   // Find Loop in Selection（2026-12-12）、伸び縮みの項目 1 つ、Add Slice Here（M1）、Crop Sample...（段階 2）
+    REQUIRE(items.at((int) StretchMenuItem::findLoop));   // 範囲の中で開いたので押せる
     REQUIRE(items.at((int) StretchMenuItem::addMarkers));
     REQUIRE(items.count((int) StretchMenuItem::addSlice) == 1);
     REQUIRE(items.count((int) StretchMenuItem::cropSample) == 1);
@@ -1765,7 +1766,8 @@ TEST_CASE("the range menu only adds stretch markers at both ends")
     REQUIRE_FALSE(wave.hasSelection());
     // 印の上の右クリックは消すだけ。ほかの所は、その位置に 1 つ付ける
     const auto onMarker = menuItems(wave.stretchMenu(wave.stretchMarkerX(0)));
-    REQUIRE(onMarker.size() == 3);
+    REQUIRE(onMarker.size() == 4);   // Find Loop in Selection（範囲がないので灰色）を含む
+    REQUIRE_FALSE(onMarker.at((int) StretchMenuItem::findLoop));
     REQUIRE(onMarker.count((int) StretchMenuItem::removeMarker) == 1);
     const int elsewhere = wave.xOf(0.8f);
     REQUIRE(menuItems(wave.stretchMenu(elsewhere)).at((int) StretchMenuItem::addMarker));
