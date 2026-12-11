@@ -72,7 +72,9 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         updateAnalysisViews();
     };
     owner.onSnapshotRestored = [this] {
-        // 状態を戻したあと（DAW がプロジェクトを開いた）：つなぎを外してから写しを戻し、つなぎ直す
+        // 状態を戻したあと（DAW がプロジェクトを開いた）：つなぎを外してから写しを戻し、つなぎ直す。
+        // 切り取り窓は前の素材の長さと波形を持っているので、開いていたら閉じる
+        cropWindow.dismiss();
         sliderAttachments.clear();
         voicesAttachment.reset();
         restoreSnapshot();

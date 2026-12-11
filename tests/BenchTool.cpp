@@ -2,6 +2,7 @@
 
 #include "TestSignals.h"
 #include "core/Analysis.h"
+#include "core/LoopCandidates.h"
 #include "core/PitchTracking.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
@@ -239,5 +240,20 @@ TEST_CASE("measure whole analysis", "[.][bench]")
             std::cout << "analyse (" << (method == madizer::PitchMethod::harvest ? "Harvest" : "YIN") << ") " << seconds
                       << " s: " << ms << " ms, envelope " << result->envelopeDb.size() * sizeof(float) / 1048576.0 << " MB\n";
         }
+    }
+}
+
+// ループ候補（メッセージスレッドで計算する。範囲全体、ビブラートつきのこぎり波）
+TEST_CASE("measure loop candidates", "[.][bench]")
+{
+    for (const double seconds : { 10.0, 60.0 })
+    {
+        const auto x = testsignals::sawtooth(220.0, seconds, 44100.0, 50.0, 5.0);
+        juce::AudioBuffer<float> buffer(1, (int) x.size());
+        buffer.copyFrom(0, 0, x.data(), (int) x.size());
+        const auto analysis = madizer::analyse(buffer, 44100.0, madizer::AnalysisSettings {});
+        size_t count = 0;
+        const auto ms = averageMs(1, [&] { count = madizer::findLoopCandidates(*analysis, 0, analysis->numSamples).size(); });
+        std::cout << "loop candidates " << seconds << " s: " << ms << " ms (" << count << " kept)\n";
     }
 }

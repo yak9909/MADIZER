@@ -37,7 +37,31 @@ float correlation(const std::vector<float>& x, int start, int end, int window)
     return (float) juce::jmax(0.0, ab / std::sqrt(aa * bb));
 }
 
-// 点数（設計書 §3-5）：0.4 × 相関 + 0.2 × ピッチの近さ + 0.2 × 音量の近さ + 0.2 × 包絡の近さ
+// 包絡の項を計算する候補の数。包絡の差（1025 点）は重いので、ほかの項の点数で上位に残ったものだけに計算する
+// （60 秒の範囲で 389 ms かかっていた。包絡の重みは 0.2 なので、順位はほとんど変わらない）
+constexpr size_t envelopeShortlist = 512;
+// 始まりの位置の数の上限。長い範囲では等間隔に間引く（細かく選びたいときは、人が探す範囲を狭める。D-067）
+constexpr size_t maxStarts = 2000;
+
+size_t startStride(size_t count)
+{
+    return count > maxStarts ? (count + maxStarts - 1) / maxStarts : 1;
+}
+
+// 包絡の近さ：exp(−平均の dB の差 / 6)。包絡がなければ 1
+float envelopeCloseness(const Analysis& a, int start, int end)
+{
+    const float *ea = a.envelopeFrame(a.frameAt(start)), *eb = a.envelopeFrame(a.frameAt(end));
+    if (ea == nullptr || eb == nullptr)
+        return 1.0f;
+    double sum = 0.0;
+    for (int k = 0; k < a.envelopeBins; ++k)
+        sum += std::abs(ea[k] - eb[k]);
+    return std::exp(-(float) (sum / a.envelopeBins) / 6.0f);
+}
+
+// 点数の包絡より前の部分（設計書 §3-5）：0.4 × 相関 + 0.2 × ピッチの近さ + 0.2 × 音量の近さ。
+// これに 0.2 × 包絡の近さを足したものが点数
 float score(const Analysis& a, int start, int end, int window)
 {
     const float c = correlation(a.mono, start, end, window);
@@ -49,15 +73,7 @@ float score(const Analysis& a, int start, int end, int window)
         p = 1.0f;
     const int frameA = a.frameAt(start), frameB = a.frameAt(end);
     const float l = std::exp(-std::abs(a.loudnessDb[(size_t) frameA] - a.loudnessDb[(size_t) frameB]) / 3.0f);
-    float e = 1.0f;
-    if (const float *ea = a.envelopeFrame(frameA), *eb = a.envelopeFrame(frameB); ea != nullptr && eb != nullptr)
-    {
-        double sum = 0.0;
-        for (int k = 0; k < a.envelopeBins; ++k)
-            sum += std::abs(ea[k] - eb[k]);
-        e = std::exp(-(float) (sum / a.envelopeBins) / 6.0f);
-    }
-    return 0.4f * c + 0.2f * p + 0.2f * l + 0.2f * e;
+    return 0.4f * c + 0.2f * p + 0.2f * l;
 }
 } // namespace
 
@@ -82,7 +98,7 @@ std::vector<LoopCandidateSamples> findLoopCandidates(const Analysis& a, int from
         const auto begin = std::lower_bound(a.pitchMarks.begin(), a.pitchMarks.end(), from);
         const auto finish = std::lower_bound(a.pitchMarks.begin(), a.pitchMarks.end(), to);
         const std::vector<int> marks(begin, finish);
-        for (size_t i = 0; i < marks.size(); ++i)
+        for (size_t i = 0; i < marks.size(); i += startStride(marks.size()))
         {
             const float hz = a.f0At(marks[i]);
             if (hz <= 0.0f)
@@ -109,7 +125,7 @@ std::vector<LoopCandidateSamples> findLoopCandidates(const Analysis& a, int from
             if (a.mono[(size_t) s - 1] < 0.0f && a.mono[(size_t) s] >= 0.0f
                 && (crossings.empty() || s - crossings.back() >= (int) unit))
                 crossings.push_back(s);
-        for (size_t i = 0; i < crossings.size(); ++i)
+        for (size_t i = 0; i < crossings.size(); i += startStride(crossings.size()))
             for (const int k : lengths)
             {
                 const auto j = std::lower_bound(crossings.begin(), crossings.end(), crossings[i] + (int) std::lround(k * unit));
@@ -119,8 +135,13 @@ std::vector<LoopCandidateSamples> findLoopCandidates(const Analysis& a, int from
             }
     }
 
-    std::stable_sort(all.begin(), all.end(),
-                     [](const Scored& l, const Scored& r) { return l.candidate.score > r.candidate.score; });
+    const auto better = [](const Scored& l, const Scored& r) { return l.candidate.score > r.candidate.score; };
+    std::stable_sort(all.begin(), all.end(), better);
+    if (all.size() > envelopeShortlist)
+        all.resize(envelopeShortlist);
+    for (auto& s : all)
+        s.candidate.score += 0.2f * envelopeCloseness(a, s.candidate.start, s.candidate.end);
+    std::stable_sort(all.begin(), all.end(), better);
     std::vector<LoopCandidateSamples> out;
     for (const auto& s : all)
     {

@@ -114,6 +114,57 @@ TEST_CASE("restored crop is clamped when the file got shorter", "[processor]")
     file.deleteFile();
 }
 
+TEST_CASE("an empty saved crop does not shrink the material to one sample", "[processor]")
+{
+    // 段階 1 の保存（範囲がない）→ ファイルが見つからない状態で開いて保存し直す → ファイルを戻して開く
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav();
+    juce::MemoryBlock phase1;
+    {
+        MadizerAudioProcessor p;
+        REQUIRE(p.loadMaterialFile(file, false));
+        juce::MemoryBlock saved;
+        p.getStateInformation(saved);
+        auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), (int) saved.getSize());
+        xml->removeAttribute("materialCropStart");
+        xml->removeAttribute("materialCropEnd");
+        juce::AudioProcessor::copyXmlToBinary(*xml, phase1);
+    }
+    const auto away = file.getSiblingFile(file.getFileNameWithoutExtension() + "-away.wav");
+    REQUIRE(file.moveFileTo(away));
+    juce::MemoryBlock resaved;
+    {
+        MadizerAudioProcessor q;
+        q.setStateInformation(phase1.getData(), (int) phase1.getSize());
+        REQUIRE_FALSE(q.isMaterialLoaded());
+        q.getStateInformation(resaved);
+    }
+    REQUIRE(away.moveFileTo(file));
+    MadizerAudioProcessor r;
+    r.setStateInformation(resaved.getData(), (int) resaved.getSize());
+    REQUIRE(r.getMaterialCrop() == juce::Range<juce::int64>(0, 48000));
+    file.deleteFile();
+}
+
+TEST_CASE("a saved crop past the end of a shorter file uses the whole file", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav();
+    juce::MemoryBlock saved;
+    {
+        MadizerAudioProcessor p;
+        REQUIRE(p.loadMaterialFile(file, false));
+        REQUIRE(p.setMaterialCrop(30000, 40000));
+        p.getStateInformation(saved);
+    }
+    auto shorter = madizer::test::writeTempWav(madizer::test::sine(440.0, 48000.0, 10000), 48000.0);
+    REQUIRE(shorter.moveFileTo(file));
+    MadizerAudioProcessor q;
+    q.setStateInformation(saved.getData(), (int) saved.getSize());
+    REQUIRE(q.getMaterialCrop() == juce::Range<juce::int64>(0, 10000));
+    file.deleteFile();
+}
+
 TEST_CASE("snapping and trimming use the original audio", "[processor]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;

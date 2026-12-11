@@ -46,6 +46,7 @@ public:
     ~CropWindow() override;
     void open(Source source, juce::Range<juce::int64> current);
     juce::Range<juce::int64> getRange() const { return range; }
+    void dismiss() { setVisible(false); }   // 何も呼ばずに閉じる（素材が入れ替わったとき）
     std::function<void(juce::Range<juce::int64>)> onApply;
     std::function<void()> onCancel;
 

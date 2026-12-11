@@ -287,8 +287,11 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
         const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
         if (file != juce::File() && loadMaterialFile(file, false))
         {
-            // 範囲で切ってから解析を頼む（ファイルが短くなっていたら範囲を収める）
-            if (! hasCrop || ! setMaterialCrop(crop.getStart(), crop.getEnd()))
+            // 範囲で切ってから解析を頼む（ファイルが短くなっていたら範囲を収める）。
+            // 範囲が空（ファイルが見つからないまま保存し直した段階 1 のプロジェクト）や、始まりがファイルの外のときは、
+            // 範囲を使わず全体のまま（1 サンプルの素材にしない）
+            const bool usable = hasCrop && ! crop.isEmpty() && crop.getStart() < getOriginalLength();
+            if (! usable || ! setMaterialCrop(crop.getStart(), crop.getEnd()))
                 requestAnalysis();
         }
         else
