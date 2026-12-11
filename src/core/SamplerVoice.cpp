@@ -9,6 +9,7 @@ void SamplerVoice::setSampleRate(double hostSampleRate)
     hostRate = hostSampleRate;
     adsr.setSampleRate(hostSampleRate);
     gainLeft.reset(hostSampleRate, 0.02);
+    stretcher.prepare(hostSampleRate);
     gainRight.reset(hostSampleRate, 0.02);
 }
 
@@ -36,6 +37,9 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     released = releaseAtLoop = skipLoop = false;
     psola.reset();
     resynth.reset();
+    stretchStarted = sourceEnded = false;
+    stretchDebt = 0.0;
+    tailLeft = 0;
     wavePhase = 0.0;
     // 再合成の SCAN：読み始める位置をリージョンの中でずらす
     if (playback.method == PlaybackMethod::resynth && playback.scan > 0.0f && end > start)
@@ -146,7 +150,7 @@ double SamplerVoice::stepPerSample() const
     // PSOLA・再合成は長さを SPEED で決め、高さとは別に進む。リサンプル再生は高さの倍率で進む。波形テーブルは進まない
     if (usesWavetable())
         return 0.0;
-    if (usesAnalysis())
+    if (usesAnalysis() || usesStretch())
         return juce::jmax(0.0, (double) playback.speed) * material->sampleRate / hostRate;
     return ratio;
 }
@@ -193,10 +197,98 @@ void SamplerVoice::advanceLoop()
     }
 }
 
+int SamplerVoice::gatherStretchInput(int count)
+{
+    count = juce::jlimit(0, Stretcher::maxInput, count);
+    float* left = stretcher.input(0);
+    float* right = stretcher.input(1);
+    const int channels = material->audio.getNumChannels();
+    const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
+    for (int i = 0; i < count; ++i)
+    {
+        if (sourceEnded || position > last || position < 0.0)
+        {
+            sourceEnded = true;
+            left[i] = right[i] = 0.0f;
+            continue;
+        }
+        left[i] = readChannel(0, position);
+        right[i] = channels > 1 ? readChannel(1, position) : left[i];
+        // 伸び縮みの印：今いる区間の倍率で、素材を読む速さを割る（D-076。出力の長さが伸びる）
+        double advance = 1.0;
+        if (stretchMap != nullptr && ! stretchMap->stretch.empty())
+            advance = 1.0 / juce::jmax(1e-3, stretchMap->stretchRate(position));
+        position += advance * direction;
+        advanceLoop();
+    }
+    return count;
+}
+
+// タイムストレッチ（§1-3）：高さは ratio（キー・ピッチ・素材とホストのサンプルレートの違い）、長さは SPEED、
+// フォルマントは KEEP（高さを変えても保つ割合）と SHIFT（半音）。鳴らし始めは出力の頭を素材の頭にそろえる
+void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample, int numSamples)
+{
+    const double sourcePerHost = material->sampleRate / hostRate;
+    const double rate = juce::jmax(0.0, (double) playback.speed);   // 出力 1 に対する入力の数（素材の速さ）
+    const double pitchScale = ratio / sourcePerHost;
+    stretcher.setTranspose(ratio);
+    // compensate で高さを変えてもフォルマントを保ち、そこから (高さ)^(1 − KEEP) と SHIFT だけ動かす。
+    // サンプルレートの違いの分（入力をホストのサンプルレートの音として扱う）も戻す
+    const double formant = std::pow(2.0, (double) playback.formantShift / 12.0)
+                           * std::pow(pitchScale, 1.0 - (double) playback.formantKeep) * sourcePerHost;
+    stretcher.setFormant(formant, true, spec.pitchHz > 0.0f ? (double) spec.pitchHz / material->sampleRate : 0.0);
+    if (! stretchStarted)
+    {
+        stretchStarted = true;
+        const int n = stretcher.startLength(juce::jmax(0.01, rate));
+        stretcher.start(gatherStretchInput(n));
+    }
+    const int outputChannels = out.getNumChannels();
+    int done = 0;
+    while (done < numSamples)
+    {
+        const int n = juce::jmin(numSamples - done, Stretcher::maxOutput);
+        stretchDebt += rate * (double) n;
+        const int inputs = juce::jmin(Stretcher::maxInput, (int) stretchDebt);
+        stretchDebt -= inputs;
+        stretcher.process(gatherStretchInput(inputs), n);
+        if (sourceEnded && tailLeft == 0)
+            tailLeft = stretcher.outputLatency() + (int) (0.05 * hostRate);
+        const float* l = stretcher.output(0);
+        const float* r = stretcher.output(1);
+        for (int i = 0; i < n; ++i)
+        {
+            const float level = velocity * adsr.next();
+            const float gl = gainLeft.getNextValue(), gr = gainRight.getNextValue();
+            const int s = startSample + done + i;
+            if (outputChannels > 0)
+                out.addSample(0, s, l[i] * level * gl);
+            if (outputChannels > 1)
+                out.addSample(1, s, r[i] * level * gr);
+            if (sourceEnded && --tailLeft <= 0)
+            {
+                kill();
+                return;
+            }
+            if (! adsr.isActive())
+            {
+                kill();
+                return;
+            }
+        }
+        done += n;
+    }
+}
+
 void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int numSamples)
 {
     if (!active)
         return;
+    if (usesStretch())
+    {
+        renderStretch(out, startSample, numSamples);
+        return;
+    }
     const int sourceChannels = material->audio.getNumChannels();
     const int outChannels = out.getNumChannels();
     const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);

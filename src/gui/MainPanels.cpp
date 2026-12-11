@@ -213,6 +213,14 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     methodNote.setJustificationType(juce::Justification::centred);
     methodNote.setBorderSize({ 0, 0, 0, 0 });
     playback.onChange = [this] { showMethodKnobs(); };
+    // リサンプル再生のタイムストレッチ：オンで高さと長さを別にする（SPEED とフォルマントが効く。設計書 2026-12-12 §1-3）
+    stretchButton.setClickingTogglesState(true);
+    stretchButton.setTooltip("Time-stretch: keep the length when the pitch changes (SPEED and FORMANT apply)");
+    stretchButton.onStateChange = [this] {
+        if (stretchShown != stretchButton.getToggleState())
+            showMethodKnobs();
+    };
+    addChildComponent(stretchButton);
 
     for (juce::Component* c : { (juce::Component*) &playback, (juce::Component*) &formantStage, (juce::Component*) &methodNote })
         addAndMakeVisible(c);
@@ -227,7 +235,13 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
 void LayerPanel::showMethodKnobs()
 {
     const int method = playback.getSelectedItemIndex();   // 0 Resample, 1 PSOLA, 2 Resynth, 3 Wavetable
-    speed->setVisible(method == 1 || method == 2);
+    const bool stretching = method == 0 && stretchButton.getToggleState();
+    stretchShown = stretchButton.getToggleState();
+    stretchButton.setVisible(method == 0);
+    speed->setVisible(method == 1 || method == 2 || stretching);
+    // フォルマントが効くのは PSOLA・再合成・タイムストレッチだけ（リサンプル再生は高さと一緒に動く。2026-12-12 の指摘「フォルマントが機能しない」）
+    keep->setEnabled(method == 1 || method == 2 || stretching);
+    shift->setEnabled(method == 1 || method == 2 || stretching);
     scan->setVisible(method == 2);
     frame->setVisible(false);   // 波形テーブルの位置は START で決める（2026-12-12）。FRAME はモジュレーションの先（WT POS）だけ
     wave.setVisible(method == 3);
@@ -296,6 +310,8 @@ void LayerPanel::resized()
     methodNote.setBounds(playRow.withWidth(2 * layerColumn).withTrimmedBottom(label));
     // 波形テーブルの元：FRAME の右の列に、つまみの本体の高さの真ん中に置く
     wave.setBounds(playRow.withTrimmedLeft(layerColumn).withWidth(layerColumn).withSizeKeepingCentre(layerColumn - 4, row));
+    // タイムストレッチの切り替えは 3 列目（つまみの本体の高さの真ん中）
+    stretchButton.setBounds(playRow.withTrimmedLeft(2 * layerColumn).withWidth(layerColumn).withSizeKeepingCentre(layerColumn - 4, row));
     // 開始位置のばらつき（RAND）は右の列（Serum のオシレーターの PHASE の RAND と同じ置き場）
     placeInColumns(playRow, { { randomStart.get(), 3 } });
     formantStageName = {};

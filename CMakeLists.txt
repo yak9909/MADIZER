@@ -13,6 +13,11 @@ set(WORLD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(WORLD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/World EXCLUDE_FROM_ALL)
 
+# Signalsmith Stretch（タイムストレッチ・ピッチシフト・フォルマント。MIT。THIRD_PARTY_NOTICES.md）と、その FFT の Signalsmith Linear（MIT）。
+# 設計書 2026-12-12-playback-rework-design.md §1-3。どちらもヘッダだけのライブラリ。サブモジュールの版を使う（FetchContent はしない）
+add_subdirectory(external/signalsmith-linear EXCLUDE_FROM_ALL)
+add_subdirectory(external/signalsmith-stretch EXCLUDE_FROM_ALL)
+
 juce_add_plugin(MADIZER
     COMPANY_NAME "MADIZER"
     BUNDLE_ID "com.madizer.madizer"
@@ -48,6 +53,7 @@ target_sources(MADIZER PRIVATE
     src/core/Wavetable.cpp
     src/core/Resynth.cpp
     src/core/Modulation.cpp
+    src/core/Stretcher.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
@@ -80,6 +86,7 @@ target_compile_definitions(MADIZER PUBLIC
 target_link_libraries(MADIZER
     PRIVATE
         world
+        signalsmith-stretch
         juce::juce_dsp
         juce::juce_audio_utils
         juce::juce_audio_formats

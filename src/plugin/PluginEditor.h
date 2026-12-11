@@ -95,6 +95,7 @@ private:
     // パラメータとのつなぎ（D-080）。部品より後に作り、先に壊す
     std::vector<std::unique_ptr<juce::SliderParameterAttachment>> sliderAttachments;
     std::unique_ptr<juce::ComboBoxParameterAttachment> voicesAttachment, playbackAttachment, waveAttachment;
+    std::unique_ptr<juce::ButtonParameterAttachment> stretchAttachment;   // 出しているレイヤーの STRETCH
     std::vector<std::unique_ptr<juce::SliderParameterAttachment>> layerAttachments;   // 選んでいるレイヤーのつまみ
     std::array<std::unique_ptr<juce::ButtonParameterAttachment>, 4> powerAttachments;  // LAYERS の電源ボタン
     std::unique_ptr<ParamBridge> bridge;

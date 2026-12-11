@@ -44,6 +44,7 @@ void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     layout.add(number(id(frame), name("FRAME"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     layout.add(number(id(scan), name("SCAN"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     layout.add(number(id(blend), name("BLEND"), 0.0f, 100.0f, 0.0f, 75.0f, "%"));
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(stretch), 1 }, name("STRETCH"), false));
 }
 } // namespace
 
@@ -86,6 +87,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                                juce::NormalisableRange<float>(0.0f, 100.0f), 0.0f,
                                                                juce::AudioParameterFloatAttributes().withLabel("%")));
     layout.add(number(blend, "BLEND", 0.0f, 100.0f, 0.0f, 75.0f, "%"));   // レイヤー 1（2026-12-12 に足した）
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { stretch, 1 }, "STRETCH", false));
     for (int l = 1; l < numLayers; ++l)
         addLayerParams(layout, l);
     for (int l = 0; l < numLayers; ++l)   // オンオフ：レイヤー 1 だけ初期でオン

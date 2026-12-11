@@ -6,6 +6,7 @@
 #include "core/Psola.h"
 #include "core/Resynth.h"
 #include "core/Wavetable.h"
+#include "core/Stretcher.h"
 #include "core/RegionMap.h"
 
 #include <array>
@@ -32,6 +33,7 @@ struct PlaybackSettings
     int wave = 0;
     float frame = 0.0f;
     float scan = 0.0f;   // 再合成で読み始める位置（リージョンの長さに対する 0〜1）
+    bool stretch = false;   // リサンプル再生でタイムストレッチ（高さと長さを別に。SPEED・フォルマントが効く。2026-12-12）
 };
 // リサンプル再生のボイス 1 つ（05）。リージョンの開始位置から鳴らし、ループがあればくり返し、範囲の終わりで止まる。
 // ノートを離したときの動きは 04 §3.4.2 の表（Gate / Trigger とループの抜け方。D-028）、
@@ -136,6 +138,14 @@ private:
     void advanceLoop();      // 進めたあと、ループ・抜け方・Trigger の決まりを当てはめる
 
     double stepPerSample() const;   // 出力 1 サンプルで読む位置が進む量（向きを除く）
+    // タイムストレッチ（リサンプル再生で STRETCH がオンのとき）。入力は素材を 1 サンプルずつ詰める
+    bool usesStretch() const { return playback.method == PlaybackMethod::resample && playback.stretch && material != nullptr; }
+    int gatherStretchInput(int count);   // 素材から count 個を詰める（ループ・抜け方・Trigger の決まりは advanceLoop）。終わりのあとは 0
+    void renderStretch(juce::AudioBuffer<float>& out, int startSample, int numSamples);
+    Stretcher stretcher;
+    bool stretchStarted = false, sourceEnded = false;
+    double stretchDebt = 0.0;   // 詰める入力の端数
+    int tailLeft = 0;           // 素材が終わってから鳴らす残り（出力の遅れのぶん）
 
     MaterialPtr material;
     AnalysisPtr analysis;

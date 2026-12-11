@@ -106,6 +106,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
             a.reset();
         voicesAttachment.reset();
         playbackAttachment.reset();
+        stretchAttachment.reset();
         waveAttachment.reset();
         restoreSnapshot();
         attachParameters();
@@ -268,6 +269,7 @@ void MadizerAudioProcessorEditor::attachLayerParameters()
     const int layer = shownLayer();
     layerAttachments.clear();
     playbackAttachment.reset();
+    stretchAttachment.reset();
     waveAttachment.reset();
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
                      params::detune, params::spread, params::randomStart, params::blend, params::speed, params::formantKeep,
@@ -278,6 +280,8 @@ void MadizerAudioProcessorEditor::attachLayerParameters()
                                                                              panel.getPlayback());
     waveAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::layerId(params::wave, layer)),
                                                                          panel.getWave());
+    stretchAttachment = std::make_unique<juce::ButtonParameterAttachment>(*state.getParameter(params::layerId(params::stretch, layer)),
+                                                                          panel.getStretch());
 }
 
 void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
@@ -297,6 +301,7 @@ void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
         // （画面を開くときはパラメータが正。D-080）。つなぐのは applyState の終わりか attachParameters
         layerAttachments.clear();
         playbackAttachment.reset();
+        stretchAttachment.reset();
         waveAttachment.reset();
     }
     showMaterial();
