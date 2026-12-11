@@ -41,6 +41,9 @@ inline constexpr const char* frame = "frame";   // 波形テーブルの位置�
 inline constexpr const char* scan = "scan";     // 再合成で読み始める位置（%）
 inline const juce::StringArray waveNames { "Sample", "Sine", "Saw", "Square", "Triangle", "Pulse" };
 
+// MACRO 1〜8（D-045、M5。0〜100 %）。ID は "macro1"〜"macro8"
+inline juce::String macroId(int index) { return "macro" + juce::String(index + 1); }
+
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V
 

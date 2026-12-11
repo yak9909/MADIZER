@@ -299,24 +299,30 @@ public:
     void resized() override;
     void showSet(int setIndex, int sliceIndex);
     // セットの値の出し入れ（D-080。セット 0 を ENV 1 のパラメータとつなぐ）。表示中のセットなら、つまみとグラフも直す
+    // 番号 0・1 は ENV 1 のセット A・B、2〜4 は ENV 2〜4（M5。モジュレーションのソース。スライスのセットとは別に 1 つずつ）
     envscale::Adsr getSet(int index) const { return sets[(size_t) juce::jlimit(0, (int) sets.size() - 1, index)]; }
+    static constexpr int firstModEnv = 2;
     int getShownSet() const { return currentSet; }   // 選んでいるスライスのセット（段階 1 ではこのセットが鳴る）
     void setSet(int index, const envscale::Adsr& e);
     juce::var saveState() const override;
     void loadState(const juce::var& state) override;
+    void selectEnv(int index);   // 0：ENV 1（スライスのセット）、1〜3：ENV 2〜4
+    int getEnvTab() const { return envTab; }
+    juce::Slider& getKnob(int adsr) { return std::array { a.get(), d.get(), s.get(), r.get() }[(size_t) juce::jlimit(0, 3, adsr)]->getSlider(); }
 
 private:
     void loadKnobs();
     void storeKnobs();
-    void selectEnv(int index);
+    int shownIndex() const { return envTab == 0 ? currentSet : firstModEnv + envTab - 1; }   // つまみとグラフが出している sets の番号
 
     Segmented envIndex { { "1", "2", "3", "4" } };
     ModSourceHandle handle { "ENV 1" };
     IconButton lockButton { "lock", IconButton::Icon::lock };
     EnvGraph graph;
     std::unique_ptr<Knob> a, d, s, r;
-    std::array<envscale::Adsr, 2> sets {{ { 12.0, 320.0, 0.72, 180.0 }, { 4.0, 90.0, 0.0, 60.0 } }};
-    int currentSet = 0, currentSlice = 2;
+    std::array<envscale::Adsr, 5> sets {{ { 12.0, 320.0, 0.72, 180.0 }, { 4.0, 90.0, 0.0, 60.0 },
+                                          { 0.0, 500.0, 0.0, 200.0 }, { 0.0, 500.0, 0.0, 200.0 }, { 0.0, 500.0, 0.0, 200.0 } }};
+    int currentSet = 0, currentSlice = 2, envTab = 0;
     bool loading = false;
 };
 
@@ -369,6 +375,17 @@ public:
     int presetOf(int index) const;               // 見本の形と同じならその番号、違えば -1（Custom）
     void loadPreset(int index, int kind);        // 見本の形で置き換える
     void shapeEdited(int index);                 // ほかの場所で形を変えたあと：描き直し、見本の名前を合わせる
+    // 動き方と速さ（M5。エンジンへ送る）。mode：0 Trigger・1 Sync・2 Envelope、timing：0 Hz・1 Tempo・2 Dotted・3 Triplet
+    struct Timing
+    {
+        int mode = 0, timing = 0;
+        double hz = 2.0, division = 5.0, fade = 0.0, delay = 0.0;
+    };
+    Timing timingOf(int index) const
+    {
+        const auto& l = lfos[(size_t) juce::jlimit(0, count - 1, index)];
+        return { l.mode, l.timing, l.hz, l.division, l.fade, l.delay };
+    }
     std::function<void()> onStateLoaded;         // A/B で中身が入れ替わったあと
 
 private:
@@ -437,6 +454,7 @@ public:
     MacroStrip();
     void paint(juce::Graphics& g) override;
     void resized() override;
+    Knob& knob(int index) { return *macros[(size_t) juce::jlimit(0, 7, index)]; }   // パラメータにつなぐ（M5）
 
 private:
     std::array<std::unique_ptr<Knob>, 8> macros;

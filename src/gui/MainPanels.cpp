@@ -1727,7 +1727,7 @@ EnvPanel::EnvPanel() : Panel("env", "ENV")
     lockButton.onClick = [this] { graph.setLocked(lockButton.getToggleState()); };
     graph.onLockChanged = [this](bool isLocked) { lockButton.setToggleState(isLocked, juce::dontSendNotification); };
     graph.onCurveChanged = [this](const envscale::Adsr& shaped) {
-        auto& e = sets[(size_t) currentSet];
+        auto& e = sets[(size_t) shownIndex()];
         e.attackCurve = shaped.attackCurve;
         e.decayCurve = shaped.decayCurve;
         e.releaseCurve = shaped.releaseCurve;
@@ -1750,11 +1750,17 @@ EnvPanel::EnvPanel() : Panel("env", "ENV")
 
 void EnvPanel::selectEnv(int index)
 {
-    // 取っ手は選んでいる ENV のもの。ENV の時間のつまみも、ほかのソースでつなげる（09 §3.4）
-    const auto number = juce::String(index + 1);
+    // 取っ手は選んでいる ENV のもの。ENV の時間のつまみも、ほかのソースでつなげる（09 §3.4）。
+    // つまみとグラフは、ENV 1 なら選んでいるスライスのセット、ENV 2〜4 ならその ENV の値を出す（M5）
+    envTab = juce::jlimit(0, 3, index);
+    if (envIndex.getSelected() != envTab)
+        envIndex.setSelected(envTab, false);
+    const auto number = juce::String(envTab + 1);
     handle.setSource("ENV " + number);
     for (auto [knob, id] : { std::pair { a.get(), "attack" }, { d.get(), "decay" }, { s.get(), "sustain" }, { r.get(), "release" } })
         knob->setModTarget("env" + number + "." + id);
+    loadKnobs();
+    repaint();
 }
 
 juce::var EnvPanel::saveState() const
@@ -1786,7 +1792,7 @@ void EnvPanel::loadState(const juce::var& state)
 void EnvPanel::loadKnobs()
 {
     loading = true;
-    const auto& e = sets[(size_t) currentSet];
+    const auto& e = sets[(size_t) shownIndex()];
     a->getSlider().setValue(e.attack, juce::sendNotificationSync);
     d->getSlider().setValue(e.decay, juce::sendNotificationSync);
     s->getSlider().setValue(e.sustain, juce::sendNotificationSync);
@@ -1799,7 +1805,7 @@ void EnvPanel::storeKnobs()
 {
     if (loading)
         return;
-    auto& e = sets[(size_t) currentSet];
+    auto& e = sets[(size_t) shownIndex()];
     e.attack = a->getSlider().getValue();   // カーブはつまみでは変えないので残す
     e.decay = d->getSlider().getValue();
     e.sustain = s->getSlider().getValue();
@@ -1812,13 +1818,14 @@ void EnvPanel::setSet(int index, const envscale::Adsr& e)
     if (index < 0 || index >= (int) sets.size())
         return;
     sets[(size_t) index] = e;
-    if (index == currentSet)
+    if (index == shownIndex())
         loadKnobs();
 }
 
 void EnvPanel::showSet(int setIndex, int sliceIndex)
 {
-    currentSet = juce::jlimit(0, (int) sets.size() - 1, setIndex);
+    // スライスのセットは ENV 1 の A・B だけ（ENV 2〜4 を出している間は、つまみはそのまま）
+    currentSet = juce::jlimit(0, firstModEnv - 1, setIndex);
     currentSlice = sliceIndex;
     loadKnobs();
     repaint();
@@ -1832,8 +1839,10 @@ void EnvPanel::paint(juce::Graphics& g)
                     .withTrimmedRight(layout::row + layout::space);
     g.setFont(uiFont(11.0f).withExtraKerningFactor(0.12f));
     g.setColour(palette::text);
-    g.drawText("SET " + juce::String::charToString((juce::juce_wchar) ('A' + currentSet)), info,
-               juce::Justification::centredRight);
+    // ENV 2〜4 はスライスのセットを持たないので、何も出さない
+    if (envTab == 0)
+        g.drawText("SET " + juce::String::charToString((juce::juce_wchar) ('A' + currentSet)), info,
+                   juce::Justification::centredRight);
 }
 
 void EnvPanel::resized()

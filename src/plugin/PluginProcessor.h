@@ -56,6 +56,9 @@ public:
     // 画面を開いていなくても DAW の書き出しで鳴る
     void setRegionMap(const madizer::RegionMap& map);
     madizer::RegionMapPtr getRegionMap() const { return engine.getRegionMap(); }
+    // モジュレーションのつなぎと LFO（M5。メッセージスレッドから）。リージョンの並びと同じく保存する
+    void setModMap(const madizer::ModMap& map);
+    madizer::ModMapPtr getModMap() const { return engine.getModMap(); }
     int getSequencePosition() const { return engine.getSequencePosition(); }   // 順番の次のステップ（M2）
     void setSequencePosition(int step) { engine.setSequencePosition(step); }
     juce::int64 getMaterialLength() const;   // 切り取ったあとの長さ。素材がなければ 0
@@ -113,6 +116,9 @@ private:
     juce::String snapshotJson;
     juce::String regionJson;                          // snapshotLock で守る。保存するリージョンの並び
     std::vector<madizer::RegionMapPtr> retiredMaps;   // エンジンがまだ持っているかもしれない古い並び（メッセージスレッドで解放する）
+    juce::String modJson;                             // snapshotLock で守る。保存するモジュレーション
+    std::vector<madizer::ModMapPtr> retiredModMaps;
+    std::array<std::atomic<float>*, 8> rawMacros {};
 
     struct Raw
     {

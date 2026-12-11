@@ -64,6 +64,9 @@ public:
     juce::ComboBox& getVoices() { return voices; }
     juce::Slider& getPitchWheel() { return pitchWheel; }
     std::function<void(double)> onPitchWheel;   // -1〜1。動かしたとき・手を離して真ん中に戻ったとき
+    std::function<void(double)> onModWheel;     // 0〜1（CC 1 として送る。M5）
+    MacroStrip& getMacros() { return macros; }
+    juce::Slider& getModWheel() { return modWheel; }
 
 private:
     juce::Slider pitchWheel, modWheel;

@@ -105,13 +105,18 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         const int wheel = juce::jlimit(0, 16383, juce::roundToInt((value + 1.0) * 8192.0));
         owner.postGuiMidi(juce::MidiMessage::pitchWheel(1, wheel));
     };
+    bottom.onModWheel = [this](double value) {
+        owner.postGuiMidi(juce::MidiMessage::controllerEvent(1, 1, juce::jlimit(0, 127, juce::roundToInt(value * 127.0))));
+    };
     pushRegionMap();
+    pushModMap();
     startTimer(50);
 }
 
 void MadizerAudioProcessorEditor::timerCallback()
 {
     pushRegionMap();
+    pushModMap();
     mainPage.getSequencePanel().setPosition(owner.getSequencePosition());
     if (++timerTicks % 20 == 0)
         storeSnapshot();
@@ -166,6 +171,45 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     owner.setRegionMap(map);   // 同じなら何もしない
 }
 
+void MadizerAudioProcessorEditor::pushModMap()
+{
+    // MATRIX の行（バイパスと、エンジンに対応のないつなぐ先は入れない）と LFO 1〜6。素材がなくても送る（内蔵波形は鳴る）
+    madizer::ModMap map;
+    for (const auto& link : modulationHub.matrix.all())
+    {
+        if (link.bypass)
+            continue;
+        const auto source = madizer::modSourceFromName(link.source);
+        const auto target = madizer::modTargetFromName(link.target);
+        if (source && target)
+            map.links.push_back({ *source, *target, (float) link.amount, link.bipolar });
+    }
+    auto& lfoPanel = mainPage.getLfoPanel();
+    for (int i = 0; i < (int) map.lfos.size(); ++i)
+    {
+        auto& spec = map.lfos[(size_t) i];
+        const auto& shape = lfoPanel.shapeOf(i);
+        for (int k = 0; k < madizer::lfoTableSize; ++k)
+            spec.table[(size_t) k] = (float) shape.valueAt((double) k / madizer::lfoTableSize);
+        spec.table[madizer::lfoTableSize] = (float) shape.point(shape.numPoints() - 1).y;   // 形の終わり（Envelope で止まる値）
+        const auto t = lfoPanel.timingOf(i);
+        spec.mode = juce::jlimit(0, 2, t.mode);
+        spec.timing = juce::jlimit(0, 3, t.timing);
+        spec.rateHz = (float) t.hz;
+        spec.division = juce::roundToInt(t.division);
+        spec.fadeMs = (float) t.fade;
+        spec.delayMs = (float) t.delay;
+    }
+    // ENV 2〜4（画面は ms）
+    for (int i = 0; i < (int) map.envs.size(); ++i)
+    {
+        const auto e = mainPage.getEnvPanel().getSet(madizer::gui::EnvPanel::firstModEnv + i);
+        map.envs[(size_t) i] = { (float) e.attack / 1000.0f, (float) e.decay / 1000.0f, (float) e.sustain, (float) e.release / 1000.0f,
+                                 (float) e.attackCurve, (float) e.decayCurve, (float) e.releaseCurve };
+    }
+    owner.setModMap(map);   // 同じなら何もしない
+}
+
 MadizerAudioProcessorEditor::~MadizerAudioProcessorEditor()
 {
     stopTimer();
@@ -182,7 +226,7 @@ void MadizerAudioProcessorEditor::attachParameters()
     namespace params = madizer::params;
     auto& state = owner.getState();
     auto& layer = mainPage.getLayerPanel();
-    const auto attach = [&](madizer::gui::Knob& knob, const char* id) {
+    const auto attach = [&](madizer::gui::Knob& knob, const juce::String& id) {
         sliderAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(id), knob.getSlider()));
     };
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
@@ -193,6 +237,8 @@ void MadizerAudioProcessorEditor::attachParameters()
                                                                              layer.getPlayback());
     waveAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::wave), layer.getWave());
     attach(*header.master, params::master);
+    for (int i = 0; i < 8; ++i)
+        attach(bottom.getMacros().knob(i), params::macroId(i));
     voicesAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::voices), bottom.getVoices());
 }
 

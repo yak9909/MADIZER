@@ -56,6 +56,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { wave, 1 }, "WAVE", waveNames, 0));
     layout.add(number(frame, "FRAME", 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     layout.add(number(scan, "SCAN", 0.0f, 100.0f, 0.0f, 0.0f, "%"));
+    for (int i = 0; i < 8; ++i)
+        layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { macroId(i), 1 }, "MACRO " + juce::String(i + 1),
+                                                               juce::NormalisableRange<float>(0.0f, 100.0f), 0.0f,
+                                                               juce::AudioParameterFloatAttributes().withLabel("%")));
     return layout;
 }
 } // namespace madizer::params

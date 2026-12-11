@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Modulation.h"
 #include "core/Pitch.h"
 #include "core/SamplerVoice.h"
 
@@ -56,7 +57,14 @@ public:
     // 波形テーブル（メッセージスレッドから）。slot 0 は素材から作ったもの、1〜5 は内蔵波形（Wavetable.h）
     static constexpr int waveSlots = 6;
     void setWavetable(int slot, WavetablePtr w) { wavetables[(size_t) juce::jlimit(0, waveSlots - 1, slot)].store(std::move(w)); }
-    void setMasterGainDb(float db);
+    void setMasterGainDb(float db) { masterDb = db; }
+    // モジュレーション（M5）。つなぎと LFO はメッセージスレッドから（古いものはプロセッサが預かる）、
+    // MACRO（0〜1）と DAW のテンポはオーディオスレッドから
+    void setModMap(ModMapPtr map) { modMap.store(std::move(map)); }
+    ModMapPtr getModMap() const { return modMap.load(); }
+    void setMacros(const std::array<float, 8>& values) { macros = values; }
+    void setTempo(double bpm) { tempo = bpm; }
+    static constexpr int modulationStep = 32;   // この数のサンプルごとに変調の値を求め直す
 
     void process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi);   // out を消してから描く
     int activeVoiceCount() const;
@@ -65,12 +73,16 @@ private:
     void handle(const juce::MidiMessage& m);
     void noteOn(int note, float velocity);
     void noteOff(int note);
-    void updateVoices();   // 鳴っているボイスの高さ・ENV・左右の倍率を今の設定に合わせる
-    void retune();
+    // 鳴っているボイスの高さ・ENV・左右の倍率・再生のしかたを、今の設定とモジュレーションに合わせる（modulationStep ごと）
+    void modulateVoices(int samples);
+    // ボイス 1 つ：ソースの値を求めて変調を当てはめる。返すのはつなぐ先ごとの量（0〜1 の割合）
+    std::array<float, modTargetCount> modulateVoice(SamplerVoice& v);
+    void fillGlobalSources(ModSourceValues& values) const;   // MACRO・演奏情報・Sync の LFO
+    float lfoGain(const LfoSpec& lfo, double elapsedSec) const;   // DELAY のあいだ 0、FADE IN で 1 へ
     const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
     void startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);   // ユニゾンぶん
     void startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);
-    void applyMix(SamplerVoice& v, const RegionSpec& r) const;   // 左右の倍率（全体の VOL・PAN ＋リージョンの VOL・PAN）
+    void applyMix(SamplerVoice& v, const RegionSpec& r, LayerMix mix) const;   // 左右の倍率（全体の VOL・PAN ＋リージョンの VOL・PAN）
     void sequenceNoteOn(int note, float velocity, const MaterialPtr& material);
 
 public:
@@ -116,6 +128,14 @@ private:
     AnalysisPtr blockAnalysis;   // ブロックの頭で読んだもの（オーディオスレッドだけ）
     juce::Random random;   // オーディオスレッドだけ（開始位置のばらつき）
     juce::SmoothedValue<float> masterGain { 1.0f };
+    float masterDb = 0.0f;
+    std::atomic<ModMapPtr> modMap;
+    ModMapPtr blockModMap;   // ブロックの頭で読んだもの（オーディオスレッドだけ。古いものはプロセッサが預かる）
+    std::array<float, 8> macros {};
+    double tempo = 120.0;
+    float modWheel = 0.0f, aftertouch = 0.0f, noteRandom = 0.0f;
+    std::array<double, 6> syncPhase {};   // Sync の LFO の位相（全ボイスで共通）
+    ModMap emptyModMap;                     // つなぎがないとき
     double hostRate = 44100.0;
     float pitchBend = 0.0f;
     int maxVoices = 16;

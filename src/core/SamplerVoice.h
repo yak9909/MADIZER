@@ -8,6 +8,7 @@
 #include "core/Wavetable.h"
 #include "core/RegionMap.h"
 
+#include <array>
 #include <cstdint>
 
 namespace madizer
@@ -69,6 +70,52 @@ public:
     std::uint64_t order() const { return startOrder; }
     void renderAdd(juce::AudioBuffer<float>& out, int startSample, int numSamples);
 
+    // モジュレーション（M5）。ボイスごとの LFO の位相と、鳴らし始めてからの時間（FADE IN・DELAY）。エンジンが読み書きする
+    struct ModState
+    {
+        std::array<double, 6> lfoPhase {};
+        double elapsedSec = 0.0;
+        float random = 0.0f;   // ノートごとの乱数（0〜1）
+    };
+    ModState& modState() { return mod; }
+    float ampLevel() const { return adsr.level(); }   // ENV 1 の今の値（ソース ENV 1）
+    // ENV 2〜4（ソース）。鳴らし始めに最初から、ENV 1 がリリースに入るとリリース
+    void startModEnvelopes(const std::array<AdsrSettings, 3>& settings)
+    {
+        for (size_t i = 0; i < modEnvs.size(); ++i)
+        {
+            modEnvs[i].setSampleRate(hostRate);
+            modEnvs[i].reset();
+            modEnvs[i].setSettings(settings[i]);
+            modEnvs[i].noteOn();
+        }
+    }
+    void setModEnvelopes(const std::array<AdsrSettings, 3>& settings)
+    {
+        for (size_t i = 0; i < modEnvs.size(); ++i)
+            modEnvs[i].setSettings(settings[i]);
+    }
+    void advanceModEnvelopes(int samples)
+    {
+        for (auto& e : modEnvs)
+            for (int k = 0; k < samples && e.isActive(); ++k)
+                e.next();
+    }
+    float modEnvLevel(int index) const { return modEnvs[(size_t) index].level(); }
+    float noteVelocity() const { return velocity; }
+    double playPosition() const { return position; }
+    // 素材と合う解析（解析のソース。なければ nullptr）
+    const Analysis* matchingAnalysis() const
+    {
+        return analysis != nullptr && material != nullptr && analysis->numSamples == material->audio.getNumSamples()
+                   ? analysis.get() : nullptr;
+    }
+    void snapGain()   // 鳴らし始め：左右の倍率を目標の値にそろえる（なめらかにしない）
+    {
+        gainLeft.setCurrentAndTargetValue(gainLeft.getTargetValue());
+        gainRight.setCurrentAndTargetValue(gainRight.getTargetValue());
+    }
+
 private:
     float readChannel(int channel, double pos) const;
     void release();          // ENV のリリースに入る（1 回だけ）
@@ -107,5 +154,7 @@ private:
     int midiNote = -1, pitchNoteNumber = -1;
     std::uint64_t startOrder = 0;
     bool active = false;
+    ModState mod;
+    std::array<Adsr, 3> modEnvs;
 };
 } // namespace madizer

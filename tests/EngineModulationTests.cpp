@@ -1,0 +1,264 @@
+// モジュレーション（M5）：MACRO・LFO・ENV 1・演奏情報をつなぐ先に足す
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "TestHelpers.h"
+#include "core/Engine.h"
+#include "core/Modulation.h"
+#include "gui/ModMatrix.h"
+#include "gui/ModTargets.h"
+#include "plugin/Parameters.h"
+#include "plugin/PluginProcessor.h"
+
+using namespace madizer;
+using Catch::Approx;
+
+namespace
+{
+constexpr double sr = 48000.0;
+
+juce::MidiBuffer noteOnAt0(int note = 60)
+{
+    juce::MidiBuffer b;
+    b.addEvent(juce::MidiMessage::noteOn(1, note, (juce::uint8) 100), 0);
+    return b;
+}
+
+juce::AudioBuffer<float> render(Engine& e, int samples, const juce::MidiBuffer& midi = {})
+{
+    juce::AudioBuffer<float> out(2, samples);
+    e.process(out, midi);
+    return out;
+}
+
+void prepare(Engine& e)
+{
+    e.prepare(sr, 512);
+    e.setMaterial(test::makeMaterial(test::sine(440.0, sr, (int) sr), sr));
+}
+
+void setLinks(Engine& e, std::vector<ModLinkSpec> links, std::array<LfoSpec, 6> lfos = {})
+{
+    auto map = std::make_shared<ModMap>();
+    map->links = std::move(links);
+    map->lfos = lfos;
+    e.setModMap(map);
+}
+
+LfoSpec constantLfo(float value)
+{
+    LfoSpec l;
+    l.table.fill(value);
+    return l;
+}
+
+// CRS の範囲は -48〜48（96 半音）なので、12 半音は 0.125
+constexpr float octaveUp = 12.0f / 96.0f;
+} // namespace
+
+TEST_CASE("a macro on CRS raises the pitch by the amount of the range", "[core][modulation]")
+{
+    Engine e;
+    prepare(e);
+    setLinks(e, { { ModSource::macro1, ModTarget::crs, octaveUp, false } });
+    e.setMacros({ 1.0f });
+    auto out = render(e, 12000, noteOnAt0());
+    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(880.0).margin(2.0));
+
+    // MACRO が 0 なら動かない
+    Engine still;
+    prepare(still);
+    setLinks(still, { { ModSource::macro1, ModTarget::crs, octaveUp, false } });
+    auto plain = render(still, 12000, noteOnAt0());
+    REQUIRE(test::estimateFrequency(plain, sr, 2000) == Approx(440.0).margin(2.0));
+}
+
+TEST_CASE("a bipolar link at the middle of the source does not move the value", "[core][modulation]")
+{
+    Engine e;
+    prepare(e);
+    setLinks(e, { { ModSource::macro1, ModTarget::crs, octaveUp, true } });
+    e.setMacros({ 0.5f });
+    auto out = render(e, 12000, noteOnAt0());
+    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(440.0).margin(2.0));
+    // 0 なら下へ 1 オクターブ
+    e.setMacros({ 0.0f });
+    auto down = render(e, 12000);
+    REQUIRE(test::estimateFrequency(down, sr, 2000) == Approx(220.0).margin(2.0));
+}
+
+TEST_CASE("an LFO waits for its delay before it moves the pitch", "[core][modulation]")
+{
+    Engine e;
+    prepare(e);
+    std::array<LfoSpec, 6> lfos;
+    lfos[0] = constantLfo(1.0f);
+    lfos[0].delayMs = 250.0f;
+    setLinks(e, { { ModSource::lfo1, ModTarget::crs, octaveUp, false } }, lfos);
+    auto before = render(e, 9600, noteOnAt0());   // 200 ms
+    REQUIRE(test::estimateFrequency(before, sr, 1000) == Approx(440.0).margin(2.0));
+    render(e, 4800);
+    auto after = render(e, 9600);
+    REQUIRE(test::estimateFrequency(after, sr) == Approx(880.0).margin(2.0));
+}
+
+TEST_CASE("ENV 2 starts with the note and falls to its sustain", "[core][modulation]")
+{
+    Engine e;
+    prepare(e);
+    auto map = std::make_shared<ModMap>();
+    map->links.push_back({ (ModSource) ((int) ModSource::env1 + 1), ModTarget::crs, octaveUp, false });
+    map->envs[0] = { 0.0f, 0.1f, 0.0f, 0.1f };   // すぐ 1、100 ms で 0 へ
+    e.setModMap(map);
+    auto start = render(e, 1200, noteOnAt0());   // 25 ms：まだ上の方
+    REQUIRE(test::estimateFrequency(start, sr, 200) > 600.0);
+    render(e, 9600);
+    auto later = render(e, 9600);
+    REQUIRE(test::estimateFrequency(later, sr) == Approx(440.0).margin(2.0));
+}
+
+TEST_CASE("an envelope-mode LFO stops at the end of its shape", "[core][modulation]")
+{
+    LfoSpec l;
+    for (int k = 0; k <= lfoTableSize; ++k)
+        l.table[(size_t) k] = (float) k / lfoTableSize;   // のこぎり（上り）
+    REQUIRE(l.valueAt(0.5, true) == Approx(0.5f).margin(1e-3));
+    REQUIRE(l.valueAt(3.2, true) == Approx(1.0f));        // 1 回だけ：終わりの値で止まる
+    REQUIRE(l.valueAt(3.5, false) == Approx(0.5f).margin(1e-3));   // くり返す
+}
+
+TEST_CASE("tempo LFO rates follow the beat, dotted and triplet", "[core][modulation]")
+{
+    LfoSpec l;
+    l.timing = LfoSpec::tempo;
+    l.division = 5;   // 1/4
+    REQUIRE(l.frequency(120.0) == Approx(2.0));
+    l.timing = LfoSpec::dotted;
+    REQUIRE(l.frequency(120.0) == Approx(2.0 / 1.5));
+    l.timing = LfoSpec::triplet;
+    REQUIRE(l.frequency(120.0) == Approx(3.0));
+}
+
+TEST_CASE("a macro on the master volume lowers the output (global target)", "[core][modulation]")
+{
+    Engine loud, quiet;
+    prepare(loud);
+    prepare(quiet);
+    setLinks(quiet, { { (ModSource) 1, ModTarget::master, -6.0f / 66.0f, false } });
+    quiet.setMacros({ 0.0f, 1.0f });
+    render(quiet, 4800);   // なめらかに変わり終えるまで
+    auto a = render(loud, 9600, noteOnAt0());
+    auto b = render(quiet, 9600, noteOnAt0());
+    REQUIRE(b.getMagnitude(0, 4800, 4800) / a.getMagnitude(0, 4800, 4800) == Approx(0.501).margin(0.01));
+}
+
+TEST_CASE("velocity on VOL makes soft notes quieter", "[core][modulation]")
+{
+    Engine e;
+    prepare(e);
+    setLinks(e, { { ModSource::velocity, ModTarget::vol, 1.0f, true } });   // 両側：ベロシティ 0.5 前後で ±66 dB
+    juce::MidiBuffer soft;
+    soft.addEvent(juce::MidiMessage::noteOn(1, 60, 0.2f), 0);
+    auto out = render(e, 4800, soft);
+    Engine plain;
+    prepare(plain);
+    juce::MidiBuffer same;
+    same.addEvent(juce::MidiMessage::noteOn(1, 60, 0.2f), 0);
+    auto reference = render(plain, 4800, same);
+    REQUIRE(out.getMagnitude(0, 2400, 2400) < 0.5f * reference.getMagnitude(0, 2400, 2400));
+}
+
+TEST_CASE("the mod wheel is a source", "[core][modulation]")
+{
+    Engine e;
+    prepare(e);
+    setLinks(e, { { ModSource::modWheel, ModTarget::crs, octaveUp, false } });
+    juce::MidiBuffer m;
+    m.addEvent(juce::MidiMessage::controllerEvent(1, 1, 127), 0);
+    m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0);
+    auto out = render(e, 12000, m);
+    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(880.0).margin(2.0));
+}
+
+TEST_CASE("modulated values match the knob ring (sweep) at both ends", "[core][modulation]")
+{
+    // 画面の輪は値の割合 ± 量。エンジンも同じ割合で足し、範囲に収める
+    for (int t = 0; t < modTargetCount; ++t)
+    {
+        const auto target = (ModTarget) t;
+        const auto range = modTargetRange(target);
+        const float base = range.convertFrom0to1(0.3f);
+        gui::ModLink link { "MACRO 1", modTargetId(target), 0.5, false, false };
+        const auto ring = gui::ModMatrix::sweep(0.3, link);
+        REQUIRE(range.convertTo0to1(modulatedValue(target, base, 0.5f)) == Approx(ring.getEnd()).margin(1e-4));
+        REQUIRE(modulatedValue(target, base, 2.0f) == Approx(range.end));
+        REQUIRE(modulatedValue(target, base, -2.0f) == Approx(range.start));
+    }
+}
+
+TEST_CASE("every source and target of the MOD page is known to the engine or listed as not yet", "[core][modulation]")
+{
+    for (const auto& name : gui::modcatalog::allSources())
+        REQUIRE(modSourceFromName(name).has_value());
+    // まだエンジンで動かさないつなぐ先（M5 の残り・M6・FX）。打ち間違いを拾うため、ここに書いたもの以外は対応が要る
+    const auto pending = [](const juce::String& id) {
+        return id.startsWith("layer2.") || id.startsWith("layer3.") || id.startsWith("layer4.") || id.startsWith("env")
+               || id.startsWith("lfo") || id == "glide"
+               || juce::StringArray { "layer1.scan", "layer1.detune", "layer1.spread", "layer1.rand" }.contains(id);
+    };
+    int known = 0;
+    for (const auto& group : gui::modcatalog::targetGroups())
+        for (const auto& item : group.items)
+        {
+            INFO(item.id);
+            if (pending(item.id))
+                REQUIRE_FALSE(modTargetFromName(item.id).has_value());
+            else
+            {
+                REQUIRE(modTargetFromName(item.id).has_value());
+                ++known;
+            }
+        }
+    REQUIRE(known == modTargetCount);
+}
+
+TEST_CASE("modulation ranges are the parameter ranges", "[core][modulation]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor p;
+    const std::array<std::pair<ModTarget, const char*>, modTargetCount> ids { {
+        { ModTarget::fin, params::fin }, { ModTarget::crs, params::crs }, { ModTarget::vol, params::vol },
+        { ModTarget::pan, params::pan }, { ModTarget::keep, params::formantKeep }, { ModTarget::shift, params::formantShift },
+        { ModTarget::speed, params::speed }, { ModTarget::frame, params::frame }, { ModTarget::master, params::master } } };
+    for (auto [target, id] : ids)
+    {
+        INFO(id);
+        auto* param = dynamic_cast<juce::RangedAudioParameter*>(p.getState().getParameter(id));
+        REQUIRE(param != nullptr);
+        const auto range = modTargetRange(target);
+        for (float x : { 0.0f, 0.2f, 0.5f, 0.9f, 1.0f })
+            REQUIRE(range.convertFrom0to1(x) == Approx(param->getNormalisableRange().convertFrom0to1(x)).margin(0.06));
+    }
+}
+
+TEST_CASE("the modulation map is saved with the project", "[core][modulation]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    ModMap map;
+    map.links.push_back({ (ModSource) ((int) ModSource::lfo1 + 2), ModTarget::shift, -0.25f, true });
+    map.lfos[2].mode = LfoSpec::envelope;
+    map.lfos[2].timing = LfoSpec::dotted;
+    map.lfos[2].division = 7;
+    map.lfos[2].fadeMs = 120.0f;
+    map.lfos[2].table.fill(0.25f);
+    REQUIRE(modMapFromVar(juce::JSON::parse(juce::JSON::toString(toVar(map)))) == map);
+
+    MadizerAudioProcessor p;
+    p.setModMap(map);
+    juce::MemoryBlock data;
+    p.getStateInformation(data);
+    MadizerAudioProcessor q;
+    q.setStateInformation(data.getData(), (int) data.getSize());
+    REQUIRE(q.getModMap() != nullptr);
+    REQUIRE(*q.getModMap() == map);
+}

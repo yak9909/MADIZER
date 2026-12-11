@@ -17,6 +17,8 @@ MadizerAudioProcessor::MadizerAudioProcessor()
             p(params::voices), p(params::unison), p(params::detune), p(params::spread), p(params::randomStart),
             p(params::playback), p(params::speed), p(params::formantKeep), p(params::formantShift), p(params::wave),
             p(params::frame), p(params::scan) };
+    for (int i = 0; i < 8; ++i)
+        rawMacros[(size_t) i] = state.getRawParameterValue(params::macroId(i));
     for (int k = 1; k < madizer::Engine::waveSlots; ++k)   // 内蔵波形（01 §3.8）
         engine.setWavetable(k, madizer::makeBuiltInWavetable((madizer::BuiltInWave) k));
 }
@@ -66,6 +68,11 @@ void MadizerAudioProcessor::applyParameters()
     engine.setPlayback({ (madizer::PlaybackMethod) juce::jlimit(0, 3, juce::roundToInt(raw.playback->load())),
                          raw.speed->load() / 100.0f, raw.formantKeep->load() / 100.0f, raw.formantShift->load(),
                          juce::roundToInt(raw.wave->load()), raw.frame->load() / 100.0f, raw.scan->load() / 100.0f });
+    std::array<float, 8> macros {};
+    for (size_t i = 0; i < macros.size(); ++i)
+        macros[i] = rawMacros[i]->load() / 100.0f;
+    engine.setMacros(macros);
+    engine.setTempo(hostBpm.load());
 }
 
 void MadizerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -216,6 +223,19 @@ void MadizerAudioProcessor::setRegionMap(const madizer::RegionMap& map)
     regionJson = json;
 }
 
+void MadizerAudioProcessor::setModMap(const madizer::ModMap& map)
+{
+    if (const auto old = engine.getModMap(); old != nullptr && *old == map)
+        return;
+    if (auto old = engine.getModMap())
+        retiredModMaps.push_back(std::move(old));
+    engine.setModMap(std::make_shared<const madizer::ModMap>(map));
+    std::erase_if(retiredModMaps, [](const madizer::ModMapPtr& m) { return m.use_count() == 1; });
+    const auto json = juce::JSON::toString(madizer::toVar(map), true);
+    const juce::ScopedLock lock(snapshotLock);
+    modJson = json;
+}
+
 juce::int64 MadizerAudioProcessor::getMaterialLength() const
 {
     const auto material = pool.get(materialId);
@@ -306,6 +326,7 @@ void MadizerAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
         tree.setProperty("materialCropStart", materialCrop.getStart(), nullptr);
         tree.setProperty("materialCropEnd", materialCrop.getEnd(), nullptr);
         tree.setProperty("regions", regionJson, nullptr);
+        tree.setProperty("modulation", modJson, nullptr);
         tree.setProperty("editorState", snapshotJson, nullptr);
     }
     if (auto xml = tree.createXml())
@@ -325,7 +346,8 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     const juce::Range<juce::int64> crop { (juce::int64) tree.getProperty("materialCropStart", 0),
                                           (juce::int64) tree.getProperty("materialCropEnd", 0) };
     const juce::String regionsJson = tree.getProperty("regions").toString();
-    for (auto* key : { "materialPath", "editorState", "materialCropStart", "materialCropEnd", "regions" })
+    const juce::String modulationJson = tree.getProperty("modulation").toString();
+    for (auto* key : { "materialPath", "editorState", "materialCropStart", "materialCropEnd", "regions", "modulation" })
         tree.removeProperty(key, nullptr);
     state.replaceState(tree);
     {
@@ -334,9 +356,11 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     }
 
     // 素材の読み込みと画面への通知はメッセージスレッドで行う
-    auto finish = [this, path, hasCrop, crop, regionsJson] {
+    auto finish = [this, path, hasCrop, crop, regionsJson, modulationJson] {
         // リージョンの並び（段階 1・2 の保存にはない：素材全体を鳴らす）
         setRegionMap(regionsJson.isEmpty() ? madizer::RegionMap {} : madizer::regionMapFromVar(juce::JSON::parse(regionsJson)));
+        // モジュレーション（M4 までの保存にはない：つなぎなし）
+        setModMap(modulationJson.isEmpty() ? madizer::ModMap {} : madizer::modMapFromVar(juce::JSON::parse(modulationJson)));
         const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
         if (file != juce::File() && loadMaterialFile(file, false))
         {

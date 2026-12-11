@@ -57,7 +57,11 @@ void SamplerVoice::setEnvelope(const AdsrSettings& env)
 void SamplerVoice::release()
 {
     if (! isReleasing())
+    {
         adsr.noteOff();
+        for (auto& e : modEnvs)   // ENV 2〜4 も一緒にリリース（M5）
+            e.noteOff();
+    }
 }
 
 // ノートを離したとき（04 §3.4.2 の表）
@@ -102,6 +106,8 @@ void SamplerVoice::kill()
 {
     active = false;
     adsr.reset();
+    for (auto& e : modEnvs)
+        e.reset();
 }
 
 void SamplerVoice::setGain(float linearLeft, float linearRight)

@@ -237,7 +237,10 @@ TEST_CASE("parameter layout matches the plan", "[processor]")
                       params::releaseCurve, params::bendUp, params::bendDown, params::master, params::voices,
                       params::unison, params::detune, params::spread, params::randomStart })
         REQUIRE(p.getState().getParameter(id) != nullptr);
-    REQUIRE(p.getParameters().size() == 28);   // 段階 1 の 17 ＋ ユニゾンの 4（M3）＋ 再生方式・フォルマント・波形テーブル・再合成の 7（M4）
+    // 段階 1 の 17 ＋ ユニゾンの 4（M3）＋ 再生方式・フォルマント・波形テーブル・再合成の 7（M4）＋ MACRO の 8（M5）
+    REQUIRE(p.getParameters().size() == 36);
+    for (int i = 0; i < 8; ++i)
+        REQUIRE(paramValue(p, params::macroId(i).toRawUTF8()) == 0.0f);
     REQUIRE(paramValue(p, params::unison) == 1.0f);
     REQUIRE(paramValue(p, params::playback) == 0.0f);   // 初期はリサンプル再生
     REQUIRE(paramValue(p, params::speed) == 100.0f);

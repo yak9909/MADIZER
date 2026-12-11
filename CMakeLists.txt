@@ -47,6 +47,7 @@ target_sources(MADIZER PRIVATE
     src/core/Psola.cpp
     src/core/Wavetable.cpp
     src/core/Resynth.cpp
+    src/core/Modulation.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
@@ -105,6 +106,7 @@ add_executable(madizer_tests
     tests/EnvScaleTests.cpp
     tests/SampleModelTests.cpp
     tests/ModulationTests.cpp
+    tests/EngineModulationTests.cpp
     tests/LfoShapeTests.cpp
     tests/PreChainTests.cpp
     tests/PreLinksTests.cpp

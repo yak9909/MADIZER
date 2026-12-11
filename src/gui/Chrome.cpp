@@ -181,6 +181,10 @@ BottomBar::BottomBar(juce::MidiKeyboardState& state) : keyboard(state)
             onPitchWheel(pitchWheel.getValue());
     };
     modWheel.setRange(0.0, 1.0);
+    modWheel.onValueChange = [this] {
+        if (onModWheel)
+            onModWheel(modWheel.getValue());
+    };
 
     for (auto [label, text] : { std::pair { &pitchLabel, "PITCH" }, { &modLabel, "MOD" } })
     {

@@ -62,6 +62,7 @@ private:
     void timerCallback() override;   // 50 ms ごと：リージョンの並びをプロセッサに渡し、1 秒ごとに写しを預ける
 public:
     void pushRegionMap();            // 画面のスライス（SampleModel）と ENV のセット B を、鳴らすリージョンの並びにして渡す
+    void pushModMap();               // MATRIX のつなぎと LFO 1〜6 を、エンジンのモジュレーションにして渡す（M5）
 private:
     int timerTicks = 0;
 

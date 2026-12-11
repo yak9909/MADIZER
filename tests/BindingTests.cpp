@@ -97,6 +97,56 @@ TEST_CASE("env set A follows parameters both ways", "[binding]")
     REQUIRE(paramValue(processor, params::attack) == Approx(100.0f));
 }
 
+TEST_CASE("ENV 2 to 4 keep their own values and do not touch ENV 1 (M5)", "[binding]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& env = editor.getMainPage().getEnvPanel();
+    const auto envOne = env.getSet(0);
+    env.selectEnv(1);   // ENV 2
+    env.getKnob(0).setValue(321.0, juce::sendNotificationSync);
+    editor.getBridge().sync();
+    REQUIRE(env.getSet(madizer::gui::EnvPanel::firstModEnv).attack == Approx(321.0));
+    REQUIRE(env.getSet(0).attack == Approx(envOne.attack));
+    REQUIRE(paramValue(processor, params::attack) == Approx((float) envOne.attack));
+    // ENV 2 を出している間にスライスのセットが変わっても、つまみは ENV 2 のまま
+    env.showSet(1, 0);
+    REQUIRE(env.getKnob(0).getValue() == Approx(321.0));
+    env.selectEnv(0);
+    REQUIRE(env.getKnob(0).getValue() == Approx(env.getSet(1).attack));
+    // エンジンへ送る
+    editor.pushModMap();
+    REQUIRE(processor.getModMap() != nullptr);
+    REQUIRE(processor.getModMap()->envs[0].attackSec == Approx(0.321f));
+}
+
+TEST_CASE("MATRIX links and macros reach the engine (M5)", "[binding]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& matrix = editor.getModulationHub().matrix;
+    matrix.connect("MACRO 3", "layer1.crs", 0.25);
+    matrix.connect("LFO 2", "layer1.pan", -0.5);
+    matrix.find("LFO 2", "layer1.pan")->bipolar = true;
+    matrix.connect("ENV 2", "layer1.fin");
+    matrix.find("ENV 2", "layer1.fin")->bypass = true;   // バイパスの行は送らない
+    matrix.connect("LFO 1", "layer2.vol");               // レイヤー 2 は M6 まで送らない
+    editor.pushModMap();
+    const auto map = processor.getModMap();
+    REQUIRE(map != nullptr);
+    REQUIRE(map->links.size() == 2);
+    REQUIRE(map->links[0] == madizer::ModLinkSpec { (madizer::ModSource) 2, madizer::ModTarget::crs, 0.25f, false });
+    REQUIRE(map->links[1].bipolar);
+    REQUIRE(map->links[1].amount == Approx(-0.5f));
+    // LFO の形は画面の形を表にしたもの
+    REQUIRE(map->lfos[0].table[64] == Approx(editor.getMainPage().getLfoPanel().shapeOf(0).valueAt(0.25)).margin(1e-5));
+
+    editor.getBottom().getMacros().knob(2).getSlider().setValue(40.0, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::macroId(2).toRawUTF8()) == Approx(40.0f));
+}
+
 TEST_CASE("env set B reaches the region map, and each slice keeps its own set", "[binding]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
