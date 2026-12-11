@@ -20,7 +20,7 @@ MadizerAudioProcessor::MadizerAudioProcessor()
         layerRaw[(size_t) l] = { q(params::oct), q(params::sem), q(params::fin), q(params::crs), q(params::vol), q(params::pan),
                                  q(params::unison), q(params::detune), q(params::spread), q(params::randomStart),
                                  q(params::playback), q(params::speed), q(params::formantKeep), q(params::formantShift),
-                                 q(params::wave), q(params::frame), q(params::scan), p(params::layerOnId(l)) };
+                                 q(params::wave), q(params::frame), q(params::scan), p(params::layerOnId(l)), q(params::blend) };
     }
     for (int i = 0; i < 8; ++i)
         rawMacros[(size_t) i] = state.getRawParameterValue(params::macroId(i));
@@ -68,7 +68,7 @@ void MadizerAudioProcessor::applyParameters()
         engine.setPitchSettings(pitch, l);
         engine.setLayerMix({ r.vol->load(), r.pan->load() }, l);
         engine.setUnison({ juce::roundToInt(r.unison->load()), r.detune->load() / 100.0f, r.spread->load() / 100.0f,
-                           r.randomStart->load() / 100.0f }, l);
+                           r.randomStart->load() / 100.0f, r.blend->load() / 100.0f }, l);
         engine.setPlayback({ (madizer::PlaybackMethod) juce::jlimit(0, 3, juce::roundToInt(r.playback->load())),
                              r.speed->load() / 100.0f, r.formantKeep->load() / 100.0f, r.formantShift->load(),
                              juce::roundToInt(r.wave->load()), r.frame->load() / 100.0f, r.scan->load() / 100.0f }, l);

@@ -1,5 +1,7 @@
 #include "core/Wavetable.h"
 
+#include <algorithm>
+
 #include <juce_dsp/juce_dsp.h>
 
 #include <cmath>
@@ -99,6 +101,22 @@ WavetablePtr makeBuiltInWavetable(BuiltInWave wave)
     return table;
 }
 
+double Wavetable::positionForSample(double sample) const
+{
+    const int n = (int) frameSources.size();
+    if (n <= 1)
+        return 0.0;
+    if (sample <= frameSources.front())
+        return 0.0;
+    if (sample >= frameSources.back())
+        return 1.0;
+    const auto it = std::upper_bound(frameSources.begin(), frameSources.end(), sample);
+    const int k = (int) (it - frameSources.begin()) - 1;
+    const double a = frameSources[(size_t) k], b = frameSources[(size_t) k + 1];
+    const double t = b > a ? (sample - a) / (b - a) : 0.0;
+    return ((double) k + t) / (double) (n - 1);
+}
+
 WavetablePtr makeWavetableFromAnalysis(const Analysis& a, int maxFrames)
 {
     // 使える周期：隣り合う周期の位置の間が、その位置の F0 の周期と 20% 以内で合うもの
@@ -130,6 +148,7 @@ WavetablePtr makeWavetableFromAnalysis(const Analysis& a, int maxFrames)
             cycle[(size_t) i] = v0 + (v1 - v0) * t;
         }
         addFrame(*table, cycle);
+        table->frameSources.push_back((double) from);
     }
     return table;
 }

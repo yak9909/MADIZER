@@ -270,7 +270,7 @@ void MadizerAudioProcessorEditor::attachLayerParameters()
     playbackAttachment.reset();
     waveAttachment.reset();
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
-                     params::detune, params::spread, params::randomStart, params::speed, params::formantKeep,
+                     params::detune, params::spread, params::randomStart, params::blend, params::speed, params::formantKeep,
                      params::formantShift, params::frame, params::scan })
         layerAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(params::layerId(id, layer)),
                                                                                      panel.knob(id).getSlider()));

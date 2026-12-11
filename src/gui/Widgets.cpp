@@ -106,6 +106,8 @@ public:
         const auto p = juce::Point<float>((float) x, (float) y) + getPosition().toFloat();
         if (p.y >= (float) knob.nameLabel.getY())
             return false;   // 名前と値の行（値はダブルクリックで入力する）
+        if (knob.numberBox)   // 数字の欄：箱の外（下の帯のあたり）で量を変える
+            return ! knob.boxBounds().contains(p);
         return p.getDistanceFrom(geo.centre) >= geo.trackRadius - geo.thickness * 0.5f;
     }
 
@@ -273,6 +275,21 @@ void Knob::setCompact(bool shouldBeCompact)
     resized();
 }
 
+void Knob::setNumberBox(bool shouldBeBox)
+{
+    numberBox = shouldBeBox;
+    slider.setAlpha(numberBox ? 0.0f : 1.0f);   // ドラッグは本体の上下ドラッグのまま。見た目はこの部品が描く
+    valueLabel.setVisible(! numberBox && ! compact);
+    resized();
+    repaint();
+}
+
+juce::Rectangle<float> Knob::boxBounds() const
+{
+    auto area = getLocalBounds().withTrimmedBottom(layout::label).toFloat();
+    return area.withSizeKeepingCentre(juce::jmin(area.getWidth() - 4.0f, 52.0f), (float) layout::row);
+}
+
 void Knob::setModTarget(const juce::String& targetId)
 {
     modTarget = targetId;
@@ -419,6 +436,16 @@ void Knob::showModMenu()
 
 void Knob::paint(juce::Graphics& g)
 {
+    if (numberBox)
+    {
+        // 数字の欄：沈んだ箱に値（Serum の数字の欄と同じ形）
+        const auto box = boxBounds();
+        skin::drawInset(g, box, 4.0f, palette::well(), 1.0f);
+        g.setColour(slider.isEnabled() ? palette::text : palette::textDim());
+        g.setFont(uiFont(12.0f, true));
+        g.drawText(valueLabel.getText(), box, juce::Justification::centred);
+        return;
+    }
     // 値の弧と針の光（D-071）。本体（juce::Slider）は 24 px 四方ほどしかなく、そこで描くと光が枠で切れる。
     // 一回り大きいこの部品で、本体の下に描く。寸法は LookAndFeel の drawRotarySlider と同じ
     if (!slider.isEnabled())
@@ -442,6 +469,30 @@ void Knob::paintOverChildren(juce::Graphics& g)
 {
     if (hub == nullptr || modTarget.isEmpty())
         return;
+    if (numberBox)
+    {
+        // 数字の欄：つなげるときは箱を光らせ、つないだら箱の下に値が動く範囲を細い帯で出す
+        const auto box = boxBounds();
+        if (hub->dragging.isNotEmpty() && ModMatrix::canConnect(hub->dragging, modTarget) && isEnabled())
+        {
+            g.setColour(palette::modulation.withAlpha(dropHover ? 1.0f : 0.45f));
+            g.drawRoundedRectangle(box.expanded(1.5f), 4.0f, dropHover ? 2.0f : 1.2f);
+        }
+        const auto shown = ringSource();
+        for (const auto& l : hub->matrix.linksTo(modTarget))
+            if (l.source == shown)
+            {
+                const auto value = slider.valueToProportionOfLength(slider.getValue());
+                const auto range = ModMatrix::sweep(value, l);
+                const auto bar = juce::Rectangle<float>(box.getX(), box.getBottom() + 2.0f, box.getWidth(), 2.0f);
+                g.setColour(palette::modulation.withAlpha(0.15f));
+                g.fillRect(bar);
+                g.setColour(l.bypass ? palette::textDim() : palette::modulation);
+                g.fillRect(bar.withX(bar.getX() + bar.getWidth() * (float) range.getStart())
+                              .withWidth(juce::jmax(1.5f, bar.getWidth() * (float) range.getLength())));
+            }
+        return;
+    }
     const DialGeometry geo(slider.getBounds());
     const auto c = geo.centre;
     const auto params = slider.getRotaryParameters();
@@ -524,6 +575,14 @@ void Knob::showValueInName(bool show)
 void Knob::resized()
 {
     auto area = getLocalBounds();
+    if (numberBox)
+    {
+        // 名前は下、箱は残りの真ん中。ドラッグは箱の上で受ける（本体は見えないが、箱と同じ所に置く）
+        nameLabel.setBounds(area.removeFromBottom(layout::label));
+        slider.setBounds(boxBounds().toNearestInt());
+        ring->setBounds(getLocalBounds());
+        return;
+    }
     if (!compact)
         valueLabel.setBounds(area.removeFromBottom(layout::label));
     nameLabel.setBounds(area.removeFromBottom(layout::label));

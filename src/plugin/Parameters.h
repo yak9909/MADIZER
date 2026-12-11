@@ -30,6 +30,7 @@ inline constexpr const char* unison = "unison";
 inline constexpr const char* detune = "detune";
 inline constexpr const char* spread = "spread";
 inline constexpr const char* randomStart = "randstart";
+inline constexpr const char* blend = "blend";   // 中央と脇のボイスの大きさの割合（%。2026-12-12、Vital・Serum の Blend）
 // 再生方式とフォルマント（05 §3.5・§3.6、M4）
 inline constexpr const char* playback = "playback";        // Resample・PSOLA・Resynth・Wavetable
 inline constexpr const char* speed = "speed";              // PSOLA・再合成の長さの速さ（%）
@@ -49,8 +50,8 @@ inline constexpr int numLayers = 4;
 inline juce::String layerId(const char* base, int layer) { return layer == 0 ? juce::String(base) : juce::String(base) + "_" + juce::String(layer + 1); }
 inline juce::String layerOnId(int layer) { return "layeron" + juce::String(layer + 1); }   // オンオフ。レイヤー 1 だけ初期でオン
 // レイヤーごとに持つパラメータ（この順に ID を作る）
-inline const std::array<const char*, 17> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
-                                                        playback, speed, formantKeep, formantShift, wave, frame, scan };
+inline const std::array<const char*, 18> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
+                                                        playback, speed, formantKeep, formantShift, wave, frame, scan, blend };
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V

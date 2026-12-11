@@ -67,6 +67,11 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     juce::Slider& getSlider() { return slider; }
     void setCompact(bool shouldBeCompact);
+    // 数字の欄（Serum の OCT・SEM・FIN・CRS・UNISON と同じ形。2026-12-12）：値を箱の中に出し、上下のドラッグで変える。
+    // ダブルクリックで初期値。モジュレーションの範囲は箱の下の細い帯で見せる
+    void setNumberBox(bool shouldBeBox);
+    bool isNumberBox() const { return numberBox; }
+    juce::Rectangle<float> boxBounds() const;
     std::function<void()> onChange;                     // 値の表示を更新したあとに呼ぶ
     std::function<juce::String(double)> textFromValue;  // 値の表示を変えるとき（拍の長さなど）
 
@@ -91,7 +96,7 @@ private:
     juce::String sourceOf(const SourceDetails& details) const;
     juce::String ringSource() const;   // 輪に出す・輪で量を変える接続のソース
     void showModMenu();
-    bool reservesRing() const { return !compact || modTarget.isNotEmpty(); }
+    bool reservesRing() const { return ! numberBox && (!compact || modTarget.isNotEmpty()); }
     // 輪のドラッグと Alt ＋本体のドラッグで共通：押したときの量から、縦の動きで量を変える（Shift で細かく）
     void dragAmount(const juce::String& source, double startAmount, const juce::MouseEvent& e);
 
@@ -102,7 +107,7 @@ private:
     ValueLabel valueLabel;
     juce::String name, suffix;
     int decimals;
-    bool compact = false, showingValue = false;
+    bool compact = false, showingValue = false, numberBox = false;
 
     juce::String modTarget;
     ModulationHub* hub = nullptr;

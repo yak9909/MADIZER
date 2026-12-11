@@ -20,7 +20,7 @@ const juce::StringArray& targetIds()
     static const juce::StringArray ids = [] {
         juce::StringArray out;
         for (int l = 1; l <= 4; ++l)
-            for (auto* knob : { "fin", "crs", "vol", "pan", "keep", "shift", "speed", "frame", "scan", "detune", "spread", "rand" })
+            for (auto* knob : { "fin", "crs", "vol", "pan", "keep", "shift", "speed", "frame", "scan", "detune", "spread", "rand", "blend" })
                 out.add("layer" + juce::String(l) + "." + knob);
         out.add("master.volume");
         for (int e = 1; e <= 4; ++e)
@@ -100,7 +100,8 @@ juce::NormalisableRange<float> modTargetRange(ModTarget t)
         case ModTarget::scan:
         case ModTarget::detune:
         case ModTarget::spread:
-        case ModTarget::rand:   return { 0.0f, 100.0f };
+        case ModTarget::rand:
+        case ModTarget::blend:  return { 0.0f, 100.0f };
         default: break;
     }
     // ENV の時間（ms。画面のつまみと同じく真ん中が 500 ms）とサステイン、LFO の RATE（Hz。真ん中 2 Hz）・FADE IN・DELAY（ms）

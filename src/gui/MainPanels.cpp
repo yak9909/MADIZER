@@ -189,15 +189,19 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     oct = std::make_unique<Knob>("OCT", -4.0, 4.0, 0.0);
     sem = std::make_unique<Knob>("SEM", -12.0, 12.0, 0.0);
     fin = std::make_unique<Knob>("FIN", -100.0, 100.0, 0.0);
-    crs = std::make_unique<Knob>("CRS", -48.0, 48.0, 0.0);
+    crs = std::make_unique<Knob>("CRS", -48.0, 48.0, 0.0, "", 2);   // 刻みのない連続の半音（Serum の CRS）
     keep = std::make_unique<Knob>("KEEP", 0.0, 100.0, 100.0, " %");
     shift = std::make_unique<Knob>("SHIFT", -24.0, 24.0, 0.0, " st", 1);
     vol = std::make_unique<Knob>("VOL", -60.0, 6.0, 0.0, " dB", 1);
     pan = std::make_unique<Knob>("PAN", -100.0, 100.0, 0.0);
     unison = std::make_unique<Knob>("UNI", 1.0, 16.0, 1.0);
     detune = std::make_unique<Knob>("DET", 0.0, 100.0, 20.0, " %");
-    spread = std::make_unique<Knob>("SPREAD", 0.0, 100.0, 50.0, " %");
-    randomStart = std::make_unique<Knob>("RAND", 0.0, 100.0, 0.0, " %");   // 再生開始位置のばらつき（05 §3.8）
+    spread = std::make_unique<Knob>("WIDTH", 0.0, 100.0, 50.0, " %");      // 脇のボイスを左右へ（Serum・Vital の Width）
+    randomStart = std::make_unique<Knob>("RAND", 0.0, 100.0, 0.0, " %");   // 開始位置のばらつき（Serum のオシレーターの RAND と同じ置き場）
+    blend = std::make_unique<Knob>("BLEND", 0.0, 100.0, 75.0, " %");      // 中央と脇のボイスの割合（Serum・Vital の Blend）
+    // OCT・SEM・FIN・CRS と UNI は Serum と同じく数字の欄（2026-12-12 の指摘「CRS を Serum と完全に同じに」）
+    for (auto* k : { oct.get(), sem.get(), fin.get(), crs.get(), unison.get() })
+        k->setNumberBox(true);
 
     // 再生方式ごとのつまみ（05 §3.6・§3.7）。リサンプル再生は速さがピッチで決まるので、つまみを持たない
     speed = std::make_unique<Knob>("SPEED", 0.0, 400.0, 100.0, " %");
@@ -213,8 +217,10 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     for (juce::Component* c : { (juce::Component*) &playback, (juce::Component*) &formantStage, (juce::Component*) &methodNote })
         addAndMakeVisible(c);
     for (auto* k : { speed.get(), scan.get(), frame.get(), oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(),
-                     vol.get(), pan.get(), unison.get(), detune.get(), spread.get(), randomStart.get() })
+                     vol.get(), pan.get(), unison.get(), detune.get(), spread.get(), randomStart.get(), blend.get() })
         addAndMakeVisible(k);
+    // フォルマントの前段・後段の切り替え（D-019）はまだ音に効かないので出さない（A/B の値の並びのために部品は残す）
+    formantStage.setVisible(false);
     showMethodKnobs();
 }
 
@@ -223,9 +229,9 @@ void LayerPanel::showMethodKnobs()
     const int method = playback.getSelectedItemIndex();   // 0 Resample, 1 PSOLA, 2 Resynth, 3 Wavetable
     speed->setVisible(method == 1 || method == 2);
     scan->setVisible(method == 2);
-    frame->setVisible(method == 3);
+    frame->setVisible(false);   // 波形テーブルの位置は START で決める（2026-12-12）。FRAME はモジュレーションの先（WT POS）だけ
     wave.setVisible(method == 3);
-    methodNote.setVisible(method == 0);
+    methodNote.setVisible(false);
     resized();
 }
 
@@ -238,7 +244,7 @@ void LayerPanel::showLayer(int index, const juce::String& name)
     const auto prefix = "layer" + juce::String(index + 1) + ".";
     for (auto [knob, id] : { std::pair { fin.get(), "fin" }, { crs.get(), "crs" }, { keep.get(), "keep" },
                              { shift.get(), "shift" }, { vol.get(), "vol" }, { pan.get(), "pan" }, { detune.get(), "detune" },
-                             { spread.get(), "spread" }, { randomStart.get(), "rand" }, { speed.get(), "speed" },
+                             { spread.get(), "spread" }, { randomStart.get(), "rand" }, { blend.get(), "blend" }, { speed.get(), "speed" },
                              { scan.get(), "scan" }, { frame.get(), "frame" } })
         knob->setModTarget(prefix + id);
 }
@@ -254,6 +260,7 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "detune") return *detune;
     if (id == "spread") return *spread;
     if (id == "randstart") return *randomStart;
+    if (id == "blend") return *blend;
     if (id == "speed") return *speed;
     if (id == "keep") return *keep;
     if (id == "shift") return *shift;
@@ -289,10 +296,9 @@ void LayerPanel::resized()
     methodNote.setBounds(playRow.withWidth(2 * layerColumn).withTrimmedBottom(label));
     // 波形テーブルの元：FRAME の右の列に、つまみの本体の高さの真ん中に置く
     wave.setBounds(playRow.withTrimmedLeft(layerColumn).withWidth(layerColumn).withSizeKeepingCentre(layerColumn - 4, row));
-    // 切り替えと名前（STAGE）をひとまとまりにして、つまみの段の上下の真ん中に置く（上に寄って見えた。2026-12-08）
-    auto stage = playRow.withTrimmedLeft(2 * layerColumn).withSizeKeepingCentre(2 * layerColumn - space, captionedH);
-    formantStage.setBounds(stage.removeFromTop(row));
-    formantStageName = stage.withTrimmedTop(space);
+    // 開始位置のばらつき（RAND）は右の列（Serum のオシレーターの PHASE の RAND と同じ置き場）
+    placeInColumns(playRow, { { randomStart.get(), 3 } });
+    formantStageName = {};
     area.removeFromTop(sectionGap);
 
     // PITCH
@@ -312,7 +318,7 @@ void LayerPanel::resized()
     // UNISON
     headings.push_back({ "UNISON", area.removeFromTop(label) });
     area.removeFromTop(space);
-    placeInColumns(area.removeFromTop(knobH), { { unison.get(), 0 }, { detune.get(), 1 }, { spread.get(), 2 }, { randomStart.get(), 3 } });
+    placeInColumns(area.removeFromTop(knobH), { { unison.get(), 0 }, { detune.get(), 1 }, { blend.get(), 2 }, { spread.get(), 3 } });
 }
 
 void LayerPanel::paint(juce::Graphics& g)
@@ -325,7 +331,8 @@ void LayerPanel::paint(juce::Graphics& g)
     // フォルマントの前段・後段の切り替えの下に、つまみの名前と同じ形で名前を書く
     g.setColour(palette::text);
     g.setFont(uiFont(10.5f).withExtraKerningFactor(0.12f));
-    g.drawText("STAGE", formantStageName, juce::Justification::centred);   // 下の段の見出し FORMANT と重ならない名前
+    if (! formantStageName.isEmpty())
+        g.drawText("STAGE", formantStageName, juce::Justification::centred);   // 下の段の見出し FORMANT と重ならない名前
 }
 
 // ---- WaveformView ----

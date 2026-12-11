@@ -14,6 +14,10 @@ struct Wavetable
     static constexpr int frameSize = 2048, levels = 11;
     int frames = 0;
     std::vector<float> data;   // frames × levels × frameSize
+    // 素材から作ったとき：フレームごとの元の周期の始まり（素材のサンプル位置。時間の順）。内蔵波形は空
+    std::vector<double> frameSources;
+    // 素材の位置 → フレームの位置（0〜1）。前後のフレームの間は時間で比べて混ぜる（START で位置を決める。2026-12-12）
+    double positionForSample(double sample) const;
 
     // frame（0〜1 の位置。隣のフレームと混ぜる）、phase（0〜1）、frequency の音を折り返さない段で読む
     float read(double framePosition, double phase, double frequency, double sampleRate) const;

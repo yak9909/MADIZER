@@ -76,7 +76,7 @@ private:
     Segmented formantStage { { "PRE", "POST" }, 1 };   // フォルマントを再生方式の前でかけるか後でかけるか（D-019）
     juce::Label methodNote;
     std::unique_ptr<Knob> speed, scan, frame;   // 再生方式ごと：PSOLA・再合成の速さ、再合成の位置、波形テーブルのフレーム
-    std::unique_ptr<Knob> oct, sem, fin, crs, keep, shift, vol, pan, unison, detune, spread, randomStart;
+    std::unique_ptr<Knob> oct, sem, fin, crs, keep, shift, vol, pan, unison, detune, spread, randomStart, blend;
 };
 
 // SAMPLE の右クリックのメニューの項目（D-076）：範囲の両端に印、その位置に印、印を消す

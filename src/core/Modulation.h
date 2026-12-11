@@ -32,14 +32,14 @@ enum class ModSource : int
 // ENV n の時間は envFirst + (n − 1) × 4 + (ATTACK・DECAY・SUSTAIN・RELEASE)、LFO n は lfoFirst + (n − 1) × 3 + (RATE・FADE・DELAY)
 enum class ModTarget : int
 {
-    fin = 0, crs, vol, pan, keep, shift, speed, frame, scan, detune, spread, rand,
-    layerLast = 4 * 12 - 1,
+    fin = 0, crs, vol, pan, keep, shift, speed, frame, scan, detune, spread, rand, blend,
+    layerLast = 4 * 13 - 1,
     master,
     envFirst, envLast = envFirst + 15,
     lfoFirst, lfoLast = lfoFirst + 17,
     count
 };
-inline constexpr int layerKnobCount = 12;
+inline constexpr int layerKnobCount = 13;
 inline ModTarget layerTarget(int layer, ModTarget knob) { return (ModTarget) ((int) knob + layer * layerKnobCount); }
 inline ModTarget envTarget(int env, int stage) { return (ModTarget) ((int) ModTarget::envFirst + env * 4 + stage); }   // env 0〜3、stage 0〜3
 inline ModTarget lfoTarget(int lfo, int knob) { return (ModTarget) ((int) ModTarget::lfoFirst + lfo * 3 + knob); }     // lfo 0〜5、knob 0〜2

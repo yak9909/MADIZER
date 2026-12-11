@@ -16,14 +16,22 @@ struct LayerMix
     float pan = 0.0f;   // -100〜100
 };
 
-// ユニゾン（05 §3.8。M3）。ノート 1 つで voices 個のボイスを鳴らし、高さ・左右・開始位置を少しずつずらす。
-// detune 1 で ±50 セント、spread 1 で左右いっぱい、randomStart 1 で開始位置を最大 50 ms 後ろへばらつかせる。
-// 全体の大きさがそろうよう、音量は √voices で割る
+// ユニゾン（05 §3.8。2026-12-12 に Vital の作りへ。設計書 2026-12-12-playback-rework-design.md §1-1）。
+// ボイスは中央から外へ等間隔の位置（-1〜1）に並び、上下に交互にずらす。detune 1 で一番外が ±100 セント（RANGE 2 半音）。
+// blend：中央のボイスと脇のボイスの大きさの割合（Vital：中央 lerp(1, 0.4, blend)、脇 lerp(0.6, 0, (1 − blend)²)。
+// 2 乗和で割って全体の大きさをそろえる）。spread（画面は WIDTH）：脇のボイスを交互に左右へ（1 で左右いっぱい）。
+// randomStart 1 で開始位置を最大 50 ms 後ろへばらつかせる
 struct UnisonSettings
 {
     int voices = 1;
     float detune = 0.2f, spread = 0.5f, randomStart = 0.0f;   // 0〜1
+    float blend = 0.75f;                                       // 0〜1（Serum の既定 75%）
 };
+// ユニゾンの 1 ボイスの大きさ（倍率）。count はボイス数、center は中央の組か（奇数なら真ん中の 1 つ、偶数なら一番内側の 2 つ）
+float unisonGain(int count, bool center, float blend);
+// ユニゾンの 1 ボイスの左右（-1〜1。中央は 0）。position は -1〜1 の位置。脇の組ごとに、上にずらした方の左右を入れ替える
+float unisonSide(int count, float position);
+bool unisonIsCenter(int count, float position);
 
 // 等パワーの PAN（中央で左右とも 1 倍）と音量から、左右の倍率を決める
 std::pair<float, float> layerGains(const LayerMix& mix);

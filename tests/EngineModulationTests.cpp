@@ -5,6 +5,7 @@
 #include "TestHelpers.h"
 #include "core/Engine.h"
 #include "core/Modulation.h"
+#include "core/Wavetable.h"
 #include "gui/ModMatrix.h"
 #include "gui/ModTargets.h"
 #include "plugin/Parameters.h"
@@ -197,12 +198,36 @@ TEST_CASE("a modulated LFO rate makes the phase run faster", "[core][modulation]
 
 TEST_CASE("unison DET without links detunes the outer voices by the knob", "[core][modulation]")
 {
-    // 2 つのボイスを左右の端へ（SPREAD 100%）。左は位置 -1：DET 100% で 50 セント下
+    // 2 つのボイスを左右の端へ（WIDTH 100%）。下にずらしたボイスは左：DET 100% で一番外が 1 半音下（RANGE 2 半音。2026-12-12）
     Engine e;
     prepare(e);
     e.setUnison({ 2, 1.0f, 1.0f, 0.0f });
     auto out = render(e, 24000, noteOnAt0());
-    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(440.0 * std::pow(2.0, -0.5 / 12.0)).margin(1.0));
+    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(440.0 * std::pow(2.0, -1.0 / 12.0)).margin(1.0));
+}
+
+TEST_CASE("unison gains follow Vital: power sums to one, BLEND moves level between centre and sides", "[core][modulation]")
+{
+    for (int n : { 1, 2, 3, 4, 7, 16 })
+        for (float blend : { 0.0f, 0.5f, 0.75f, 1.0f })
+        {
+            float power = 0.0f;
+            for (int k = 0; k < n; ++k)
+            {
+                const float position = n == 1 ? 0.0f : 2.0f * (float) k / (float) (n - 1) - 1.0f;
+                const float g = unisonGain(n, unisonIsCenter(n, position), blend);
+                power += g * g;
+            }
+            INFO("n " << n << " blend " << blend);
+            REQUIRE(power == Approx(1.0f).margin(1e-4f));
+        }
+    // Vital と同じ：BLEND 0 は中央だけ（脇は 0）、BLEND 1 は中央 0.4・脇 0.6（脇が大きい）
+    REQUIRE(unisonGain(7, false, 0.0f) == Approx(0.0f));
+    REQUIRE(unisonGain(7, false, 1.0f) / unisonGain(7, true, 1.0f) == Approx(1.5f));
+    // 左右：中央は 0、脇の組ごとに上にずらした方の左右が入れ替わる
+    REQUIRE(unisonSide(5, 0.0f) == 0.0f);
+    REQUIRE(unisonSide(5, 0.5f) == -unisonSide(5, -0.5f));
+    REQUIRE(unisonSide(5, 0.5f) == -unisonSide(5, 1.0f));
 }
 
 TEST_CASE("unison RAND moves the start of each voice", "[core][modulation]")
@@ -369,4 +394,18 @@ TEST_CASE("the modulation map is saved with the project", "[core][modulation]")
     q.setStateInformation(data.getData(), (int) data.getSize());
     REQUIRE(q.getModMap() != nullptr);
     REQUIRE(*q.getModMap() == map);
+}
+
+TEST_CASE("a wavetable made from the sample is positioned by the START time (2026-12-12)", "[core]")
+{
+    Wavetable t;
+    t.frames = 3;
+    t.frameSources = { 1000.0, 2000.0, 4000.0 };
+    REQUIRE(t.positionForSample(0.0) == Approx(0.0));
+    REQUIRE(t.positionForSample(1000.0) == Approx(0.0));
+    REQUIRE(t.positionForSample(1500.0) == Approx(0.25));   // フレーム 0 と 1 の真ん中
+    REQUIRE(t.positionForSample(3000.0) == Approx(0.75));   // フレーム 1 と 2 の真ん中
+    REQUIRE(t.positionForSample(9000.0) == Approx(1.0));
+    Wavetable builtIn;   // 内蔵波形は位置を持たない
+    REQUIRE(builtIn.positionForSample(5000.0) == Approx(0.0));
 }

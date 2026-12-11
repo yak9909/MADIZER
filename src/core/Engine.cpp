@@ -12,6 +12,38 @@ std::pair<float, float> layerGains(const LayerMix& mix)
     return { gain * std::cos(angle) * juce::MathConstants<float>::sqrt2, gain * std::sin(angle) * juce::MathConstants<float>::sqrt2 };
 }
 
+bool unisonIsCenter(int count, float position)
+{
+    if (count <= 2)
+        return true;
+    const float inner = (count % 2 == 1) ? 0.0f : 1.0f / (float) (count - 1);
+    return std::abs(std::abs(position) - inner) < 1e-4f;
+}
+
+float unisonGain(int count, bool center, float blend)
+{
+    if (count <= 1)
+        return 1.0f;
+    if (count == 2)
+        return 1.0f / std::sqrt(2.0f);
+    const float c = 1.0f + (0.4f - 1.0f) * blend;
+    const float rest = 1.0f - blend;
+    const float d = 0.6f * (1.0f - rest * rest);
+    const int centers = count % 2 == 1 ? 1 : 2;
+    const float squares = (float) centers * c * c + (float) (count - centers) * d * d;
+    return (center ? c : d) / std::sqrt(juce::jmax(1e-6f, squares));
+}
+
+float unisonSide(int count, float position)
+{
+    if (count <= 1 || std::abs(position) < 1e-4f)
+        return 0.0f;
+    // 組の番号（内側から 0, 1, 2…）。組ごとに、上にずらしたボイスを左・右と交互に置く（Vital の sharp / flat の交互）
+    const int pair = (int) std::lround(std::abs(position) * (float) (count - 1) * 0.5f - (count % 2 == 0 ? 0.5f : 0.0f));
+    const float sign = position > 0.0f ? 1.0f : -1.0f;
+    return (pair % 2 == 0 ? sign : -sign);
+}
+
 void Engine::prepare(double hostSampleRate, int)
 {
     hostRate = hostSampleRate;
@@ -293,12 +325,16 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     p.coarseSemitones = modulatedValue(ModTarget::crs, l.pitch.coarseSemitones, knob(ModTarget::crs));
     const float detune = modulatedValue(ModTarget::detune, l.unison.detune * 100.0f, knob(ModTarget::detune)) / 100.0f;
     v.setRatio(playbackRatio(computeSemitoneOffset(p, v.pitchNote(), pitchBend) + v.region().tuneSemitones
-                                 + state.unisonPosition * detune * 0.5f,
+                                 + state.unisonPosition * detune * 1.0f,   // 一番外が ±1 半音（RANGE 2 半音）
                              v.materialSampleRate(), hostRate));
     // 音量・PAN（スライスの VOL・PAN は全体のつまみに足す。04 §3.1）、ユニゾンの SPREAD：位置 × 左右いっぱい
     const float spread = modulatedValue(ModTarget::spread, l.unison.spread * 100.0f, knob(ModTarget::spread)) / 100.0f;
-    LayerMix mix { modulatedValue(ModTarget::vol, l.mix.volumeDb, knob(ModTarget::vol)),
-                   modulatedValue(ModTarget::pan, l.mix.pan, knob(ModTarget::pan)) + state.unisonPosition * spread * 100.0f };
+    // ユニゾンの大きさ（BLEND）と左右（WIDTH）。Vital の形（§1-1）
+    const float blend = modulatedValue(ModTarget::blend, l.unison.blend * 100.0f, knob(ModTarget::blend)) / 100.0f;
+    const float unisonDb = juce::Decibels::gainToDecibels(unisonGain(state.unisonCount, state.unisonCenter, blend), -100.0f);
+    LayerMix mix { modulatedValue(ModTarget::vol, l.mix.volumeDb, knob(ModTarget::vol)) + unisonDb,
+                   modulatedValue(ModTarget::pan, l.mix.pan, knob(ModTarget::pan))
+                       + unisonSide(state.unisonCount, state.unisonPosition) * spread * 100.0f };
     applyMix(v, v.region(), mix);
     // ENV 1 の時間（鳴らしているセットのもの）と ENV 2〜4
     v.setEnvelope(modulatedEnvelope(envelopeFor(v.region()), 0, offsets));
@@ -319,7 +355,10 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     s.speed = modulatedValue(ModTarget::speed, l.playback.speed * 100.0f, knob(ModTarget::speed)) / 100.0f;
     s.formantKeep = modulatedValue(ModTarget::keep, l.playback.formantKeep * 100.0f, knob(ModTarget::keep)) / 100.0f;
     s.formantShift = modulatedValue(ModTarget::shift, l.playback.formantShift, knob(ModTarget::shift));
+    // 波形テーブルの位置：素材から作ったテーブルは START（開始位置）の時刻で決め、WT POS（frame）のつまみと変調を足す（2026-12-12）
     s.frame = modulatedValue(ModTarget::frame, l.playback.frame * 100.0f, knob(ModTarget::frame)) / 100.0f;
+    if (const auto* table = v.getWavetable(); table != nullptr && ! table->frameSources.empty())
+        s.frame = (float) juce::jlimit(0.0, 1.0, table->positionForSample(v.playPosition()) + (double) s.frame);
     v.setPlayback(s);
     return offsets;
 }
@@ -484,16 +523,13 @@ void Engine::startVoice(int layer, int note, float velocity, MaterialPtr materia
     const int count = juce::jlimit(1, 16, at(layer).unison.voices);
     if (count == 1)
     {
-        startOneVoice(layer, note, velocity, material, region, pitchNote, 0.0f, 0.0f);
+        startOneVoice(layer, note, velocity, material, region, pitchNote, 0.0f, random.nextFloat());   // RAND は 1 つでも効く
         return;
     }
-    const float gainDb = -10.0f * std::log10((float) count);   // 1/√count
-    for (int k = 0; k < count; ++k)
+    for (int k = 0; k < count; ++k)   // 大きさ（BLEND）と左右（WIDTH）は modulateVoice が位置から決める
     {
         const float position = 2.0f * (float) k / (float) (count - 1) - 1.0f;   // −1〜1
-        RegionSpec r = region;
-        r.volumeDb += gainDb;
-        startOneVoice(layer, note, velocity, material, r, pitchNote, position, random.nextFloat());
+        startOneVoice(layer, note, velocity, material, region, pitchNote, position, random.nextFloat());
     }
 }
 
@@ -535,6 +571,8 @@ void Engine::startOneVoice(int layer, int note, float velocity, MaterialPtr mate
     state = {};
     state.random = noteRandom;
     state.unisonPosition = unisonPosition;
+    state.unisonCount = juce::jlimit(1, 16, l.unison.voices);
+    state.unisonCenter = unisonIsCenter(state.unisonCount, unisonPosition);
     state.startDraw = startDraw;
     for (size_t i = 0; i < map.lfos.size(); ++i)   // 最初の区切りまではつまみの値（modulateVoice が変調した値に替える）
     {

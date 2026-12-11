@@ -81,13 +81,16 @@ public:
         float random = 0.0f;       // ノートごとの乱数（0〜1）
         float unisonPosition = 0.0f;   // ユニゾンの中の位置（-1〜1。1 つなら 0）。DET・SPREAD を掛ける
         float startDraw = 0.0f;        // 開始位置のばらつきの乱数（0〜1）。RAND を掛ける
+        int unisonCount = 1;           // 鳴らし始めたときのユニゾンの数
+        bool unisonCenter = true;      // 中央の組か（BLEND で大きさが決まる）
     };
     // 鳴らし始めの位置を動かす（範囲に収める。SCAN・RAND の変調。M5）。ループに入るかも決め直す
     void moveStart(double newPosition);
     double regionStartPosition() const { return startPosition; }
     double regionEndPosition() const { return endPosition; }
     ModState& modState() { return mod; }
-    float ampLevel() const { return adsr.level(); }   // ENV 1 の今の値（ソース ENV 1）
+    float ampLevel() const { return adsr.level(); }
+    const Wavetable* getWavetable() const { return wavetable.get(); }   // ENV 1 の今の値（ソース ENV 1）
     // ENV 2〜4（ソース）。鳴らし始めに最初から、ENV 1 がリリースに入るとリリース
     void startModEnvelopes(const std::array<AdsrSettings, 3>& settings)
     {
