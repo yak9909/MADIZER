@@ -53,6 +53,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add(number(speed, "SPEED", 0.0f, 400.0f, 0.0f, 100.0f, "%"));
     layout.add(number(formantKeep, "FORMANT KEEP", 0.0f, 100.0f, 0.0f, 100.0f, "%"));
     layout.add(number(formantShift, "FORMANT SHIFT", -24.0f, 24.0f, 0.0f, 0.0f, "st"));
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { wave, 1 }, "WAVE", waveNames, 0));
+    layout.add(number(frame, "FRAME", 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     return layout;
 }
 } // namespace madizer::params

@@ -53,6 +53,7 @@ public:
     // パラメータにつなぐつまみ（D-080）："oct" "sem" "fin" "crs" "vol" "pan"、ユニゾン "unison" "detune" "spread" "randstart"
     Knob& knob(const juce::String& id);   // ほかに再生方式の "speed"、フォルマントの "keep" "shift"（M4）
     juce::ComboBox& getPlayback() { return playback; }
+    juce::ComboBox& getWave() { return wave; }   // 波形テーブルの元（Wavetable のときだけ出す。D-014）
 
 private:
     void showMethodKnobs();   // 再生方式に合うつまみだけを出す（05 §3.6・§3.7）
@@ -65,7 +66,7 @@ private:
     std::vector<Heading> headings;
     juce::Rectangle<int> formantStageName;   // 前段・後段の切り替えの下の名前
 
-    juce::ComboBox playback;
+    juce::ComboBox playback, wave;
     Segmented formantStage { { "PRE", "POST" }, 1 };   // フォルマントを再生方式の前でかけるか後でかけるか（D-019）
     juce::Label methodNote;
     std::unique_ptr<Knob> speed, scan, frame;   // 再生方式ごと：PSOLA・再合成の速さ、再合成の位置、波形テーブルのフレーム

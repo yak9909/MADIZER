@@ -157,7 +157,10 @@ void LayerList::setHovered(int index)
 // ---- LayerPanel ----
 LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
 {
-    setupCombo(playback, { "Resample", "PSOLA", "Resynth", "Wavetable" }, 1);
+    setupCombo(playback, { "Resample", "PSOLA", "Resynth", "Wavetable" }, 0);
+    setupCombo(wave, { "Sample", "Sine", "Saw", "Square", "Triangle", "Pulse" }, 0);
+    wave.setTooltip("Wavetable source: cycles cut from the sample, or a built-in wave");
+    addChildComponent(wave);
     formantStage.fontHeight = 10.5f;
     oct = std::make_unique<Knob>("OCT", -4.0, 4.0, 0.0);
     sem = std::make_unique<Knob>("SEM", -12.0, 12.0, 0.0);
@@ -197,6 +200,7 @@ void LayerPanel::showMethodKnobs()
     speed->setVisible(method == 1 || method == 2);
     scan->setVisible(method == 2);
     frame->setVisible(method == 3);
+    wave.setVisible(method == 3);
     methodNote.setVisible(method == 0);
     resized();
 }
@@ -229,6 +233,7 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "speed") return *speed;
     if (id == "keep") return *keep;
     if (id == "shift") return *shift;
+    if (id == "frame") return *frame;
     jassert(id == "pan");
     return *pan;
 }
@@ -257,6 +262,8 @@ void LayerPanel::resized()
         if (k->isVisible())
             placeInColumns(playRow, { { k, col++ } });
     methodNote.setBounds(playRow.withWidth(2 * layerColumn).withTrimmedBottom(label));
+    // 波形テーブルの元：FRAME の右の列に、つまみの本体の高さの真ん中に置く
+    wave.setBounds(playRow.withTrimmedLeft(layerColumn).withWidth(layerColumn).withSizeKeepingCentre(layerColumn - 4, row));
     // 切り替えと名前（STAGE）をひとまとまりにして、つまみの段の上下の真ん中に置く（上に寄って見えた。2026-12-08）
     auto stage = playRow.withTrimmedLeft(2 * layerColumn).withSizeKeepingCentre(2 * layerColumn - space, captionedH);
     formantStage.setBounds(stage.removeFromTop(row));

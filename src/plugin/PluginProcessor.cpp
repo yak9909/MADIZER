@@ -15,7 +15,10 @@ MadizerAudioProcessor::MadizerAudioProcessor()
             p(params::attack), p(params::decay), p(params::sustain), p(params::release), p(params::attackCurve),
             p(params::decayCurve), p(params::releaseCurve), p(params::bendUp), p(params::bendDown), p(params::master),
             p(params::voices), p(params::unison), p(params::detune), p(params::spread), p(params::randomStart),
-            p(params::playback), p(params::speed), p(params::formantKeep), p(params::formantShift) };
+            p(params::playback), p(params::speed), p(params::formantKeep), p(params::formantShift), p(params::wave),
+            p(params::frame) };
+    for (int k = 1; k < madizer::Engine::waveSlots; ++k)   // 内蔵波形（01 §3.8）
+        engine.setWavetable(k, madizer::makeBuiltInWavetable((madizer::BuiltInWave) k));
 }
 
 void MadizerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -61,7 +64,8 @@ void MadizerAudioProcessor::applyParameters()
     engine.setUnison({ juce::roundToInt(raw.unison->load()), raw.detune->load() / 100.0f, raw.spread->load() / 100.0f,
                        raw.randomStart->load() / 100.0f });
     engine.setPlayback({ (madizer::PlaybackMethod) juce::jlimit(0, 3, juce::roundToInt(raw.playback->load())),
-                         raw.speed->load() / 100.0f, raw.formantKeep->load() / 100.0f, raw.formantShift->load() });
+                         raw.speed->load() / 100.0f, raw.formantKeep->load() / 100.0f, raw.formantShift->load(),
+                         juce::roundToInt(raw.wave->load()), raw.frame->load() / 100.0f });
 }
 
 void MadizerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -171,10 +175,15 @@ void MadizerAudioProcessor::analysisArrived(madizer::MaterialId id, int version,
 
 void MadizerAudioProcessor::retireEngineAnalysis(madizer::AnalysisPtr next)
 {
-    // エンジンとボイスが持っている古い解析は、ここで預かってからメッセージスレッドで解放する（包絡は数十 MB ある）
+    // エンジンとボイスが持っている古い解析は、ここで預かってからメッセージスレッドで解放する（包絡は数十 MB ある）。
+    // 素材から作る波形テーブル（slot 0）も、解析と一緒に作り直す
     retiredAnalyses.push_back(engineAnalysis);
     engineAnalysis = std::move(next);
     engine.setAnalysis(engineAnalysis);
+    retiredWavetables.push_back(materialWavetable);
+    materialWavetable = engineAnalysis != nullptr ? madizer::makeWavetableFromAnalysis(*engineAnalysis) : nullptr;
+    engine.setWavetable(0, materialWavetable);
+    std::erase_if(retiredWavetables, [](const madizer::WavetablePtr& w) { return w == nullptr || w.use_count() == 1; });
     std::erase_if(retiredAnalyses, [](const madizer::AnalysisPtr& a) { return a == nullptr || a.use_count() == 1; });
 }
 

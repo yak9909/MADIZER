@@ -94,6 +94,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         sliderAttachments.clear();
         voicesAttachment.reset();
         playbackAttachment.reset();
+        waveAttachment.reset();
         restoreSnapshot();
         attachParameters();
         bridge->pullFromParameters();
@@ -184,10 +185,11 @@ void MadizerAudioProcessorEditor::attachParameters()
     };
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
                      params::detune, params::spread, params::randomStart, params::speed, params::formantKeep,
-                     params::formantShift })
+                     params::formantShift, params::frame })
         attach(layer.knob(id), id);
     playbackAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::playback),
                                                                              layer.getPlayback());
+    waveAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::wave), layer.getWave());
     attach(*header.master, params::master);
     voicesAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::voices), bottom.getVoices());
 }

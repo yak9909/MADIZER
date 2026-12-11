@@ -53,6 +53,9 @@ public:
     void setPlayback(const PlaybackSettings& p) { playback = p; }
     // 今の素材の解析（メッセージスレッドから。PSOLA などが使う。素材を替えるときは先に nullptr にする）
     void setAnalysis(AnalysisPtr a) { analysisPtr.store(std::move(a)); }
+    // 波形テーブル（メッセージスレッドから）。slot 0 は素材から作ったもの、1〜5 は内蔵波形（Wavetable.h）
+    static constexpr int waveSlots = 6;
+    void setWavetable(int slot, WavetablePtr w) { wavetables[(size_t) juce::jlimit(0, waveSlots - 1, slot)].store(std::move(w)); }
     void setMasterGainDb(float db);
 
     void process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi);   // out を消してから描く
@@ -101,6 +104,15 @@ private:
     UnisonSettings unison;
     PlaybackSettings playback;
     std::atomic<AnalysisPtr> analysisPtr;
+    std::array<std::atomic<WavetablePtr>, waveSlots> wavetables;
+    int waveSlot() const { return juce::jlimit(0, waveSlots - 1, playback.wave); }
+    // 素材がないときに内蔵波形を鳴らすための、無音の 1 サンプルの素材（作るのはメッセージスレッド）
+    MaterialPtr silentMaterial = [] {
+        auto m = std::make_shared<Material>();
+        m->audio.setSize(1, 1);
+        m->audio.clear();
+        return MaterialPtr(m);
+    }();
     AnalysisPtr blockAnalysis;   // ブロックの頭で読んだもの（オーディオスレッドだけ）
     juce::Random random;   // オーディオスレッドだけ（開始位置のばらつき）
     juce::SmoothedValue<float> masterGain { 1.0f };

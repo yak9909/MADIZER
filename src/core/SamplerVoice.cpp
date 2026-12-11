@@ -34,6 +34,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     direction = 1;
     released = releaseAtLoop = skipLoop = false;
     psola.reset();
+    wavePhase = 0.0;
     startOrder = order;
     adsr.reset();
     setEnvelope(env);
@@ -62,7 +63,7 @@ void SamplerVoice::noteOff()
         return;
     released = true;
     const bool inLoopPart = looping && position >= loopStart;
-    if (! spec.trigger)
+    if (! spec.trigger || usesWavetable())   // 波形テーブルには素材の終わりがないので、Trigger でも離したらリリース
     {
         // Gate：すぐリリース。離したら抜けるなら、ループを抜けて残りを鳴らしながら
         release();
@@ -122,7 +123,9 @@ float SamplerVoice::readChannel(int channel, double pos) const
 
 double SamplerVoice::stepPerSample() const
 {
-    // PSOLA は長さを SPEED で決め、高さとは別に進む。リサンプル再生は高さの倍率で進む
+    // PSOLA は長さを SPEED で決め、高さとは別に進む。リサンプル再生は高さの倍率で進む。波形テーブルは進まない
+    if (usesWavetable())
+        return 0.0;
     if (playback.method == PlaybackMethod::psola && analysis != nullptr && material != nullptr
         && analysis->numSamples == material->audio.getNumSamples())
         return juce::jmax(0.0, (double) playback.speed) * material->sampleRate / hostRate;
@@ -182,6 +185,7 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
     const bool usePsola = playback.method == PlaybackMethod::psola && analysis != nullptr
                           && analysis->numSamples == material->audio.getNumSamples();
     const Psola::Source source { &material->audio, analysis.get(), 1.0 / sourcePerHost };
+    const bool useWavetable = usesWavetable();
     const double step = stepPerSample();
 
     for (int s = startSample; s < startSample + numSamples; ++s)
@@ -194,7 +198,15 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
         const float level = velocity * adsr.next();
         const float gl = gainLeft.getNextValue(), gr = gainRight.getNextValue();
         float left = 0.0f, right = 0.0f;
-        if (usePsola)
+        if (useWavetable)
+        {
+            // 波形テーブル：C3 を基準に、押したキー（と OCT などのつまみ）の高さで回す。素材の位置は進めない
+            const double frequency = 261.6255653 * ratio / sourcePerHost;
+            left = right = wavetable->read(playback.frame, wavePhase, frequency, hostRate);
+            wavePhase += frequency / hostRate;
+            wavePhase -= std::floor(wavePhase);
+        }
+        else if (usePsola)
         {
             const double pitchScale = ratio / sourcePerHost;   // 高さの倍率（サンプルレートの違いを除く）
             const double formant = std::pow(2.0, ((double) playback.formantShift

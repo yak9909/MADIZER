@@ -4,6 +4,7 @@
 #include "core/Analysis.h"
 #include "core/Material.h"
 #include "core/Psola.h"
+#include "core/Wavetable.h"
 #include "core/RegionMap.h"
 
 #include <cstdint>
@@ -21,10 +22,13 @@ enum class PlaybackMethod
 
 // レイヤーの再生のしかた（LAYER の欄）。speed は PSOLA の長さの速さ（1 で元の長さ）。
 // formantKeep（0〜1）は高さを変えたときにフォルマントを保つ割合、formantShift はフォルマントを動かす半音
+// wave は波形テーブルの元（0：素材、1〜5：内蔵波形）、frame は波形テーブルの位置（0〜1）
 struct PlaybackSettings
 {
     PlaybackMethod method = PlaybackMethod::resample;
     float speed = 1.0f, formantKeep = 1.0f, formantShift = 0.0f;
+    int wave = 0;
+    float frame = 0.0f;
 };
 // リサンプル再生のボイス 1 つ（05）。リージョンの開始位置から鳴らし、ループがあればくり返し、範囲の終わりで止まる。
 // ノートを離したときの動きは 04 §3.4.2 の表（Gate / Trigger とループの抜け方。D-028）、
@@ -40,6 +44,7 @@ public:
     // 鳴らし方（ブロックの頭で毎回）。解析がない・素材と合わないときは、PSOLA でもリサンプル再生で鳴らす
     void setPlayback(const PlaybackSettings& s) { playback = s; }
     void setAnalysis(AnalysisPtr a) { analysis = std::move(a); }
+    void setWavetable(WavetablePtr w) { wavetable = std::move(w); }
     // pitchNote は高さを決めるノート（分けないときは押したノート、分けたときは基準の 60）
     void noteOn(int midiNote, float velocity, MaterialPtr material, double ratio, const AdsrSettings& env, std::uint64_t order,
                 const RegionSpec& region = {}, int pitchNote = -1);
@@ -66,6 +71,9 @@ private:
 
     MaterialPtr material;
     AnalysisPtr analysis;
+    WavetablePtr wavetable;
+    double wavePhase = 0.0;
+    bool usesWavetable() const { return playback.method == PlaybackMethod::wavetable && wavetable != nullptr; }
     PlaybackSettings playback;
     Psola psola;
     Adsr adsr;

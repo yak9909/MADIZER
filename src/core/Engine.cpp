@@ -200,7 +200,13 @@ void Engine::noteOn(int note, float velocity)
 {
     auto material = currentMaterial.load();
     if (material == nullptr || material->audio.getNumSamples() == 0)
+    {
+        // 素材がなくても、内蔵波形の波形テーブルは鳴らせる（無音の 1 サンプルの素材を代わりに渡す）
+        if (playback.method != PlaybackMethod::wavetable || playback.wave <= 0 || wavetables[(size_t) waveSlot()].load() == nullptr)
+            return;
+        startVoice(note, velocity, silentMaterial, RegionSpec {}, note);
         return;
+    }
     // 並びがなければ素材全体
     if (blockMap == nullptr || blockMap->regions.empty())
     {
@@ -307,6 +313,7 @@ void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const
     applyMix(*target, region);   // 鳴らし始めから、このリージョンの VOL・PAN で（noteOn が今の値を目標の値にそろえる）
     target->setPlayback(playback);
     target->setAnalysis(blockAnalysis);   // 古い解析の参照はプロセッサも持っているので、ここで解放は起きない
+    target->setWavetable(wavetables[(size_t) waveSlot()].load());   // 同じく、古い波形テーブルはプロセッサが預かる
     target->noteOn(note, velocity, std::move(material), ratio, envelopeFor(region), nextOrder++, region, pitchNote);
 }
 

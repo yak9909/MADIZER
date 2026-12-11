@@ -378,3 +378,48 @@ TEST_CASE("the engine plays PSOLA at the key's pitch and falls back to resamplin
     REQUIRE(voicedMedian(track(PitchMethod::yin, body, fs)) == Catch::Approx(220.0 * std::pow(2.0, 7.0 / 12.0)).epsilon(0.02));
     REQUIRE(engine.activeVoiceCount() == 1);   // 半分の速さなので 1.5 秒でもまだ鳴っている
 }
+
+// ---- 波形テーブル（M4） ----
+#include "core/Wavetable.h"
+
+TEST_CASE("wavetables play at the key's pitch, from the sample or a built-in wave")
+{
+    const double fs = 44100.0;
+    const auto saw = makeBuiltInWavetable(BuiltInWave::saw);
+    REQUIRE(saw->frames == 1);
+    REQUIRE(saw->data.size() == (size_t) Wavetable::levels * Wavetable::frameSize);
+    // 高い音では倍音を減らした段を読む（なめらかになる）：隣どうしの差が小さい
+    float jumpLow = 0.0f, jumpHigh = 0.0f;
+    for (int i = 1; i < 200; ++i)
+    {
+        jumpLow = std::max(jumpLow, std::abs(saw->read(0.0, i / 200.0, 100.0, fs) - saw->read(0.0, (i - 1) / 200.0, 100.0, fs)));
+        jumpHigh = std::max(jumpHigh, std::abs(saw->read(0.0, i / 200.0, 5000.0, fs) - saw->read(0.0, (i - 1) / 200.0, 5000.0, fs)));
+    }
+    REQUIRE(jumpHigh < jumpLow);
+
+    // 素材がなくても内蔵波形は鳴る。ノート 69 で 440 Hz
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setWavetable(2, saw);
+    PlaybackSettings p;
+    p.method = PlaybackMethod::wavetable;
+    p.wave = 2;
+    engine.setPlayback(p);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 69, 1.0f), 0);
+    std::vector<float> out;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < 60; ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+    }
+    REQUIRE(voicedMedian(track(PitchMethod::yin, out, fs)) == Catch::Approx(440.0).epsilon(0.01));
+
+    // 素材から：有声の周期を切り出す
+    const auto a = analyseSignal(sawtooth(220.0, 1.0, fs), fs);
+    const auto fromSample = makeWavetableFromAnalysis(*a);
+    REQUIRE(fromSample != nullptr);
+    REQUIRE(fromSample->frames == 64);
+    REQUIRE(makeWavetableFromAnalysis(*analyseSignal(noise(1.0, fs), fs)) == nullptr);
+}

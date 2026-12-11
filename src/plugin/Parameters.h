@@ -36,6 +36,9 @@ inline constexpr const char* speed = "speed";              // PSOLA・再合成�
 inline constexpr const char* formantKeep = "keep";         // フォルマントを保つ割合（%）
 inline constexpr const char* formantShift = "shift";       // フォルマントを動かす半音
 inline const juce::StringArray playbackNames { "Resample", "PSOLA", "Resynth", "Wavetable" };
+inline constexpr const char* wave = "wave";     // 波形テーブルの元：素材・内蔵波形（D-014）
+inline constexpr const char* frame = "frame";   // 波形テーブルの位置（%）
+inline const juce::StringArray waveNames { "Sample", "Sine", "Saw", "Square", "Triangle", "Pulse" };
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V

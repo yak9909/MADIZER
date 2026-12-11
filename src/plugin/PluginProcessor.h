@@ -118,7 +118,7 @@ private:
     {
         std::atomic<float>*oct, *sem, *fin, *crs, *vol, *pan, *attack, *decay, *sustain, *release, *attackCurve, *decayCurve,
             *releaseCurve, *bendUp, *bendDown, *master, *voices, *unison, *detune, *spread, *randomStart, *playback, *speed,
-            *formantKeep, *formantShift;
+            *formantKeep, *formantShift, *wave, *frame;
     } raw {};
 
     // 解析（メッセージスレッドだけで読み書きする）
@@ -127,6 +127,8 @@ private:
     bool analysing = false;
     madizer::AnalysisPtr engineAnalysis;                  // エンジンに渡している解析
     std::vector<madizer::AnalysisPtr> retiredAnalyses;    // ボイスがまだ持っているかもしれない古い解析
+    madizer::WavetablePtr materialWavetable;              // 素材から作った波形テーブル（エンジンの slot 0）
+    std::vector<madizer::WavetablePtr> retiredWavetables;
     // 最後に置く：最初に消える（裏のスレッドを止めてから、ほかのものを消す）
     madizer::AnalysisWorker analysisWorker;
 
