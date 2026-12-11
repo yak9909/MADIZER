@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestHelpers.h"
 #include "plugin/Parameters.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
@@ -65,11 +66,11 @@ TEST_CASE("parameter changes while the editor is closed are kept when it opens",
     MadizerAudioProcessorEditor editor(processor);
     REQUIRE(layerKnob(editor, "oct").getValue() == Approx(3.0));
     REQUIRE(paramValue(processor, params::oct) == Approx(3.0f));
-    REQUIRE(editor.getMainPage().getEnvPanel().getSet(editor.getMainPage().getEnvPanel().getShownSet()).attack == Approx(100.0));
+    REQUIRE(editor.getMainPage().getEnvPanel().getSet(0).attack == Approx(100.0));
     REQUIRE(paramValue(processor, params::attack) == Approx(100.0f));
 }
 
-TEST_CASE("the shown env set follows parameters both ways", "[binding]")
+TEST_CASE("env set A follows parameters both ways", "[binding]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
     MadizerAudioProcessor processor;
@@ -78,47 +79,44 @@ TEST_CASE("the shown env set follows parameters both ways", "[binding]")
 
     setParam(processor, params::attack, 100.0f);
     editor.getBridge().sync();
-    REQUIRE(env.getSet(env.getShownSet()).attack == Approx(100.0));
+    REQUIRE(env.getSet(0).attack == Approx(100.0));
 
-    auto e = env.getSet(env.getShownSet());
+    auto e = env.getSet(0);
     e.release = 250.0;
     e.decayCurve = -3.0;
-    env.setSet(env.getShownSet(), e);
+    env.setSet(0, e);
     editor.getBridge().sync();
     REQUIRE(paramValue(processor, params::release) == Approx(250.0f));
     REQUIRE(paramValue(processor, params::decayCurve) == Approx(-3.0f));
 
-    // 画面に出ていないセットはパラメータにつながない
-    auto other = env.getSet(1 - env.getShownSet());
+    // セット B はパラメータにつながない（リージョンの並びで鳴らす。M1）
+    auto other = env.getSet(1);
     other.attack = 999.0;
-    env.setSet(1 - env.getShownSet(), other);
+    env.setSet(1, other);
     editor.getBridge().sync();
     REQUIRE(paramValue(processor, params::attack) == Approx(100.0f));
 }
 
-TEST_CASE("selecting a slice with another env set makes that set sound", "[binding]")
+TEST_CASE("env set B reaches the region map, and each slice keeps its own set", "[binding]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
     MadizerAudioProcessor processor;
+    auto file = madizer::test::writeTempWav(madizer::test::sine(220.0, 48000.0, 48000), 48000.0);
+    REQUIRE(processor.loadMaterialFile(file, false));
     MadizerAudioProcessorEditor editor(processor);
-    auto& page = editor.getMainPage();
-    auto& env = page.getEnvPanel();
-    auto& model = page.getModel();
-    // 今と違うセットを使うスライスを探して選ぶ
-    int other = -1;
-    for (int i = 0; i < model.size() && other < 0; ++i)
-        if (model.region(i).settings.envSet != env.getShownSet())
-            other = i;
-    REQUIRE(other >= 0);
-    const int otherSet = model.region(other).settings.envSet;
-    auto e = env.getSet(otherSet);
-    e.attack = 777.0;
-    env.setSet(otherSet, e);
-    model.select(other);
-    page.refreshSelection();
-    REQUIRE(env.getShownSet() == otherSet);
-    editor.getBridge().sync();
-    REQUIRE(paramValue(processor, params::attack) == Approx(777.0f));
+    auto& env = editor.getMainPage().getEnvPanel();
+    auto b = env.getSet(1);
+    b.attack = 777.0;
+    env.setSet(1, b);
+    auto& model = editor.getMainPage().getModel();
+    model.region(1).settings.envSet = 1;
+    editor.pushRegionMap();
+    const auto map = processor.getRegionMap();
+    REQUIRE(map != nullptr);
+    REQUIRE(map->envB.attackSec == Approx(0.777f));
+    REQUIRE(map->regions[1].envSet == 1);
+    REQUIRE(paramValue(processor, params::attack) != Approx(777.0f));
+    file.deleteFile();
 }
 
 TEST_CASE("inactive A/B slot survives closing the editor", "[binding]")
@@ -185,5 +183,5 @@ TEST_CASE("state restored while the editor is open reaches the editor", "[bindin
     MadizerAudioProcessorEditor editor(processor);
     processor.setStateInformation(saved.getData(), (int) saved.getSize());
     REQUIRE(layerKnob(editor, "crs").getValue() == Approx(7.0));
-    REQUIRE(editor.getMainPage().getEnvPanel().getSet(editor.getMainPage().getEnvPanel().getShownSet()).sustain == Approx(0.4));
+    REQUIRE(editor.getMainPage().getEnvPanel().getSet(0).sustain == Approx(0.4));
 }

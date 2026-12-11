@@ -29,18 +29,6 @@ void Engine::setMaterial(MaterialPtr material)
     currentMaterial.store(std::move(material));
 }
 
-void Engine::setPlaySpan(const PlaySpan& span)
-{
-    // 値ごとのアトミック。書き換えの途中で鳴らし始めても、ボイスが範囲を素材の中に収めるので外は読まない
-    spanStart = span.start;
-    spanEnd = span.end;
-    spanPlayStart = span.playStart;
-    spanLoopStart = span.loopStart;
-    spanLoopEnd = span.loopEnd;
-    spanLoop = span.loop;
-    spanExitOnRelease = span.exitLoopOnRelease;
-}
-
 void Engine::startPreview(juce::int64 from, juce::int64 to)
 {
     previewFrom = from;
@@ -109,6 +97,7 @@ int Engine::activeVoiceCount() const
 void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi)
 {
     out.clear();
+    blockMap = regionMap.load();
     updateVoices();
     int position = 0;
     const int total = out.getNumSamples();
@@ -143,14 +132,24 @@ void Engine::render(juce::AudioBuffer<float>& out, int start, int count)
 
 void Engine::updateVoices()
 {
-    const auto [left, right] = layerGains(layerMix);
     for (auto& v : voices)
     {
+        // スライスごとの VOL・PAN は全体のつまみに足す（04 §3.1）
+        const auto& r = v.region();
+        LayerMix mix = layerMix;
+        mix.volumeDb += r.volumeDb;
+        mix.pan = juce::jlimit(-100.0f, 100.0f, mix.pan + r.pan);
+        const auto [left, right] = layerGains(mix);
         v.setGain(left, right);
         if (v.isActive())
-            v.setEnvelope(adsr);
+            v.setEnvelope(envelopeFor(r));
     }
     retune();
+}
+
+const AdsrSettings& Engine::envelopeFor(const RegionSpec& r) const
+{
+    return r.envSet == 1 && blockMap != nullptr ? blockMap->envB : adsr;
 }
 
 // 高さはボイスが鳴らしている素材のサンプルレートで決まる（途中で素材を差し替えても、鳴っているボイスは古い素材のまま）
@@ -158,7 +157,8 @@ void Engine::retune()
 {
     for (auto& v : voices)
         if (v.isActive())
-            v.setRatio(playbackRatio(computeSemitoneOffset(pitch, v.note(), pitchBend), v.materialSampleRate(), hostRate));
+            v.setRatio(playbackRatio(computeSemitoneOffset(pitch, v.pitchNote(), pitchBend) + v.region().tuneSemitones,
+                                     v.materialSampleRate(), hostRate));
 }
 
 void Engine::handle(const juce::MidiMessage& m)
@@ -182,6 +182,18 @@ void Engine::noteOn(int note, float velocity)
     auto material = currentMaterial.load();
     if (material == nullptr || material->audio.getNumSamples() == 0)
         return;
+    // 鳴らすリージョン：並びがなければ素材全体。分けたときはキーが合うものだけ（なければ鳴らさない）
+    RegionSpec region;
+    int pitchNote = note;
+    if (blockMap != nullptr && ! blockMap->regions.empty())
+    {
+        const auto* found = blockMap->find(note);
+        if (found == nullptr)
+            return;
+        region = *found;
+        if (blockMap->sliced)
+            pitchNote = pitch.rootNote;   // スライスは元の高さで鳴らす（Slicex と同じ）
+    }
 
     SamplerVoice* target = nullptr;
     if (activeVoiceCount() < maxVoices)
@@ -201,16 +213,9 @@ void Engine::noteOn(int note, float velocity)
             return;
         target->kill();
     }
-    const double ratio = playbackRatio(computeSemitoneOffset(pitch, note, pitchBend), material->sampleRate, hostRate);
-    PlaySpan span;
-    span.start = spanStart.load();
-    span.end = spanEnd.load();
-    span.playStart = spanPlayStart.load();
-    span.loopStart = spanLoopStart.load();
-    span.loopEnd = spanLoopEnd.load();
-    span.loop = spanLoop.load();
-    span.exitLoopOnRelease = spanExitOnRelease.load();
-    target->noteOn(note, velocity, std::move(material), ratio, adsr, nextOrder++, span);
+    const double ratio = playbackRatio(computeSemitoneOffset(pitch, pitchNote, pitchBend) + region.tuneSemitones,
+                                       material->sampleRate, hostRate);
+    target->noteOn(note, velocity, std::move(material), ratio, envelopeFor(region), nextOrder++, region, pitchNote);
 }
 
 void Engine::noteOff(int note)

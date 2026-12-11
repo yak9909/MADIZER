@@ -27,6 +27,8 @@ struct SliceSettings
     // ループを探す範囲（D-067）。人が Ctrl ＋ドラッグで引く。引くまでは空（候補を出さない。最初から解析しない）
     float searchStart = 0.0f, searchEnd = 0.0f;
     bool hasSearchRange() const { return searchEnd > searchStart; }
+    // スライスごとの音（04 §3.1。全体のつまみに足す）：TUNE（半音）、VOL（dB）、PAN（−100〜100）
+    float tune = 0.0f, volume = 0.0f, pan = 0.0f;
 };
 
 // ループ候補（02 §3.1、04 §3.2.5.1）：周期の区切りに合わせた開始と終了。長さは周期の整数倍
@@ -360,7 +362,7 @@ public:
             const auto& s = r.settings;
             list.add(juce::Array<juce::var> { r.start, r.end, r.playStart, s.envSet, s.end, s.loop, s.loopDir,
                                               s.noteOff, s.key, s.loopStart, s.loopEnd, s.candidate,
-                                              s.searchStart, s.searchEnd });
+                                              s.searchStart, s.searchEnd, s.tune, s.volume, s.pan });
         }
         juce::Array<juce::var> stretches;   // 印の source, position を平らに並べる
         for (auto& m : stretchMarkers)
@@ -400,6 +402,12 @@ public:
             s.candidate = item[11];
             s.searchStart = (float) item[12];
             s.searchEnd = (float) item[13];
+            if (item.size() > 16)   // M1 より前の保存データにはない
+            {
+                s.tune = (float) item[14];
+                s.volume = (float) item[15];
+                s.pan = (float) item[16];
+            }
             regions.push_back(r);
         }
         stretchMarkers.clear();

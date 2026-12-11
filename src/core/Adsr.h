@@ -9,6 +9,7 @@ struct AdsrSettings
 {
     float attackSec = 0.012f, decaySec = 0.32f, sustainLevel = 0.72f, releaseSec = 0.18f;
     float attackCurve = 0.0f, decayCurve = 0.0f, releaseCurve = 0.0f;   // -10〜10。0 で直線
+    bool operator==(const AdsrSettings&) const = default;
 };
 
 // ENV 1（音量。D-010）。各区間は「始まりの値 + (終わりの値 − 始まりの値) × adsrCurve(進み具合, カーブ)」。

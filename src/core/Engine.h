@@ -27,8 +27,9 @@ public:
     void prepare(double hostSampleRate, int maxBlockSize);
     void setMaterial(MaterialPtr material);   // メッセージスレッドから
     MaterialPtr getMaterial() const { return currentMaterial.load(); }
-    // 次に鳴らし始めるノートの範囲とループ（メッセージスレッドから。鳴っているノートは変えない）
-    void setPlaySpan(const PlaySpan& span);
+    // 鳴らすリージョンの並び（メッセージスレッドから。次に鳴らし始めるノートから使う。nullptr なら素材全体）
+    void setRegionMap(RegionMapPtr map) { regionMap.store(std::move(map)); }
+    RegionMapPtr getRegionMap() const { return regionMap.load(); }
     // 切り取り窓の試聴（メッセージスレッドから）：今の素材の元の音声の [from, to) を、元の高さで 1 回鳴らす
     void startPreview(juce::int64 from, juce::int64 to);
     void stopPreview() { previewOn = false; }
@@ -50,12 +51,13 @@ private:
     void noteOff(int note);
     void updateVoices();   // 鳴っているボイスの高さ・ENV・左右の倍率を今の設定に合わせる
     void retune();
+    const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
     void render(juce::AudioBuffer<float>& out, int start, int count);
 
     std::array<SamplerVoice, kMaxVoices> voices;
     std::atomic<std::shared_ptr<const Material>> currentMaterial;
-    std::atomic<juce::int64> spanStart { 0 }, spanEnd { 0 }, spanPlayStart { 0 }, spanLoopStart { 0 }, spanLoopEnd { 0 };
-    std::atomic<bool> spanLoop { false }, spanExitOnRelease { false };
+    std::atomic<RegionMapPtr> regionMap;
+    RegionMapPtr blockMap;   // ブロックの頭で読んだもの（オーディオスレッドだけ。古いものはプロセッサも持っているので、ここで解放は起きない）
 
     void renderPreview(juce::AudioBuffer<float>& out);
     std::atomic<bool> previewOn { false };

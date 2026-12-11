@@ -1,5 +1,7 @@
 #include "core/SamplerVoice.h"
 
+#include <cmath>
+
 namespace madizer
 {
 void SamplerVoice::setSampleRate(double hostSampleRate)
@@ -11,35 +13,82 @@ void SamplerVoice::setSampleRate(double hostSampleRate)
 }
 
 void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const AdsrSettings& env, std::uint64_t order,
-                          const PlaySpan& span)
+                          const RegionSpec& region, int pitchNoteToUse)
 {
     material = std::move(m);   // 前の素材の参照はプールも持っているので、ここで解放は起きない
     midiNote = note;
+    pitchNoteNumber = pitchNoteToUse >= 0 ? pitchNoteToUse : note;
     velocity = vel;
     ratio = r;
+    spec = region;
     // 範囲を素材の長さに収める（素材が切り直されて短くなっていても、外を読まない）
     const juce::int64 n = material != nullptr ? material->audio.getNumSamples() : 0;
-    const auto start = juce::jlimit<juce::int64>(0, n, span.start);
-    const auto end = span.end > start ? juce::jmin(n, span.end) : n;
-    position = (double) juce::jlimit(start, juce::jmax(start, end - 1), juce::jmax(span.playStart, start));
+    const auto start = juce::jlimit<juce::int64>(0, n, region.start);
+    const auto end = region.end > start ? juce::jmin(n, region.end) : n;
+    position = (double) juce::jlimit(start, juce::jmax(start, end - 1), juce::jmax(region.playStart, start));
     endPosition = (double) end;
-    loopStart = (double) juce::jlimit<juce::int64>(0, n, span.loopStart);
-    loopEnd = (double) juce::jlimit<juce::int64>(0, n, span.loopEnd);
-    looping = span.loop && loopEnd - loopStart >= 2.0;
-    beforeLoopEnd = position < loopEnd;
-    exitLoopOnRelease = span.exitLoopOnRelease;
+    loopStart = (double) juce::jlimit(start, end, region.loopStart);
+    loopEnd = (double) juce::jlimit(start, end, region.loopEnd);
+    // 開始位置がループより後ろなら、ループには入らない
+    looping = region.loop != RegionSpec::Loop::off && loopEnd - loopStart >= 2.0 && position < loopEnd;
+    direction = 1;
+    released = releaseAtLoop = skipLoop = false;
     startOrder = order;
     adsr.reset();
-    adsr.setSettings(env);
+    setEnvelope(env);
     adsr.noteOn();
     gainLeft.setCurrentAndTargetValue(gainLeft.getTargetValue());
     gainRight.setCurrentAndTargetValue(gainRight.getTargetValue());
-    active = material != nullptr && material->audio.getNumSamples() > 0;
+    active = material != nullptr && end > start;
 }
 
+void SamplerVoice::setEnvelope(const AdsrSettings& env)
+{
+    envSettings = env;
+    adsr.setSettings(env);
+}
+
+void SamplerVoice::release()
+{
+    if (! isReleasing())
+        adsr.noteOff();
+}
+
+// ノートを離したとき（04 §3.4.2 の表）
 void SamplerVoice::noteOff()
 {
-    adsr.noteOff();
+    if (released || ! active)
+        return;
+    released = true;
+    const bool inLoopPart = looping && position >= loopStart;
+    if (! spec.trigger)
+    {
+        // Gate：すぐリリース。離したら抜けるなら、ループを抜けて残りを鳴らしながら
+        release();
+        if (spec.exitLoopOnRelease)
+        {
+            looping = false;
+            direction = 1;
+        }
+        return;
+    }
+    if (! looping)
+        return;   // Trigger でループなし：最後まで鳴らす（終わりから逆算してリリース）
+    if (spec.exitLoopOnRelease)
+    {
+        // ループを抜けて（頭なら飛ばして）残りを最後まで
+        if (inLoopPart)
+        {
+            looping = false;
+            direction = 1;
+        }
+        else
+            skipLoop = true;
+    }
+    else if (inLoopPart)
+        release();              // ループを続けながらリリース
+    else
+        releaseAtLoop = true;   // 頭を最後まで鳴らし、ループに入ったらリリース
 }
 
 void SamplerVoice::kill()
@@ -70,6 +119,48 @@ float SamplerVoice::readChannel(int channel, double pos) const
     return ((c3 * t + c2) * t + c1) * t + y1;
 }
 
+void SamplerVoice::advanceLoop()
+{
+    if (skipLoop && position >= loopStart)
+    {
+        position = loopEnd + (position - loopStart);
+        skipLoop = false;
+        looping = false;
+    }
+    if (releaseAtLoop && position >= loopStart)
+    {
+        releaseAtLoop = false;
+        release();
+    }
+    if (looping)
+    {
+        const double length = loopEnd - loopStart;
+        if (spec.loop == RegionSpec::Loop::forward)
+        {
+            // 進む量がループより長くても外へ抜けないよう、余りで戻す
+            if (position >= loopEnd)
+                position = loopStart + std::fmod(position - loopStart, length);
+        }
+        else if (direction > 0 && position >= loopEnd)
+        {
+            position = juce::jmax(loopStart, loopEnd - std::fmod(position - loopEnd, length));
+            direction = -1;
+        }
+        else if (direction < 0 && position <= loopStart)
+        {
+            position = juce::jmin(loopEnd, loopStart + std::fmod(loopStart - position, length));
+            direction = 1;
+        }
+    }
+    // Trigger：ループしていないとき、範囲の終わりでちょうど 0 になるよう逆算してリリースに入る（D-022）
+    if (spec.trigger && ! looping && ! skipLoop && ! isReleasing())
+    {
+        const double remaining = (endPosition - 1.0 - position) / juce::jmax(1e-9, ratio);
+        if (remaining <= (double) envSettings.releaseSec * hostRate)
+            release();
+    }
+}
+
 void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int numSamples)
 {
     if (!active)
@@ -80,11 +171,7 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
 
     for (int s = startSample; s < startSample + numSamples; ++s)
     {
-        // ループ：終わりを越えたら、越えたぶんを残して始まりに戻る（離したら抜ける設定では、離したあとは戻らない）
-        // 開始位置がループより後ろなら戻らない（beforeLoopEnd）。進む量がループより長くても外へ抜けないよう余りで戻す
-        if (looping && beforeLoopEnd && position >= loopEnd && ! (exitLoopOnRelease && isReleasing()))
-            position = loopStart + std::fmod(position - loopStart, loopEnd - loopStart);
-        if (position > last)
+        if (position > last || position < 0.0)
         {
             kill();
             return;
@@ -97,7 +184,8 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
             out.addSample(0, s, left * level * gl);
         if (outChannels > 1)
             out.addSample(1, s, right * level * gr);
-        position += ratio;
+        position += ratio * direction;
+        advanceLoop();
         if (!adsr.isActive())
         {
             kill();

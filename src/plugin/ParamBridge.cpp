@@ -57,12 +57,12 @@ void ParamBridge::toParameters(const Adsr& e)
 void ParamBridge::pullFromParameters()
 {
     last = fromParameters();
-    env.setSet(env.getShownSet(), last);
+    env.setSet(0, last);
 }
 
 void ParamBridge::sync()
 {
-    const auto gui = env.getSet(env.getShownSet());
+    const auto gui = env.getSet(0);
     if (!same(gui, last))
     {
         toParameters(gui);
@@ -72,7 +72,7 @@ void ParamBridge::sync()
     const auto fromHost = fromParameters();
     if (!same(fromHost, last))
     {
-        env.setSet(env.getShownSet(), fromHost);
+        env.setSet(0, fromHost);
         last = fromHost;
     }
 }

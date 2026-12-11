@@ -173,6 +173,19 @@ juce::Range<juce::int64> MadizerAudioProcessor::getMaterialCrop() const
     return { material->cropStart, material->cropEnd };
 }
 
+void MadizerAudioProcessor::setRegionMap(const madizer::RegionMap& map)
+{
+    if (const auto old = engine.getRegionMap(); old != nullptr && *old == map)
+        return;
+    if (auto old = engine.getRegionMap())
+        retiredMaps.push_back(std::move(old));
+    engine.setRegionMap(std::make_shared<const madizer::RegionMap>(map));
+    std::erase_if(retiredMaps, [](const madizer::RegionMapPtr& m) { return m.use_count() == 1; });
+    const auto json = juce::JSON::toString(madizer::toVar(map), true);
+    const juce::ScopedLock lock(snapshotLock);
+    regionJson = json;
+}
+
 juce::int64 MadizerAudioProcessor::getMaterialLength() const
 {
     const auto material = pool.get(materialId);
@@ -262,6 +275,7 @@ void MadizerAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
         tree.setProperty("materialPath", materialFile.getFullPathName(), nullptr);
         tree.setProperty("materialCropStart", materialCrop.getStart(), nullptr);
         tree.setProperty("materialCropEnd", materialCrop.getEnd(), nullptr);
+        tree.setProperty("regions", regionJson, nullptr);
         tree.setProperty("editorState", snapshotJson, nullptr);
     }
     if (auto xml = tree.createXml())
@@ -280,7 +294,8 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     const bool hasCrop = tree.hasProperty("materialCropEnd");
     const juce::Range<juce::int64> crop { (juce::int64) tree.getProperty("materialCropStart", 0),
                                           (juce::int64) tree.getProperty("materialCropEnd", 0) };
-    for (auto* key : { "materialPath", "editorState", "materialCropStart", "materialCropEnd" })
+    const juce::String regionsJson = tree.getProperty("regions").toString();
+    for (auto* key : { "materialPath", "editorState", "materialCropStart", "materialCropEnd", "regions" })
         tree.removeProperty(key, nullptr);
     state.replaceState(tree);
     {
@@ -289,7 +304,9 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     }
 
     // 素材の読み込みと画面への通知はメッセージスレッドで行う
-    auto finish = [this, path, hasCrop, crop] {
+    auto finish = [this, path, hasCrop, crop, regionsJson] {
+        // リージョンの並び（段階 1・2 の保存にはない：素材全体を鳴らす）
+        setRegionMap(regionsJson.isEmpty() ? madizer::RegionMap {} : madizer::regionMapFromVar(juce::JSON::parse(regionsJson)));
         const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
         if (file != juce::File() && loadMaterialFile(file, false))
         {

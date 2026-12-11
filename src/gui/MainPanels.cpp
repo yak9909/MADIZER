@@ -1272,6 +1272,8 @@ SlicePanel::SlicePanel() : Panel("slice", "SLICE")
     noteOff.onChange = [this](int) { store(); };
     // START：再生の開始位置（リージョンの長さに対する %）。波形の上の ▼ と同じ値（Q-419）
     start->onChange = edited;
+    for (auto* k : { tune.get(), vol.get(), pan.get() })
+        k->onChange = [this] { store(); };
 }
 
 void SlicePanel::showRegion(int index, Region* region, bool whole)
@@ -1288,6 +1290,9 @@ void SlicePanel::showRegion(int index, Region* region, bool whole)
     noteOff.setSelected(s.noteOff);
     const float length = juce::jmax(0.0001f, region->end - region->start);
     start->getSlider().setValue(100.0 * (region->playStart - region->start) / length, juce::sendNotificationSync);
+    tune->getSlider().setValue(s.tune, juce::sendNotificationSync);
+    vol->getSlider().setValue(s.volume, juce::sendNotificationSync);
+    pan->getSlider().setValue(s.pan, juce::sendNotificationSync);
     loading = false;
 }
 
@@ -1302,6 +1307,9 @@ void SlicePanel::store()
     s.end = end.getSelected();
     s.loopDir = loopDir.getSelected();
     s.noteOff = noteOff.getSelected();
+    s.tune = (float) tune->getSlider().getValue();
+    s.volume = (float) vol->getSlider().getValue();
+    s.pan = (float) pan->getSlider().getValue();
     const float length = current->end - current->start;
     current->playStart = juce::jlimit(current->start, current->end - 0.001f,
                                       current->start + (float) start->getSlider().getValue() / 100.0f * length);

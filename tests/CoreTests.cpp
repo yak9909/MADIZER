@@ -129,11 +129,11 @@ TEST_CASE("voice plays from the start position, loops and stops at the span end"
     env.releaseSec = 0.0f;
     SamplerVoice v;
     v.setSampleRate(48000.0);
-    PlaySpan span;
+    RegionSpec span;
     span.start = 100;
     span.end = 900;
     span.playStart = 120;
-    span.loop = true;
+    span.loop = RegionSpec::Loop::forward;
     span.loopStart = 200;
     span.loopEnd = 300;
     v.noteOn(60, 1.0f, material, 1.0, env, 1, span);
@@ -147,7 +147,7 @@ TEST_CASE("voice plays from the start position, loops and stops at the span end"
     REQUIRE(v.isActive());
 
     // ループなし：範囲の終わりで止まる
-    span.loop = false;
+    span.loop = RegionSpec::Loop::off;
     v.noteOn(60, 1.0f, material, 1.0, env, 2, span);
     juce::AudioBuffer<float> rest(1, 1000);
     rest.clear();
@@ -155,6 +155,139 @@ TEST_CASE("voice plays from the start position, loops and stops at the span end"
     REQUIRE(rest.getSample(0, 779) == Approx(899.0f));
     REQUIRE(rest.getSample(0, 781) == 0.0f);
     REQUIRE_FALSE(v.isActive());
+}
+
+namespace
+{
+// 出力から読んだ位置（値が位置と同じ素材なので、ENV が 1 の間は出力がそのまま位置）
+std::vector<float> voicePositions(SamplerVoice& v, int samples)
+{
+    juce::AudioBuffer<float> out(1, samples);
+    out.clear();
+    v.renderAdd(out, 0, samples);
+    return std::vector<float>(out.getReadPointer(0), out.getReadPointer(0) + samples);
+}
+
+AdsrSettings flatEnv(float releaseSec = 0.0f)
+{
+    AdsrSettings env;
+    env.attackSec = 0.0f;
+    env.decaySec = 0.0f;
+    env.sustainLevel = 1.0f;
+    env.releaseSec = releaseSec;
+    return env;
+}
+} // namespace
+
+TEST_CASE("ping-pong loops turn around at both ends", "[core]")
+{
+    auto material = test::makeMaterial(counting(1000), 48000.0);
+    RegionSpec r;
+    r.loop = RegionSpec::Loop::pingPong;
+    r.playStart = 190;
+    r.loopStart = 200;
+    r.loopEnd = 300;
+    SamplerVoice v;
+    v.setSampleRate(48000.0);
+    v.noteOn(60, 1.0f, material, 1.0, flatEnv(), 1, r);
+    const auto out = voicePositions(v, 400);
+    REQUIRE(out[109] == Approx(299.0f));
+    REQUIRE(out[110] == Approx(300.0f));
+    REQUIRE(out[112] == Approx(298.0f));   // 終わりで向きを変えて戻る
+    REQUIRE(out[210] == Approx(201.0f).margin(1.0f));
+    REQUIRE(out[215] > out[212]);          // 始まりでまた向きを変える
+}
+
+TEST_CASE("note off follows the Gate / Trigger and loop exit table (04 section 3.4.2)", "[core]")
+{
+    auto material = test::makeMaterial(counting(1000), 48000.0);
+    RegionSpec r;
+    r.end = 1000;
+    r.loop = RegionSpec::Loop::forward;
+    r.loopStart = 200;
+    r.loopEnd = 300;
+    SamplerVoice v;
+    v.setSampleRate(48000.0);
+
+    SECTION("Gate + stay: release while looping")
+    {
+        v.noteOn(60, 1.0f, material, 1.0, flatEnv(0.01f), 1, r);
+        voicePositions(v, 250);
+        v.noteOff();
+        REQUIRE(v.isReleasing());
+    }
+    SECTION("Trigger + stay, released in the head: release when the loop starts")
+    {
+        r.trigger = true;
+        v.noteOn(60, 1.0f, material, 1.0, flatEnv(0.01f), 1, r);
+        voicePositions(v, 50);
+        v.noteOff();
+        REQUIRE_FALSE(v.isReleasing());
+        voicePositions(v, 160);
+        REQUIRE(v.isReleasing());
+    }
+    SECTION("Trigger + exit, released in the head: skip the loop and play the rest")
+    {
+        r.trigger = true;
+        r.exitLoopOnRelease = true;
+        v.noteOn(60, 1.0f, material, 1.0, flatEnv(), 1, r);
+        voicePositions(v, 50);
+        v.noteOff();
+        const auto out = voicePositions(v, 200);
+        REQUIRE(out[149] == Approx(199.0f));
+        REQUIRE(out[150] == Approx(300.0f));   // ループを飛ばす
+        REQUIRE_FALSE(v.isReleasing());
+    }
+    SECTION("Trigger without a loop: note off does nothing, release ends at the region end")
+    {
+        r.trigger = true;
+        r.loop = RegionSpec::Loop::off;
+        v.noteOn(60, 1.0f, material, 1.0, flatEnv(0.001f), 1, r);   // リリース 48 サンプル
+        voicePositions(v, 10);
+        v.noteOff();
+        REQUIRE_FALSE(v.isReleasing());
+        voicePositions(v, 930);
+        REQUIRE_FALSE(v.isReleasing());
+        voicePositions(v, 20);
+        REQUIRE(v.isReleasing());   // 残り 48 サンプルでリリースに入る
+    }
+}
+
+TEST_CASE("sliced region maps play the slice on its key at the original pitch", "[core]")
+{
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, 48000.0, counting(1000));
+    Engine engine;
+    engine.prepare(48000.0, 64);
+    engine.setMaterial(pool.get(id));
+    AdsrSettings env = flatEnv();
+    engine.setAdsrSettings(env);
+    auto map = std::make_shared<RegionMap>();
+    map->sliced = true;
+    RegionSpec a, b;
+    a.start = a.playStart = 0;
+    a.end = 500;
+    a.key = 60;
+    b.start = b.playStart = 500;
+    b.end = 1000;
+    b.key = 61;
+    b.tuneSemitones = 12.0f;
+    map->regions = { a, b };
+    engine.setRegionMap(map);
+
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 61, 1.0f), 0);
+    juce::AudioBuffer<float> out(1, 64);
+    engine.process(out, midi);
+    REQUIRE(out.getSample(0, 0) == Approx(500.0f).margin(1.0f));
+    REQUIRE(out.getSample(0, 10) == Approx(520.0f).margin(1.5f));   // TUNE +12：2 倍の速さ
+
+    juce::MidiBuffer none;
+    none.addEvent(juce::MidiMessage::noteOn(1, 70, 1.0f), 0);   // 割り当てのないキーは鳴らさない
+    engine.process(out, none);
+    REQUIRE(engine.activeVoiceCount() == 1);
+
+    REQUIRE(regionMapFromVar(toVar(*map)) == *map);
 }
 
 TEST_CASE("crop preview plays the original audio range once", "[core]")

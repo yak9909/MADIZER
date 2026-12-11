@@ -87,38 +87,57 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         const int wheel = juce::jlimit(0, 16383, juce::roundToInt((value + 1.0) * 8192.0));
         owner.postGuiMidi(juce::MidiMessage::pitchWheel(1, wheel));
     };
-    pushPlaySpan();
+    pushRegionMap();
     startTimer(50);
 }
 
 void MadizerAudioProcessorEditor::timerCallback()
 {
-    pushPlaySpan();
+    pushRegionMap();
     if (++timerTicks % 20 == 0)
         storeSnapshot();
 }
 
-void MadizerAudioProcessorEditor::pushPlaySpan()
+void MadizerAudioProcessorEditor::pushRegionMap()
 {
-    // 選んでいるスライスを、開始位置から鳴らす。ループの位置があればくり返す（試聴用の最小の形。本番は段階 3）。
-    // 位置は伸び縮みの印を無視した素材の割合（D-076 の伸ばし方は 05・03 の本番で決める）
+    // 位置は伸び縮みの印を無視した素材の割合（D-076 の伸ばし方は M4 で決める）。
+    // 素材がないときは送らない（画面の見本のスライスで、保存した並びを消さないため）
     const auto n = owner.getMaterialLength();
-    const auto& model = mainPage.getModel();
-    const auto& region = model.region(model.getSelected());
-    const auto& s = region.settings;
-    const auto at = [n](float t) { return (juce::int64) std::llround((double) juce::jlimit(0.0f, 1.0f, t) * (double) n); };
-    madizer::PlaySpan span;
-    span.start = model.isWhole() ? 0 : at(region.start);
-    span.end = model.isWhole() ? n : at(region.end);
-    span.playStart = at(region.playStart);
-    span.loop = s.loop != madizer::gui::SliceSettings::loopOff && s.loopEnd > s.loopStart;
-    span.loopStart = at(s.loopStart);
-    span.loopEnd = at(s.loopEnd);
-    span.exitLoopOnRelease = s.noteOff == 1;
-    if (span == lastPlaySpan && timerTicks > 0)
+    if (n <= 0)
         return;
-    lastPlaySpan = span;
-    owner.setPlaySpan(span);
+    using madizer::gui::SliceSettings;
+    const auto& model = mainPage.getModel();
+    const auto at = [n](float t) { return (juce::int64) std::llround((double) juce::jlimit(0.0f, 1.0f, t) * (double) n); };
+    madizer::RegionMap map;
+    map.sliced = !model.isWhole();
+    for (int i = 0; i < model.size(); ++i)
+    {
+        const auto& region = model.region(i);
+        const auto& s = region.settings;
+        madizer::RegionSpec r;
+        r.start = model.isWhole() ? 0 : at(region.start);
+        r.end = model.isWhole() ? n : at(region.end);
+        r.playStart = at(region.playStart);
+        const bool hasLoop = s.loop != SliceSettings::loopOff && s.loopEnd > s.loopStart;
+        r.loop = !hasLoop ? madizer::RegionSpec::Loop::off
+                          : (s.loopDir == 1 ? madizer::RegionSpec::Loop::pingPong : madizer::RegionSpec::Loop::forward);
+        r.loopStart = at(s.loopStart);
+        r.loopEnd = at(s.loopEnd);
+        r.trigger = s.end == 1;
+        r.exitLoopOnRelease = s.noteOff == 1;
+        r.key = 60 + s.key;
+        r.tuneSemitones = s.tune;
+        r.volumeDb = s.volume;
+        r.pan = s.pan;
+        r.envSet = s.envSet;
+        map.regions.push_back(r);
+        if (model.isWhole())
+            break;
+    }
+    const auto b = mainPage.getEnvPanel().getSet(1);
+    map.envB = { (float) b.attack / 1000.0f, (float) b.decay / 1000.0f, (float) b.sustain, (float) b.release / 1000.0f,
+                 (float) b.attackCurve, (float) b.decayCurve, (float) b.releaseCurve };
+    owner.setRegionMap(map);   // 同じなら何もしない
 }
 
 MadizerAudioProcessorEditor::~MadizerAudioProcessorEditor()
