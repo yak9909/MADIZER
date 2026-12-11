@@ -141,6 +141,7 @@ public:
     void stepSlice(int delta);    // SLICE CHAIN の ◀ ▶
     void selectSlice(int index);  // そのスライスを選ぶ（MAIN の選択も変わる）。ANALYSIS のクリック
     ProcessStack& getProcessStack() { return process; }
+    AnalysisView& getAnalysisView() { return analysis; }
 
     // ---- コピー・貼り付け・Linked（設計書 2026-12-09-pre-copy-linked-design.md §4.1・§4.2） ----
     std::vector<PreChain*> allChains();   // SOURCE と、今あるすべてのスライスのチェーン

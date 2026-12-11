@@ -374,8 +374,12 @@ void WaveformView::updateCandidateLabel()
     else if (s.candidate < 0 || s.candidate >= (int) list.size())
         text = "HAND";
     else
+    {
+        // 無声の所の候補（解析。cycles が 0）は周期を持たない
+        const int cycles = list[(size_t) s.candidate].cycles;
         text = juce::String(s.candidate + 1) + " / " + juce::String((int) list.size()) + "   "
-               + juce::String(list[(size_t) s.candidate].cycles) + " CYC";
+               + (cycles > 0 ? juce::String(cycles) + " CYC" : juce::String("NO PITCH"));
+    }
     candidateLabel.setText(text, juce::dontSendNotification);
     const bool usable = s.loop != SliceSettings::loopOff && !list.empty();
     prevLoop.setEnabled(usable);

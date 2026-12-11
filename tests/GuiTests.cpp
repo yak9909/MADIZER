@@ -2600,3 +2600,94 @@ TEST_CASE("Crop Sample is disabled without a sample")
     editor.openCropWindow();
     REQUIRE_FALSE(editor.getCropWindow().isVisible());
 }
+
+// ---- 解析を見本の画面に出す（段階 2 Task 6） ----
+#include "NativePump.h"
+#include "TestSignals.h"
+
+#if JUCE_WINDOWS
+namespace
+{
+juce::File sawtoothWav()
+{
+    const auto x = testsignals::sawtooth(220.0, 1.0, 48000.0);
+    juce::AudioBuffer<float> b(1, (int) x.size());
+    b.copyFrom(0, 0, x.data(), (int) x.size());
+    return madizer::test::writeTempWav(b, 48000.0);
+}
+} // namespace
+
+TEST_CASE("real loop candidates and the sample title follow the analysis")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& model = editor.getMainPage().getModel();
+    auto file = sawtoothWav();
+    REQUIRE(processor.loadMaterialFile(file));
+    REQUIRE(model.sourceName.contains("ANALYZING"));
+    REQUIRE(model.loopCandidates(model.getSelected()).empty());   // 解析中は見本の候補を出さない
+
+    REQUIRE(processor.getAnalysisWorker().waitUntilIdle(60000));
+    madizer::test::pumpMessages();
+    REQUIRE_FALSE(processor.isAnalysing());
+    INFO(model.sourceName);
+    REQUIRE(model.sourceName.contains("A2"));
+    REQUIRE_FALSE(model.sourceName.contains("REFINING"));
+
+    const int sel = model.getSelected();
+    const auto list = model.loopCandidates(sel);
+    REQUIRE_FALSE(list.empty());
+    const double period = 48000.0 / 220.0;
+    for (const auto& c : list)
+    {
+        const double length = (double) (c.end - c.start) * 48000.0;
+        REQUIRE(c.cycles >= 1);
+        REQUIRE(std::abs(length - c.cycles * period) <= 4.0 + 0.005 * c.cycles * period);
+    }
+    // 自動のループは一番よい候補
+    REQUIRE(model.region(sel).settings.loopStart == list.front().start);
+    REQUIRE(editor.getPrePage().getAnalysisView().hasPitchSource());
+    file.deleteFile();
+}
+#endif
+
+TEST_CASE("loop candidates are cached until the source changes")
+{
+    using namespace madizer::gui;
+    SampleModel model;
+    int calls = 0;
+    const auto source = [&calls](float from, float to) {
+        ++calls;
+        return std::vector<LoopCandidate> { { from, from + (to - from) * 0.5f, 4, 0.9f } };
+    };
+    model.setCandidateSource(source, 1);
+    const int afterSet = calls;
+    REQUIRE(afterSet == model.size());   // 自動のループを選び直すために、スライスごとに 1 回
+    model.loopCandidates(0);
+    model.loopCandidates(0);
+    REQUIRE(calls == afterSet);
+    model.setSearchRange(0, model.region(0).start, (model.region(0).start + model.region(0).end) * 0.5f);
+    REQUIRE(calls == afterSet + 1);
+    model.setCandidateSource(source, 2);
+    REQUIRE(calls == afterSet + 1 + model.size());
+}
+
+TEST_CASE("the ANALYSIS pitch line is drawn from the pitch source")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& view = editor.getPrePage().getAnalysisView();
+    REQUIRE_FALSE(view.hasPitchSource());   // 素材がないときは見本の式
+    int calls = 0;
+    view.setPitchSource([&calls](float, float, int points, float, float) {
+        ++calls;
+        return std::vector<float>((size_t) points, 0.5f);
+    });
+    view.setBounds(0, 0, 800, 200);
+    juce::Image image(juce::Image::ARGB, 800, 200, true);
+    juce::Graphics g(image);
+    view.paintEntireComponent(g, true);
+    REQUIRE(calls == 1);
+}

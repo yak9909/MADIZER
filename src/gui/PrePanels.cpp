@@ -507,6 +507,12 @@ void AnalysisView::showFlatten(const pitchflatten::Params* params)
     repaint();
 }
 
+void AnalysisView::setPitchSource(PitchSource source)
+{
+    pitchSource = std::move(source);
+    repaint();
+}
+
 void AnalysisView::setNormalized(bool shouldBeNormalized)
 {
     normalized = shouldBeNormalized;
@@ -707,16 +713,36 @@ void AnalysisView::paint(juce::Graphics& g)
         const auto inner = pitchArea.reduced(layout::space, 0);
         juce::Path original;
         bool drawing = false;
+        // 本物のピッチ曲線があればそれを使う（無声は NaN）。なければ見本の式（波形の山が小さい所は切る）
+        std::vector<float> real;
+        if (pitchSource)   // 点 k は左端から k 画素目（from〜to を等しく分ける）
+            real = pitchSource(viewStart, viewStart + viewLength, inner.getWidth() + 1, region.start, region.end);
         for (int px = inner.getX(); px <= inner.getRight(); ++px)
         {
             const float t = viewStart + (float) (px - inner.getX()) / (float) inner.getWidth() * viewLength;
-            const size_t pi = (size_t) juce::jlimit(0, (int) peaks.size() - 1, (int) (t * (float) peaks.size()));
-            if (peaks[pi] < 0.08f)
+            float semitones = 0.0f;
+            if (pitchSource)
             {
-                drawing = false;
-                continue;
+                const size_t k = (size_t) (px - inner.getX());
+                semitones = k < real.size() ? real[k] : std::numeric_limits<float>::quiet_NaN();
+                if (std::isnan(semitones))
+                {
+                    drawing = false;
+                    continue;
+                }
+                semitones = juce::jlimit(-1.3f, 1.3f, semitones);   // 縦の目盛り（±1.2 半音）の外は端に寄せる
             }
-            const float y = midY - pitchflatten::samplePitch(t) * scale;
+            else
+            {
+                const size_t pi = (size_t) juce::jlimit(0, (int) peaks.size() - 1, (int) (t * (float) peaks.size()));
+                if (peaks[pi] < 0.08f)
+                {
+                    drawing = false;
+                    continue;
+                }
+                semitones = pitchflatten::samplePitch(t);
+            }
+            const float y = midY - semitones * scale;
             if (drawing)
                 original.lineTo((float) px, y);
             else

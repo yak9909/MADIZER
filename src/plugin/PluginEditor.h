@@ -44,6 +44,7 @@ public:
     madizer::gui::HeaderBar& getHeader() { return header; }
     madizer::gui::BottomBar& getBottom() { return bottom; }
     madizer::gui::CropWindow& getCropWindow() { return cropWindow; }
+    madizer::gui::PrePage& getPrePage() { return prePage; }
     // 切り取り窓を開く（D-009、D-048）。素材がなければ何もしない
     void openCropWindow();
 
@@ -55,6 +56,8 @@ private:
     void restoreSnapshot();    // プロセッサの写しを画面に戻す（つないだ部品はあとでパラメータの値に直す）
     void attachParameters();
     void showMaterial();
+    void updateAnalysisViews();   // 解析を SAMPLE のループ候補と PRE の ANALYSIS のピッチに渡す（段階 2）
+    int analysisViewVersion = 0;
     void timerCallback() override { storeSnapshot(); }
 
     MadizerAudioProcessor& owner;

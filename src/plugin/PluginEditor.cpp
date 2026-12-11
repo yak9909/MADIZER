@@ -4,6 +4,22 @@
 #include "gui/Widgets.h"
 #include "plugin/Parameters.h"
 #include "plugin/PluginProcessor.h"
+#include "core/LoopCandidates.h"
+
+#include <cmath>
+#include <limits>
+
+namespace
+{
+// 高さの名前とセント（例 "A2 -12c"）。ノート 60 を C3 と呼ぶ（画面の鍵盤と同じ）
+juce::String pitchName(float hz)
+{
+    const double note = 69.0 + 12.0 * std::log2(hz / 440.0);
+    const int nearest = juce::roundToInt(note);
+    const int cents = juce::roundToInt((note - nearest) * 100.0);
+    return juce::MidiMessage::getMidiNoteName(nearest, true, true, 3) + (cents >= 0 ? " +" : " ") + juce::String(cents) + "c";
+}
+} // namespace
 
 MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& processor)
     : AudioProcessorEditor(processor), owner(processor)
@@ -31,6 +47,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
     restoreSnapshot();
     attachParameters();
     bridge = std::make_unique<ParamBridge>(owner.getState(), mainPage.getEnvPanel());
+    updateAnalysisViews();
     lastSnapshotJson = juce::JSON::toString(snapshot(), true);
     showMaterial();
 
@@ -46,7 +63,14 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         if (!owner.isAnalysing() && owner.getAnalysis() == nullptr)
             owner.requestAnalysis();
     };
-    owner.onMaterialChanged = [this] { showMaterial(); };
+    owner.onMaterialChanged = [this] {
+        showMaterial();
+        updateAnalysisViews();
+    };
+    owner.onAnalysisChanged = [this] {
+        showMaterial();   // 見出しの ANALYZING・代表ピッチ
+        updateAnalysisViews();
+    };
     owner.onSnapshotRestored = [this] {
         // 状態を戻したあと（DAW がプロジェクトを開いた）：つなぎを外してから写しを戻し、つなぎ直す
         sliderAttachments.clear();
@@ -54,6 +78,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         restoreSnapshot();
         attachParameters();
         bridge->pullFromParameters();
+        updateAnalysisViews();   // 戻したスライスの範囲で、ループ候補を選び直す
         lastSnapshotJson = juce::JSON::toString(snapshot(), true);
     };
     bottom.onPitchWheel = [this](double value) {
@@ -68,6 +93,7 @@ MadizerAudioProcessorEditor::~MadizerAudioProcessorEditor()
     stopTimer();
     storeSnapshot();
     owner.onMaterialChanged = nullptr;
+    owner.onAnalysisChanged = nullptr;
     owner.onSnapshotRestored = nullptr;
     setLookAndFeel(nullptr);
 }
@@ -116,7 +142,20 @@ void MadizerAudioProcessorEditor::showMaterial()
     const auto file = owner.getMaterialFile();
     juce::String name;
     if (owner.isMaterialLoaded())
+    {
+        // 解析の様子（段階 2）：解析中、代表ピッチ（素材全体）、Harvest で求め直している間は REFINING
         name = file.getFileName();
+        const auto analysis = owner.getAnalysis();
+        if (analysis == nullptr)
+            name += owner.isAnalysing() ? "  /  ANALYZING" : "";
+        else
+        {
+            const float hz = madizer::representativePitch(*analysis, 0, analysis->numSamples);
+            name += "  /  " + (hz > 0.0f ? pitchName(hz) : juce::String("NO PITCH"));
+            if (owner.isAnalysing())
+                name += "  /  REFINING";
+        }
+    }
     else if (file != juce::File())
         name = "MISSING: " + file.getFileName();
     else
@@ -279,6 +318,61 @@ void MadizerAudioProcessorEditor::resized()
     for (auto* page : pages)
         page->setBounds(area);
     cropWindow.setBounds(getLocalBounds());
+}
+
+void MadizerAudioProcessorEditor::updateAnalysisViews()
+{
+    using madizer::gui::LoopCandidate;
+    auto& model = mainPage.getModel();
+    auto& view = prePage.getAnalysisView();
+    const auto analysis = owner.getAnalysis();
+    ++analysisViewVersion;
+    if (!owner.isMaterialLoaded())
+    {
+        // 素材がない：見本の候補と見本のピッチ
+        model.setCandidateSource({}, analysisViewVersion);
+        view.setPitchSource({});
+    }
+    else if (analysis == nullptr)
+    {
+        // 解析中：候補もピッチもまだない（見本の値を本物の音に重ねない）
+        model.setCandidateSource([](float, float) { return std::vector<LoopCandidate> {}; }, analysisViewVersion);
+        view.setPitchSource([](float, float, int points, float, float) {
+            return std::vector<float>((size_t) juce::jmax(0, points), std::numeric_limits<float>::quiet_NaN());
+        });
+    }
+    else
+    {
+        const auto n = analysis->numSamples;
+        const auto toSample = [n](float t) { return juce::jlimit(0, n, (int) std::lround((double) t * n)); };
+        model.setCandidateSource(
+            [analysis, n, toSample](float from, float to) {
+                std::vector<LoopCandidate> out;
+                if (n <= 0)
+                    return out;
+                for (const auto& c : madizer::findLoopCandidates(*analysis, toSample(from), toSample(to)))
+                    out.push_back({ (float) c.start / (float) n, (float) c.end / (float) n, c.cycles, c.score });
+                return out;
+            },
+            analysisViewVersion);
+        view.setPitchSource([analysis, n, toSample](float from, float to, int points, float regionStart, float regionEnd) {
+            std::vector<float> out((size_t) juce::jmax(0, points), std::numeric_limits<float>::quiet_NaN());
+            float centre = madizer::representativePitch(*analysis, toSample(regionStart), toSample(regionEnd));
+            if (centre <= 0.0f)
+                centre = madizer::representativePitch(*analysis, 0, n);   // スライスに声がなければ素材全体の代表ピッチ
+            if (centre <= 0.0f || points <= 0)
+                return out;
+            for (int k = 0; k < points; ++k)
+            {
+                const float t = points > 1 ? from + (to - from) * (float) k / (float) (points - 1) : from;
+                if (const float hz = analysis->f0At(toSample(t)); hz > 0.0f)
+                    out[(size_t) k] = 12.0f * std::log2(hz / centre);
+            }
+            return out;
+        });
+    }
+    mainPage.refreshSelection();
+    prePage.repaint();
 }
 
 void MadizerAudioProcessorEditor::openCropWindow()

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <map>
 #include <vector>
 
 // 見本の画面で使う、素材のリージョン（スライス）の並び。位置は素材の長さを 1 とした割合。
@@ -122,11 +124,33 @@ public:
     // 見本の素材の 1 周期の長さ（素材の長さに対する割合）：220 Hz の声が 2.4 秒続く想定
     static constexpr float period = 1.0f / (220.0f * 2.4f);
 
+    // 本物のループ候補（解析。02 §3.6、段階 2）：探す範囲（割合）を受け取り、よい順の候補を返す関数。
+    // 空の関数なら見本の式を使う。描画とクリックの当たり判定からも呼ばれるので、結果は「版・範囲」を鍵に覚えておく。
+    // 版が変わったら覚えた結果を捨て、自動（loopAuto）のリージョンは一番よい候補を選び直す
+    using CandidateSource = std::function<std::vector<LoopCandidate>(float from, float to)>;
+    void setCandidateSource(CandidateSource source, int version)
+    {
+        candidateSource = std::move(source);
+        candidateVersion = version;
+        candidateCache.clear();
+        for (int i = 0; i < size(); ++i)
+            if (region(i).settings.loop == SliceSettings::loopAuto)
+                useCandidate(i, 0, SliceSettings::loopAuto);
+    }
+    int getCandidateVersion() const { return candidateVersion; }
+
     // 探す範囲の中のループ候補を、よい順に返す。本番では解析（02）が計算する。見本では決まった式で作る
     std::vector<LoopCandidate> loopCandidates(int i) const
     {
         const auto& s = region(i).settings;
         const float from = s.searchStart, to = s.searchEnd;
+        if (candidateSource)
+        {
+            const auto key = std::make_pair(from, to);
+            if (const auto it = candidateCache.find(key); it != candidateCache.end())
+                return it->second;
+            return candidateCache[key] = candidateSource(from, to);
+        }
         const float length = to - from;
         const int cycles[] = { 8, 16, 4, 32, 2, 12, 24, 1, 6, 48, 3, 64 };
         const float place[] = { 0.45f, 0.20f, 0.70f, 0.35f, 0.55f, 0.10f, 0.85f, 0.60f, 0.25f, 0.40f, 0.75f, 0.05f };
@@ -427,5 +451,9 @@ private:
     int method = transient;
     int selected = 2;
     int generation = 0;
+
+    CandidateSource candidateSource;
+    int candidateVersion = 0;
+    mutable std::map<std::pair<float, float>, std::vector<LoopCandidate>> candidateCache;
 };
 } // namespace madizer::gui

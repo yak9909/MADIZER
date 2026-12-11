@@ -126,6 +126,11 @@ public:
     void showFlatten(const pitchflatten::Params* params);   // nullptr なら寄せた曲線を描かない
     bool showsFlatten() const { return hasFlatten; }
     void setNormalized(bool shouldBeNormalized);
+    // 本物のピッチ曲線（02。段階 2）：時刻 from〜to（素材の長さを 1 とした割合。両端を含む）を points 点に等しく分け、
+    // スライス [regionStart, regionEnd] の代表ピッチからのずれ（半音）を返す。無声は NaN。空の関数なら見本の式で描く
+    using PitchSource = std::function<std::vector<float>(float from, float to, int points, float regionStart, float regionEnd)>;
+    void setPitchSource(PitchSource source);
+    bool hasPitchSource() const { return pitchSource != nullptr; }
     void setView(float start, float length);
     float getViewStart() const { return viewStart; }
     float getViewLength() const { return viewLength; }
@@ -144,6 +149,7 @@ private:
     SampleModel& model;
     const std::vector<float>& peaks;   // SampleModel::peaks（素材を読むまでは見本の波形）
     bool hasFlatten = false, normalized = false, scrolling = false;
+    PitchSource pitchSource;
     pitchflatten::Params flatten;
     float viewStart = 0.0f, viewLength = 1.0f, scrollStartView = 0.0f;
     int hoveredSlice = -1;
