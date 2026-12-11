@@ -4,6 +4,7 @@
 #include "core/Analysis.h"
 #include "core/Material.h"
 #include "core/Psola.h"
+#include "core/Resynth.h"
 #include "core/Wavetable.h"
 #include "core/RegionMap.h"
 
@@ -29,6 +30,7 @@ struct PlaybackSettings
     float speed = 1.0f, formantKeep = 1.0f, formantShift = 0.0f;
     int wave = 0;
     float frame = 0.0f;
+    float scan = 0.0f;   // 再合成で読み始める位置（リージョンの長さに対する 0〜1）
 };
 // リサンプル再生のボイス 1 つ（05）。リージョンの開始位置から鳴らし、ループがあればくり返し、範囲の終わりで止まる。
 // ノートを離したときの動きは 04 §3.4.2 の表（Gate / Trigger とループの抜け方。D-028）、
@@ -39,7 +41,11 @@ struct PlaybackSettings
 class SamplerVoice
 {
 public:
-    SamplerVoice() { psola.prepare(); }
+    SamplerVoice()
+    {
+        psola.prepare();
+        resynth.prepare();
+    }
     void setSampleRate(double hostSampleRate);
     // 鳴らし方（ブロックの頭で毎回）。解析がない・素材と合わないときは、PSOLA でもリサンプル再生で鳴らす
     void setPlayback(const PlaybackSettings& s) { playback = s; }
@@ -76,6 +82,13 @@ private:
     bool usesWavetable() const { return playback.method == PlaybackMethod::wavetable && wavetable != nullptr; }
     PlaybackSettings playback;
     Psola psola;
+    Resynth resynth;
+    // PSOLA・再合成：解析があり、素材と合うときだけ（なければリサンプル再生）
+    bool usesAnalysis() const
+    {
+        return (playback.method == PlaybackMethod::psola || playback.method == PlaybackMethod::resynth) && analysis != nullptr
+               && material != nullptr && analysis->numSamples == material->audio.getNumSamples();
+    }
     Adsr adsr;
     AdsrSettings envSettings;
     RegionSpec spec;

@@ -34,7 +34,11 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     direction = 1;
     released = releaseAtLoop = skipLoop = false;
     psola.reset();
+    resynth.reset();
     wavePhase = 0.0;
+    // 再合成の SCAN：読み始める位置をリージョンの中でずらす
+    if (playback.method == PlaybackMethod::resynth && playback.scan > 0.0f && end > start)
+        position = juce::jlimit((double) start, (double) end - 1.0, (double) start + playback.scan * (double) (end - start));
     startOrder = order;
     adsr.reset();
     setEnvelope(env);
@@ -123,11 +127,10 @@ float SamplerVoice::readChannel(int channel, double pos) const
 
 double SamplerVoice::stepPerSample() const
 {
-    // PSOLA は長さを SPEED で決め、高さとは別に進む。リサンプル再生は高さの倍率で進む。波形テーブルは進まない
+    // PSOLA・再合成は長さを SPEED で決め、高さとは別に進む。リサンプル再生は高さの倍率で進む。波形テーブルは進まない
     if (usesWavetable())
         return 0.0;
-    if (playback.method == PlaybackMethod::psola && analysis != nullptr && material != nullptr
-        && analysis->numSamples == material->audio.getNumSamples())
+    if (usesAnalysis())
         return juce::jmax(0.0, (double) playback.speed) * material->sampleRate / hostRate;
     return ratio;
 }
@@ -182,8 +185,8 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
     const int outChannels = out.getNumChannels();
     const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
     const double sourcePerHost = material->sampleRate / hostRate;
-    const bool usePsola = playback.method == PlaybackMethod::psola && analysis != nullptr
-                          && analysis->numSamples == material->audio.getNumSamples();
+    const bool usePsola = playback.method == PlaybackMethod::psola && usesAnalysis();
+    const bool useResynth = playback.method == PlaybackMethod::resynth && usesAnalysis();
     const Psola::Source source { &material->audio, analysis.get(), 1.0 / sourcePerHost };
     const bool useWavetable = usesWavetable();
     const double step = stepPerSample();
@@ -206,12 +209,15 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
             wavePhase += frequency / hostRate;
             wavePhase -= std::floor(wavePhase);
         }
-        else if (usePsola)
+        else if (usePsola || useResynth)
         {
             const double pitchScale = ratio / sourcePerHost;   // 高さの倍率（サンプルレートの違いを除く）
             const double formant = std::pow(2.0, ((double) playback.formantShift
                                                   + (1.0 - (double) playback.formantKeep) * 12.0 * std::log2(pitchScale)) / 12.0);
-            psola.next(source, position, step * direction, pitchScale, formant, left, right);
+            if (usePsola)
+                psola.next(source, position, step * direction, pitchScale, formant, left, right);
+            else
+                left = right = resynth.next({ &material->audio, analysis.get(), hostRate }, position, pitchScale, formant);
         }
         else
         {

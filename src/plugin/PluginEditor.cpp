@@ -185,7 +185,7 @@ void MadizerAudioProcessorEditor::attachParameters()
     };
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
                      params::detune, params::spread, params::randomStart, params::speed, params::formantKeep,
-                     params::formantShift, params::frame })
+                     params::formantShift, params::frame, params::scan })
         attach(layer.knob(id), id);
     playbackAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::playback),
                                                                              layer.getPlayback());

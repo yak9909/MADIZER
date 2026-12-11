@@ -423,3 +423,38 @@ TEST_CASE("wavetables play at the key's pitch, from the sample or a built-in wav
     REQUIRE(fromSample->frames == 64);
     REQUIRE(makeWavetableFromAnalysis(*analyseSignal(noise(1.0, fs), fs)) == nullptr);
 }
+
+TEST_CASE("resynthesis plays the harmonics at the key's pitch with about the original loudness")
+{
+    const double fs = 44100.0;
+    const auto x = sawtooth(220.0, 1.0, fs);
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(x));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    engine.setAnalysis(analyse(pool.get(id)->audio, fs, AnalysisSettings {}));
+    PlaybackSettings p;
+    p.method = PlaybackMethod::resynth;
+    engine.setPlayback(p);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 67, 1.0f), 0);
+    std::vector<float> out;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (0.8 * fs / 512); ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+    }
+    const std::vector<float> body(out.begin() + (long) (0.1 * fs), out.end());
+    REQUIRE(voicedMedian(track(PitchMethod::yin, body, fs)) == Catch::Approx(220.0 * std::pow(2.0, 7.0 / 12.0)).epsilon(0.02));
+    double sumIn = 0.0, sumOut = 0.0;
+    for (size_t i = 0; i < body.size(); ++i)
+    {
+        sumIn += (double) x[i + 4410] * x[i + 4410];
+        sumOut += (double) body[i] * body[i];
+    }
+    const double ratio = std::sqrt(sumOut / sumIn);   // ENV のサステイン（0.72）と左右の等パワー（0.71）がかかる
+    REQUIRE(ratio > 0.2);
+    REQUIRE(ratio < 1.5);
+}

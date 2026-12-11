@@ -46,6 +46,7 @@ target_sources(MADIZER PRIVATE
     src/core/Slicing.cpp
     src/core/Psola.cpp
     src/core/Wavetable.cpp
+    src/core/Resynth.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp

@@ -234,6 +234,7 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "keep") return *keep;
     if (id == "shift") return *shift;
     if (id == "frame") return *frame;
+    if (id == "scan") return *scan;
     jassert(id == "pan");
     return *pan;
 }

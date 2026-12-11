@@ -38,6 +38,7 @@ inline constexpr const char* formantShift = "shift";       // フォルマント
 inline const juce::StringArray playbackNames { "Resample", "PSOLA", "Resynth", "Wavetable" };
 inline constexpr const char* wave = "wave";     // 波形テーブルの元：素材・内蔵波形（D-014）
 inline constexpr const char* frame = "frame";   // 波形テーブルの位置（%）
+inline constexpr const char* scan = "scan";     // 再合成で読み始める位置（%）
 inline const juce::StringArray waveNames { "Sample", "Sine", "Saw", "Square", "Triangle", "Pulse" };
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };

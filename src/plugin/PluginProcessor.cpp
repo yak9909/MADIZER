@@ -16,7 +16,7 @@ MadizerAudioProcessor::MadizerAudioProcessor()
             p(params::decayCurve), p(params::releaseCurve), p(params::bendUp), p(params::bendDown), p(params::master),
             p(params::voices), p(params::unison), p(params::detune), p(params::spread), p(params::randomStart),
             p(params::playback), p(params::speed), p(params::formantKeep), p(params::formantShift), p(params::wave),
-            p(params::frame) };
+            p(params::frame), p(params::scan) };
     for (int k = 1; k < madizer::Engine::waveSlots; ++k)   // 内蔵波形（01 §3.8）
         engine.setWavetable(k, madizer::makeBuiltInWavetable((madizer::BuiltInWave) k));
 }
@@ -65,7 +65,7 @@ void MadizerAudioProcessor::applyParameters()
                        raw.randomStart->load() / 100.0f });
     engine.setPlayback({ (madizer::PlaybackMethod) juce::jlimit(0, 3, juce::roundToInt(raw.playback->load())),
                          raw.speed->load() / 100.0f, raw.formantKeep->load() / 100.0f, raw.formantShift->load(),
-                         juce::roundToInt(raw.wave->load()), raw.frame->load() / 100.0f });
+                         juce::roundToInt(raw.wave->load()), raw.frame->load() / 100.0f, raw.scan->load() / 100.0f });
 }
 
 void MadizerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)

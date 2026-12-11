@@ -118,7 +118,7 @@ private:
     {
         std::atomic<float>*oct, *sem, *fin, *crs, *vol, *pan, *attack, *decay, *sustain, *release, *attackCurve, *decayCurve,
             *releaseCurve, *bendUp, *bendDown, *master, *voices, *unison, *detune, *spread, *randomStart, *playback, *speed,
-            *formantKeep, *formantShift, *wave, *frame;
+            *formantKeep, *formantShift, *wave, *frame, *scan;
     } raw {};
 
     // 解析（メッセージスレッドだけで読み書きする）
