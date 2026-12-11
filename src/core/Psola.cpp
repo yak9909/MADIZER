@@ -13,10 +13,13 @@ void Psola::prepare()
 
 void Psola::reset()
 {
-    for (auto& r : ring)
-        std::fill(r.begin(), r.end(), 0.0f);
-    outTime = 0;
-    nextSynth = 0.0;
+    // 読んだ所は 0 に戻しているので、汚れているのは「今」から「書いた一番先」までだけ。そこだけ消す
+    // （リング全体を消すと、ノートのたびにオーディオスレッドで数百 KB を書くことになる）
+    for (auto t = outTime; t <= writtenEnd; ++t)
+        for (auto& r : ring)
+            r[(size_t) (t & (ringSize - 1))] = 0.0f;
+    writtenEnd = outTime - 1;
+    nextSynth = (double) outTime;
 }
 
 namespace
@@ -52,6 +55,7 @@ void Psola::addGrain(const Source& source, double centreOut, double centreSource
             ring[(size_t) c][index] += w * readLinear(audio, c, from);
         if (channels == 1)
             ring[1][index] = ring[0][index];
+        writtenEnd = juce::jmax(writtenEnd, t);
     }
 }
 

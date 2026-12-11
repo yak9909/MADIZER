@@ -67,7 +67,8 @@ void SamplerVoice::noteOff()
         return;
     released = true;
     const bool inLoopPart = looping && position >= loopStart;
-    if (! spec.trigger || usesWavetable())   // 波形テーブルには素材の終わりがないので、Trigger でも離したらリリース
+    // 波形テーブルや SPEED 0% では読む位置が進まず終わりが来ないので、Trigger でも離したらリリース（鳴りっぱなしにしない）
+    if (! spec.trigger || usesWavetable() || stepPerSample() <= 0.0)
     {
         // Gate：すぐリリース。離したら抜けるなら、ループを抜けて残りを鳴らしながら
         release();
@@ -190,6 +191,15 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
     const Psola::Source source { &material->audio, analysis.get(), 1.0 / sourcePerHost };
     const bool useWavetable = usesWavetable();
     const double step = stepPerSample();
+    // 高さはブロックの中で変わらない（retune はブロックの頭）ので、倍率・フォルマント・波形テーブルの段はここで 1 回だけ決める
+    const double pitchScale = ratio / sourcePerHost;   // 高さの倍率（サンプルレートの違いを除く）
+    const double formant = (usePsola || useResynth)
+                               ? std::pow(2.0, ((double) playback.formantShift
+                                                + (1.0 - (double) playback.formantKeep) * 12.0 * std::log2(pitchScale)) / 12.0)
+                               : 1.0;
+    const double waveFrequency = 261.6255653 * pitchScale;   // 波形テーブル：C3 を基準に、押したキー（と OCT など）の高さ
+    const int waveLevel = useWavetable ? Wavetable::levelFor(waveFrequency, hostRate) : 0;
+    const Resynth::Source resynthSource { &material->audio, analysis.get(), hostRate };
 
     for (int s = startSample; s < startSample + numSamples; ++s)
     {
@@ -207,22 +217,15 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
             advance = step / stretchMap->stretchRate(position);
         if (useWavetable)
         {
-            // 波形テーブル：C3 を基準に、押したキー（と OCT などのつまみ）の高さで回す。素材の位置は進めない
-            const double frequency = 261.6255653 * ratio / sourcePerHost;
-            left = right = wavetable->read(playback.frame, wavePhase, frequency, hostRate);
-            wavePhase += frequency / hostRate;
+            // 波形テーブル：素材の位置は進めない
+            left = right = wavetable->readLevel(playback.frame, wavePhase, waveLevel);
+            wavePhase += waveFrequency / hostRate;
             wavePhase -= std::floor(wavePhase);
         }
-        else if (usePsola || useResynth)
-        {
-            const double pitchScale = ratio / sourcePerHost;   // 高さの倍率（サンプルレートの違いを除く）
-            const double formant = std::pow(2.0, ((double) playback.formantShift
-                                                  + (1.0 - (double) playback.formantKeep) * 12.0 * std::log2(pitchScale)) / 12.0);
-            if (usePsola)
-                psola.next(source, position, advance * direction, pitchScale, formant, left, right);
-            else
-                left = right = resynth.next({ &material->audio, analysis.get(), hostRate }, position, pitchScale, formant);
-        }
+        else if (usePsola)
+            psola.next(source, position, advance * direction, pitchScale, formant, left, right);
+        else if (useResynth)
+            left = right = resynth.next(resynthSource, position, pitchScale, formant);
         else
         {
             left = readChannel(0, position);

@@ -1,28 +1,26 @@
 #include "core/Resynth.h"
 
 #include <cmath>
+#include <complex>
 
 namespace madizer
 {
 void Resynth::prepare()
 {
-    for (auto* v : { &re, &im, &stepRe, &stepIm })
-        v->assign((size_t) maxHarmonics, 0.0);
-    amplitude.assign((size_t) maxHarmonics, 0.0f);
-    target.assign((size_t) maxHarmonics, 0.0f);
+    fft = std::make_unique<juce::dsp::FFT>(11);   // 2048
+    for (auto& t : tables)
+        t.assign((size_t) tableSize, 0.0f);
+    work.assign((size_t) tableSize * 2, 0.0f);
 }
 
 void Resynth::reset()
 {
-    for (int k = 0; k < maxHarmonics; ++k)
-    {
-        re[(size_t) k] = 1.0;
-        im[(size_t) k] = 0.0;
-        amplitude[(size_t) k] = target[(size_t) k] = 0.0f;
-    }
-    harmonics = 0;
+    for (auto& t : tables)
+        std::fill(t.begin(), t.end(), 0.0f);
+    current = 0;
     counter = 0;
-    voiced = false;
+    phase = 0.0;
+    voiced = previousVoiced = false;
 }
 
 void Resynth::update(const Source& source, double sourcePosition, double pitchScale, double formantFactor)
@@ -30,19 +28,26 @@ void Resynth::update(const Source& source, double sourcePosition, double pitchSc
     const auto& a = *source.analysis;
     const int sample = (int) sourcePosition;
     const float hz = a.f0At(sample);
+    previousVoiced = voiced;
     voiced = hz > 0.0f;
+    current = 1 - current;   // 今の波形を「前」にし、新しい波形を作る
+    auto& table = tables[(size_t) current];
     if (! voiced)
+    {
+        std::fill(table.begin(), table.end(), 0.0f);
         return;
-    const double out = hz * pitchScale;
-    const double nyquist = 0.5 * source.hostRate;
-    const int count = juce::jlimit(0, maxHarmonics, (int) (nyquist / out));
+    }
+    frequency = hz * pitchScale;
+    const int count = juce::jlimit(0, juce::jmin(maxHarmonics, tableSize / 2 - 1), (int) (0.5 * source.hostRate / frequency));
     const float* env = a.envelopeFrame(a.frameAt(sample));
     const double binHz = a.sampleRate / (2.0 * juce::jmax(1, a.envelopeBins - 1));
-    double power = 0.0;
-    for (int k = 0; k < count; ++k)
+
+    std::fill(work.begin(), work.end(), 0.0f);
+    auto* bins = reinterpret_cast<std::complex<float>*>(work.data());
+    for (int k = 1; k <= count; ++k)
     {
         // 包絡を読む周波数：フォルマントを保つなら出す倍音の周波数のまま、動かすなら formantFactor で割る
-        const double f = (k + 1) * out / formantFactor;
+        const double f = k * frequency / formantFactor;
         double db = -120.0;
         if (env != nullptr)
         {
@@ -53,21 +58,20 @@ void Resynth::update(const Source& source, double sourcePosition, double pitchSc
                 db = env[b] + (env[b + 1] - env[b]) * (bin - b);
             }
         }
-        const float amp = (float) std::pow(10.0, db / 20.0);
-        target[(size_t) k] = amp;
-        power += 0.5 * amp * amp;
-        const double w = 2.0 * juce::MathConstants<double>::pi * (k + 1) * out / source.hostRate;
-        stepRe[(size_t) k] = std::cos(w);
-        stepIm[(size_t) k] = std::sin(w);
+        const float amp = std::exp2((float) db * 0.16609640474f);   // 10^(db/20)
+        bins[k] = std::complex<float>(0.0f, -amp);   // sin の向き
+        bins[tableSize - k] = std::conj(bins[k]);
     }
-    for (int k = count; k < harmonics; ++k)
-        target[(size_t) k] = 0.0f;
-    harmonics = juce::jmax(harmonics, count);
-    // 全体の大きさを解析の RMS にそろえる
+    fft->performRealOnlyInverseTransform(work.data());
+
+    // 大きさを解析の RMS にそろえる
+    double power = 0.0;
+    for (int i = 0; i < tableSize; ++i)
+        power += (double) work[(size_t) i] * work[(size_t) i];
     const double rms = std::pow(10.0, a.loudnessDb[(size_t) a.frameAt(sample)] / 20.0);
-    const float scale = power > 0.0 ? (float) (rms / std::sqrt(power)) : 0.0f;
-    for (int k = 0; k < count; ++k)
-        target[(size_t) k] *= scale;
+    const float scale = power > 0.0 ? (float) (rms / std::sqrt(power / tableSize)) : 0.0f;
+    for (int i = 0; i < tableSize; ++i)
+        table[(size_t) i] = work[(size_t) i] * scale;
 }
 
 float Resynth::next(const Source& source, double sourcePosition, double pitchScale, double formantFactor)
@@ -77,36 +81,28 @@ float Resynth::next(const Source& source, double sourcePosition, double pitchSca
         update(source, sourcePosition, pitchScale, formantFactor);
         counter = blockSize - 1;
     }
+    // 前の波形から今の波形へ、blockSize サンプルで混ぜる
+    const float fade = 1.0f - (float) counter / (float) blockSize;
+    const double p = phase * tableSize;
+    const int i0 = (int) p, i1 = (i0 + 1) & (tableSize - 1);
+    const float t = (float) (p - i0);
+    const auto read = [&](const std::vector<float>& table) {
+        return table[(size_t) i0] + (table[(size_t) i1] - table[(size_t) i0]) * t;
+    };
+    float out = read(tables[(size_t) (1 - current)]) * (1.0f - fade) + read(tables[(size_t) current]) * fade;
+    if (voiced || previousVoiced)
+    {
+        phase += frequency / source.hostRate;
+        phase -= std::floor(phase);
+    }
     if (! voiced)
     {
-        // 無声：元の音をそのまま
+        // 無声：元の音をそのまま（有声から無声へ変わる所は、前の波形を消しながら足す）
         const auto& audio = *source.audio;
         const int i = (int) sourcePosition;
-        return i >= 0 && i < audio.getNumSamples() ? audio.getSample(0, i) : 0.0f;
+        const float raw = i >= 0 && i < audio.getNumSamples() ? audio.getSample(0, i) : 0.0f;
+        out += raw * (previousVoiced ? fade : 1.0f);
     }
-    double sum = 0.0;
-    const float glide = 1.0f / blockSize;   // 大きさは 64 サンプルでなめらかに変える
-    for (int k = 0; k < harmonics; ++k)
-    {
-        const size_t i = (size_t) k;
-        amplitude[i] += (target[i] - amplitude[i]) * glide;
-        const double r = re[i] * stepRe[i] - im[i] * stepIm[i];
-        im[i] = re[i] * stepIm[i] + im[i] * stepRe[i];
-        re[i] = r;
-        sum += amplitude[i] * im[i];
-    }
-    if (counter == 0)
-        for (int k = 0; k < harmonics; ++k)
-        {
-            // 回転の誤差で大きさがずれないよう、ときどき長さを 1 に戻す
-            const size_t i = (size_t) k;
-            const double length = std::sqrt(re[i] * re[i] + im[i] * im[i]);
-            if (length > 0.0)
-            {
-                re[i] /= length;
-                im[i] /= length;
-            }
-        }
-    return (float) sum;
+    return out;
 }
 } // namespace madizer

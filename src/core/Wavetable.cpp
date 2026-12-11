@@ -49,13 +49,22 @@ void addFrame(Wavetable& table, const std::vector<float>& cycle)
 }
 } // namespace
 
+int Wavetable::levelFor(double frequency, double sampleRate)
+{
+    // 鳴らす高さで、ナイキスト周波数を越えない段を選ぶ
+    const double allowed = juce::jmax(1.0, 0.5 * sampleRate / juce::jmax(1.0, frequency));
+    return juce::jlimit(0, levels - 1, (int) std::ceil(std::log2(1024.0 / allowed)));
+}
+
 float Wavetable::read(double framePosition, double phase, double frequency, double sampleRate) const
+{
+    return readLevel(framePosition, phase, levelFor(frequency, sampleRate));
+}
+
+float Wavetable::readLevel(double framePosition, double phase, int level) const
 {
     if (frames <= 0)
         return 0.0f;
-    // 鳴らす高さで、ナイキスト周波数を越えない段を選ぶ
-    const double allowed = juce::jmax(1.0, 0.5 * sampleRate / juce::jmax(1.0, frequency));
-    const int level = juce::jlimit(0, levels - 1, (int) std::ceil(std::log2(1024.0 / allowed)));
     const double f = juce::jlimit(0.0, 1.0, framePosition) * (frames - 1);
     const int f0 = (int) std::floor(f), f1 = juce::jmin(frames - 1, f0 + 1);
     const float mix = (float) (f - f0);

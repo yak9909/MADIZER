@@ -17,6 +17,9 @@ struct Wavetable
 
     // frame（0〜1 の位置。隣のフレームと混ぜる）、phase（0〜1）、frequency の音を折り返さない段で読む
     float read(double framePosition, double phase, double frequency, double sampleRate) const;
+    // 段を先に決めて読む（ボイスはブロックの頭で levelFor を 1 回だけ呼ぶ）
+    static int levelFor(double frequency, double sampleRate);
+    float readLevel(double framePosition, double phase, int level) const;
 };
 
 using WavetablePtr = std::shared_ptr<const Wavetable>;

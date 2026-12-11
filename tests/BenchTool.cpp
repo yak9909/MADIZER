@@ -2,6 +2,10 @@
 
 #include "TestSignals.h"
 #include "core/Analysis.h"
+#include "plugin/Parameters.h"
+#include "core/Wavetable.h"
+#include "core/Engine.h"
+#include "core/MaterialPool.h"
 #include "core/LoopCandidates.h"
 #include "core/PitchTracking.h"
 #include "plugin/PluginEditor.h"
@@ -256,4 +260,41 @@ TEST_CASE("measure loop candidates", "[.][bench]")
         const auto ms = averageMs(1, [&] { count = madizer::findLoopCandidates(*analysis, 0, analysis->numSamples).size(); });
         std::cout << "loop candidates " << seconds << " s: " << ms << " ms (" << count << " kept)\n";
     }
+}
+
+// 再生方式ごとの CPU（1 秒を描く時間。44.1 kHz、ブロック 512）。8 音 × UNI 1 と、1 音 × UNI 16（110 Hz）
+TEST_CASE("measure playback methods", "[.][bench]")
+{
+    const double fs = 44100.0;
+    const auto x = testsignals::sawtooth(110.0, 3.0, fs, 30.0, 5.0);
+    madizer::MaterialPool pool;
+    juce::AudioBuffer<float> buffer(1, (int) x.size());
+    buffer.copyFrom(0, 0, x.data(), (int) x.size());
+    const auto id = pool.add("saw", {}, fs, buffer);
+    const auto analysis = madizer::analyse(pool.get(id)->audio, fs, madizer::AnalysisSettings {});
+    const auto table = madizer::makeWavetableFromAnalysis(*analysis);
+    for (const int method : { 0, 1, 2, 3 })
+        for (const auto [notes, unison] : { std::pair { 8, 1 }, std::pair { 1, 16 } })
+        {
+            madizer::Engine engine;
+            engine.prepare(fs, 512);
+            engine.setMaterial(pool.get(id));
+            engine.setAnalysis(analysis);
+            engine.setWavetable(0, table);
+            engine.setMaxVoices(64);
+            madizer::PlaybackSettings p;
+            p.method = (madizer::PlaybackMethod) method;
+            engine.setPlayback(p);
+            engine.setUnison({ unison, 0.3f, 0.5f, 0.0f });
+            juce::MidiBuffer midi;
+            for (int k = 0; k < notes; ++k)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
+            juce::AudioBuffer<float> block(2, 512);
+            const auto ms = averageMs(1, [&] {
+                for (int b = 0; b < (int) (fs / 512); ++b)
+                    engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+            });
+            std::cout << madizer::params::playbackNames[method] << " " << notes << " notes x UNI " << unison << ": " << ms
+                      << " ms per second (" << ms / 10.0 << " % of real time)\n";
+        }
 }

@@ -497,3 +497,32 @@ TEST_CASE("stretch markers lengthen PSOLA without changing the pitch (D-076)")
     REQUIRE(voicedMedian(track(PitchMethod::yin, body, fs)) == Catch::Approx(220.0).epsilon(0.02));
 }
 
+
+TEST_CASE("SPEED 0% with Trigger still releases on note off")
+{
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    engine.setAnalysis(analyse(pool.get(id)->audio, fs, AnalysisSettings {}));
+    engine.setPlayback({ PlaybackMethod::psola, 0.0f, 1.0f, 0.0f });
+    auto map = std::make_shared<RegionMap>();
+    RegionSpec r;
+    r.trigger = true;
+    map->regions.push_back(r);
+    engine.setRegionMap(map);
+    AdsrSettings env;
+    env.releaseSec = 0.01f;
+    engine.setAdsrSettings(env);
+    juce::AudioBuffer<float> block(2, 512);
+    juce::MidiBuffer on, off;
+    on.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+    off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    engine.process(block, on);
+    engine.process(block, off);
+    for (int b = 0; b < 10; ++b)
+        engine.process(block, {});
+    REQUIRE(engine.activeVoiceCount() == 0);
+}

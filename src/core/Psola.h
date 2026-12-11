@@ -18,7 +18,7 @@ class Psola
 {
 public:
     void prepare();   // リングを確保する（メッセージスレッドで 1 回）
-    void reset();     // 鳴らし始め
+    void reset();     // 鳴らし始め（汚れている所だけ消す。オーディオスレッドで呼んでよい）
 
     struct Source
     {
@@ -35,9 +35,10 @@ public:
 private:
     void addGrain(const Source& source, double centreOut, double centreSource, double halfSource, double factor, float gain);
 
-    static constexpr int ringSize = 1 << 15;
+    // 先に書くのは長くても粒 1 つ（2 × 周期 ÷ 粒を縮める倍率 ≦ 2 × 882 ÷ 0.125）なので、16384 で足りる
+    static constexpr int ringSize = 1 << 14;
     std::array<std::vector<float>, 2> ring;
-    std::int64_t outTime = 0;
+    std::int64_t outTime = 0, writtenEnd = -1;
     double nextSynth = 0.0;
 };
 } // namespace madizer
