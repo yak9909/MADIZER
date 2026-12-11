@@ -6,6 +6,7 @@
 #include "TestHelpers.h"
 #include "core/Adsr.h"
 #include "core/AudioFileLoader.h"
+#include "core/Crop.h"
 #include "core/Engine.h"
 #include "core/MaterialPool.h"
 #include "core/Pitch.h"
@@ -39,6 +40,82 @@ TEST_CASE("replace keeps the id and retires the old material until unused", "[co
     held.reset();
     pool.collectGarbage();
     REQUIRE(pool.retiredCount() == 0);
+}
+
+// ---- 切り取り（段階 2 Task 3。D-048） ----
+namespace
+{
+juce::AudioBuffer<float> counting(int samples)
+{
+    juce::AudioBuffer<float> b(1, samples);
+    for (int i = 0; i < samples; ++i)
+        b.setSample(0, i, (float) i);
+    return b;
+}
+} // namespace
+
+TEST_CASE("recrop keeps the original and replaces the audio", "[core]")
+{
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, 48000.0, counting(100));
+    const auto first = pool.get(id);
+    REQUIRE(first->cropStart == 0);
+    REQUIRE(first->cropEnd == 100);
+    REQUIRE(first->original->getNumSamples() == 100);
+
+    REQUIRE(pool.recrop(id, 20, 50));
+    const auto cut = pool.get(id);
+    REQUIRE(cut->audio.getNumSamples() == 30);
+    REQUIRE(cut->audio.getSample(0, 0) == 20.0f);
+    REQUIRE(cut->original == first->original);
+    REQUIRE(cut->version > first->version);
+    REQUIRE(cut->name == first->name);
+
+    REQUIRE(pool.recrop(id, 0, 100));
+    REQUIRE(pool.get(id)->audio.getNumSamples() == 100);
+    REQUIRE_FALSE(pool.recrop(999, 0, 10));
+}
+
+TEST_CASE("recrop clamps the range", "[core]")
+{
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, 48000.0, counting(100));
+    const auto range = [&] { return std::pair(pool.get(id)->cropStart, pool.get(id)->cropEnd); };
+    pool.recrop(id, 80, 30);
+    REQUIRE(range() == std::pair<juce::int64, juce::int64>(30, 80));
+    pool.recrop(id, -10, 500);
+    REQUIRE(range() == std::pair<juce::int64, juce::int64>(0, 100));
+    pool.recrop(id, 40, 40);
+    REQUIRE(range() == std::pair<juce::int64, juce::int64>(40, 41));
+    pool.recrop(id, 100, 100);
+    REQUIRE(range() == std::pair<juce::int64, juce::int64>(99, 100));
+}
+
+TEST_CASE("nearest zero crossing and trim silence", "[core]")
+{
+    const auto wave = test::sine(100.0, 48000.0, 4800);   // 0 をまたぐのは 240 サンプルごと
+    REQUIRE(std::abs(nearestZeroCrossing(wave, 250, 50) - 240) <= 1);
+    juce::AudioBuffer<float> flat(1, 100);
+    for (int i = 0; i < 100; ++i)
+        flat.setSample(0, i, 0.5f);
+    REQUIRE(nearestZeroCrossing(flat, 50, 20) == 50);
+
+    juce::AudioBuffer<float> padded(1, 4000);
+    padded.clear();
+    padded.copyFrom(0, 1000, test::sine(100.0, 48000.0, 2000), 0, 0, 2000);
+    const auto trimmed = trimSilence(padded, { 0, 4000 });
+    REQUIRE(trimmed.getStart() >= 1000);
+    REQUIRE(trimmed.getStart() <= 1005);
+    REQUIRE(trimmed.getEnd() >= 2995);
+    REQUIRE(trimmed.getEnd() <= 3000);
+    juce::AudioBuffer<float> quiet(1, 100);
+    quiet.clear();
+    REQUIRE(trimSilence(quiet, { 10, 90 }) == juce::Range<juce::int64>(10, 90));
+
+    const auto peaks = peaksOf(padded, 0, 4000, 4);
+    REQUIRE(peaks.size() == 4);
+    REQUIRE(peaks[0] == 0.0f);
+    REQUIRE(peaks[1] > 0.9f);
 }
 
 TEST_CASE("loadAudioFile keeps sample rate and channel count", "[core]")

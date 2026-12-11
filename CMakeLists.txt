@@ -40,6 +40,7 @@ target_sources(MADIZER PRIVATE
     src/core/PitchTracking.cpp
     src/core/Analysis.cpp
     src/core/LoopCandidates.cpp
+    src/core/Crop.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp

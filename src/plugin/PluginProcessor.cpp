@@ -1,5 +1,6 @@
 #include "plugin/PluginProcessor.h"
 #include "core/AudioFileLoader.h"
+#include "core/Crop.h"
 #include "plugin/Parameters.h"
 #include "plugin/PluginEditor.h"
 
@@ -84,7 +85,7 @@ juce::AudioProcessorEditor* MadizerAudioProcessor::createEditor()
 }
 
 // ---- 素材 ----
-bool MadizerAudioProcessor::loadMaterialFile(const juce::File& file)
+bool MadizerAudioProcessor::loadMaterialFile(const juce::File& file, bool analyseNow)
 {
     auto loaded = madizer::loadAudioFile(file);
     if (!loaded.has_value())
@@ -93,36 +94,89 @@ bool MadizerAudioProcessor::loadMaterialFile(const juce::File& file)
         materialId = pool.add(file.getFileName(), file, loaded->sampleRate, std::move(loaded->audio));
     else
         pool.replace(materialId, file, loaded->sampleRate, std::move(loaded->audio));
+    materialLoaded = true;
+    materialInstalled(analyseNow);
+    return true;
+}
+
+bool MadizerAudioProcessor::setMaterialCrop(juce::int64 start, juce::int64 end)
+{
+    if (!materialLoaded || !pool.recrop(materialId, start, end))
+        return false;
+    materialInstalled(true);
+    return true;
+}
+
+void MadizerAudioProcessor::materialInstalled(bool analyseNow)
+{
+    const auto material = pool.get(materialId);
     {
         const juce::ScopedLock lock(snapshotLock);
-        materialFile = file;
+        materialFile = material->sourceFile;
+        materialCrop = { material->cropStart, material->cropEnd };
     }
-    materialLoaded = true;
-    engine.setMaterial(pool.get(materialId));
+    engine.setMaterial(material);
     pool.collectGarbage();
+    if (analyseNow)
+        requestAnalysis();
     if (onMaterialChanged)
         onMaterialChanged();
-    return true;
+}
+
+void MadizerAudioProcessor::requestAnalysis()
+{
+}
+
+juce::Range<juce::int64> MadizerAudioProcessor::getMaterialCrop() const
+{
+    const auto material = pool.get(materialId);
+    if (!materialLoaded || material == nullptr)
+        return {};
+    return { material->cropStart, material->cropEnd };
+}
+
+juce::int64 MadizerAudioProcessor::getOriginalLength() const
+{
+    const auto material = pool.get(materialId);
+    return materialLoaded && material != nullptr ? material->original->getNumSamples() : 0;
+}
+
+double MadizerAudioProcessor::getMaterialSampleRate() const
+{
+    const auto material = pool.get(materialId);
+    return material != nullptr ? material->sampleRate : 44100.0;
+}
+
+std::vector<float> MadizerAudioProcessor::getOriginalPeaks(int bins) const
+{
+    const auto material = pool.get(materialId);
+    if (!materialLoaded || material == nullptr)
+        return {};
+    return madizer::peaksOf(*material->original, 0, material->original->getNumSamples(), bins);
+}
+
+juce::int64 MadizerAudioProcessor::snapToZeroCrossing(juce::int64 pos) const
+{
+    const auto material = pool.get(materialId);
+    if (!materialLoaded || material == nullptr)
+        return pos;
+    return madizer::nearestZeroCrossing(*material->original, pos, (juce::int64) std::lround(material->sampleRate * 0.005));
+}
+
+juce::Range<juce::int64> MadizerAudioProcessor::trimSilence(juce::Range<juce::int64> range) const
+{
+    const auto material = pool.get(materialId);
+    if (!materialLoaded || material == nullptr)
+        return range;
+    return madizer::trimSilence(*material->original, range);
 }
 
 std::vector<float> MadizerAudioProcessor::getMaterialPeaks(int bins) const
 {
     const auto material = pool.get(materialId);
-    if (!materialLoaded || material == nullptr || bins <= 0)
+    if (!materialLoaded || material == nullptr)
         return {};
-    const auto& audio = material->audio;
-    const int total = audio.getNumSamples();
-    std::vector<float> peaks((size_t) bins, 0.0f);
-    for (int b = 0; b < bins; ++b)
-    {
-        const int from = (int) ((juce::int64) total * b / bins);
-        const int to = juce::jmax(from + 1, (int) ((juce::int64) total * (b + 1) / bins));
-        float m = 0.0f;
-        for (int c = 0; c < audio.getNumChannels(); ++c)
-            m = juce::jmax(m, audio.getMagnitude(c, from, juce::jmin(to, total) - from));
-        peaks[(size_t) b] = juce::jlimit(0.0f, 1.0f, m);
-    }
-    return peaks;
+    return madizer::peaksOf(material->audio, 0, material->audio.getNumSamples(), bins);
 }
 
 juce::File MadizerAudioProcessor::getMaterialFile() const
@@ -162,6 +216,8 @@ void MadizerAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     {
         const juce::ScopedLock lock(snapshotLock);
         tree.setProperty("materialPath", materialFile.getFullPathName(), nullptr);
+        tree.setProperty("materialCropStart", materialCrop.getStart(), nullptr);
+        tree.setProperty("materialCropEnd", materialCrop.getEnd(), nullptr);
         tree.setProperty("editorState", snapshotJson, nullptr);
     }
     if (auto xml = tree.createXml())
@@ -176,8 +232,12 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     auto tree = juce::ValueTree::fromXml(*xml);
     const juce::String path = tree.getProperty("materialPath").toString();
     const juce::String editorJson = tree.getProperty("editorState").toString();
-    tree.removeProperty("materialPath", nullptr);
-    tree.removeProperty("editorState", nullptr);
+    // 範囲がない（段階 1 で保存した）ときは全体を使う
+    const bool hasCrop = tree.hasProperty("materialCropEnd");
+    const juce::Range<juce::int64> crop { (juce::int64) tree.getProperty("materialCropStart", 0),
+                                          (juce::int64) tree.getProperty("materialCropEnd", 0) };
+    for (auto* key : { "materialPath", "editorState", "materialCropStart", "materialCropEnd" })
+        tree.removeProperty(key, nullptr);
     state.replaceState(tree);
     {
         const juce::ScopedLock lock(snapshotLock);
@@ -185,14 +245,21 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     }
 
     // 素材の読み込みと画面への通知はメッセージスレッドで行う
-    auto finish = [this, path] {
+    auto finish = [this, path, hasCrop, crop] {
         const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
-        if (file == juce::File() || !loadMaterialFile(file))
+        if (file != juce::File() && loadMaterialFile(file, false))
         {
-            // ファイルがない・読めない：前の素材は鳴らさず、場所だけは持ち続ける（保存し直しても消えない）
+            // 範囲で切ってから解析を頼む（ファイルが短くなっていたら範囲を収める）
+            if (! hasCrop || ! setMaterialCrop(crop.getStart(), crop.getEnd()))
+                requestAnalysis();
+        }
+        else
+        {
+            // ファイルがない・読めない：前の素材は鳴らさず、場所と範囲だけは持ち続ける（保存し直しても消えない）
             {
                 const juce::ScopedLock lock(snapshotLock);
                 materialFile = file;
+                materialCrop = crop;
             }
             materialLoaded = false;
             engine.setMaterial(nullptr);

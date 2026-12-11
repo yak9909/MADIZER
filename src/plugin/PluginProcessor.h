@@ -39,7 +39,18 @@ public:
     juce::AudioProcessorValueTreeState& getState() { return state; }
 
     // ---- 素材（メッセージスレッドから）----
-    bool loadMaterialFile(const juce::File& file);   // 読めなければ false（今の素材はそのまま）
+    // 読めなければ false（今の素材はそのまま）。全体を使う範囲で読む。
+    // analyseNow が false なら解析は頼まない（画面から読んだときは、切り取り窓を閉じてから頼む。設計書 §3-6）
+    bool loadMaterialFile(const juce::File& file, bool analyseNow = true);
+    // 使う範囲を変える（D-048。元の音声のサンプル位置）。素材がなければ false。解析を頼み直す
+    bool setMaterialCrop(juce::int64 start, juce::int64 end);
+    juce::Range<juce::int64> getMaterialCrop() const;   // 素材がなければ空
+    juce::int64 getOriginalLength() const;               // 読み込んだままの長さ。素材がなければ 0
+    double getMaterialSampleRate() const;
+    std::vector<float> getOriginalPeaks(int bins) const;  // 読み込んだまま全体の波形（切り取り窓）
+    juce::int64 snapToZeroCrossing(juce::int64 pos) const;   // 元の音声で ±5 ms の中の、0 をまたぐ一番近い位置
+    juce::Range<juce::int64> trimSilence(juce::Range<juce::int64> range) const;   // 両端の無音（−50 dB）を詰める
+    void requestAnalysis();   // 今の素材の解析を頼む
     // 素材のファイルの場所。保存した場所にファイルが見つからなくても、場所は持ち続ける（保存し直しても消えない）
     juce::File getMaterialFile() const;
     bool isMaterialLoaded() const { return materialLoaded; }   // 素材を鳴らせる状態か（見つからないときは false）
@@ -61,11 +72,14 @@ public:
 
 private:
     void applyParameters();
+    // プールの今の素材を、エンジンと保存する場所に入れ、画面に知らせる
+    void materialInstalled(bool analyseNow);
 
     juce::AudioProcessorValueTreeState state;
     madizer::MaterialPool pool;
     madizer::MaterialId materialId = 0;
     juce::File materialFile;       // snapshotLock で守る（getStateInformation はメッセージスレッドの外からも読む）
+    juce::Range<juce::int64> materialCrop;   // snapshotLock で守る。保存する範囲
     bool materialLoaded = false;   // メッセージスレッドだけで使う
     madizer::Engine engine;
 

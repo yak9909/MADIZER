@@ -73,6 +73,62 @@ TEST_CASE("state round trip restores parameters and material path", "[processor]
     file.deleteFile();
 }
 
+TEST_CASE("processor saves and restores the crop", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav();
+    juce::MemoryBlock saved;
+    {
+        MadizerAudioProcessor p;
+        REQUIRE(p.loadMaterialFile(file, false));
+        REQUIRE(p.getMaterialCrop() == juce::Range<juce::int64>(0, 48000));
+        REQUIRE(p.setMaterialCrop(1000, 9000));
+        REQUIRE(p.getMaterialCrop() == juce::Range<juce::int64>(1000, 9000));
+        REQUIRE(p.getOriginalLength() == 48000);
+        REQUIRE(p.getOriginalPeaks(10).size() == 10);
+        p.getStateInformation(saved);
+    }
+    MadizerAudioProcessor q;
+    q.setStateInformation(saved.getData(), (int) saved.getSize());
+    REQUIRE(q.getMaterialCrop() == juce::Range<juce::int64>(1000, 9000));
+    REQUIRE(q.isMaterialLoaded());
+    file.deleteFile();
+}
+
+TEST_CASE("restored crop is clamped when the file got shorter", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav();
+    juce::MemoryBlock saved;
+    {
+        MadizerAudioProcessor p;
+        REQUIRE(p.loadMaterialFile(file, false));
+        REQUIRE(p.setMaterialCrop(1000, 40000));
+        p.getStateInformation(saved);
+    }
+    auto shorter = madizer::test::writeTempWav(madizer::test::sine(440.0, 48000.0, 10000), 48000.0);
+    REQUIRE(shorter.moveFileTo(file));
+    MadizerAudioProcessor q;
+    q.setStateInformation(saved.getData(), (int) saved.getSize());
+    REQUIRE(q.getMaterialCrop() == juce::Range<juce::int64>(1000, 10000));
+    file.deleteFile();
+}
+
+TEST_CASE("snapping and trimming use the original audio", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = madizer::test::writeTempWav(madizer::test::sine(100.0, 48000.0, 4800), 48000.0);
+    MadizerAudioProcessor p;
+    REQUIRE(p.loadMaterialFile(file, false));
+    REQUIRE(p.setMaterialCrop(1000, 2000));
+    REQUIRE(std::abs(p.snapToZeroCrossing(250) - 240) <= 1);   // 切り取ったあとでも元の音声の位置で寄せる
+    const auto trimmed = p.trimSilence({ 0, 4800 });   // 最初のサンプルだけが 0
+    REQUIRE(trimmed.getStart() <= 1);
+    REQUIRE(trimmed.getEnd() == 4800);
+    REQUIRE(p.getMaterialSampleRate() == 48000.0);
+    file.deleteFile();
+}
+
 TEST_CASE("missing material file on restore leaves the processor silent", "[processor]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
