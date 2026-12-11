@@ -14,6 +14,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
     for (auto* page : pages)
         addChildComponent(page);
     addAndMakeVisible(bottom);
+    addChildComponent(cropWindow);
 
     header.tabs.onChange = [this](int index) { showPage(index); };
     header.ab.onChange = [this](int slot) { switchAb(slot); };
@@ -33,7 +34,18 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
     lastSnapshotJson = juce::JSON::toString(snapshot(), true);
     showMaterial();
 
-    mainPage.getWaveform().onFileChosen = [this](const juce::File& file) { owner.loadMaterialFile(file); };
+    // 画面から読み込んだときは、切り取り窓を開き、閉じてから解析を頼む（設計書 §3-6）
+    mainPage.getWaveform().onFileChosen = [this](const juce::File& file) {
+        if (owner.loadMaterialFile(file, false))
+            openCropWindow();
+    };
+    mainPage.getWaveform().onCropRequested = [this] { openCropWindow(); };
+    cropWindow.onApply = [this](juce::Range<juce::int64> range) { owner.setMaterialCrop(range.getStart(), range.getEnd()); };
+    cropWindow.onCancel = [this] {
+        // 最初の読み込みで取り消したときは全体のまま。まだ解析していなければ頼む
+        if (!owner.isAnalysing() && owner.getAnalysis() == nullptr)
+            owner.requestAnalysis();
+    };
     owner.onMaterialChanged = [this] { showMaterial(); };
     owner.onSnapshotRestored = [this] {
         // 状態を戻したあと（DAW がプロジェクトを開いた）：つなぎを外してから写しを戻し、つなぎ直す
@@ -110,6 +122,7 @@ void MadizerAudioProcessorEditor::showMaterial()
     else
         name = "NO FILE - CLICK TO LOAD";
     mainPage.showMaterial(owner.getMaterialPeaks(900), name);
+    mainPage.getWaveform().setCropAvailable(owner.isMaterialLoaded());
     prePage.repaint();
 }
 
@@ -265,4 +278,19 @@ void MadizerAudioProcessorEditor::resized()
     bottom.setBounds(area.removeFromBottom(layout::bottom));
     for (auto* page : pages)
         page->setBounds(area);
+    cropWindow.setBounds(getLocalBounds());
+}
+
+void MadizerAudioProcessorEditor::openCropWindow()
+{
+    if (!owner.isMaterialLoaded())
+        return;
+    madizer::gui::CropWindow::Source source;
+    source.name = owner.getMaterialFile().getFileName();
+    source.peaks = owner.getOriginalPeaks(1400);
+    source.length = owner.getOriginalLength();
+    source.sampleRate = owner.getMaterialSampleRate();
+    source.snap = [this](juce::int64 pos) { return owner.snapToZeroCrossing(pos); };
+    source.trim = [this](juce::Range<juce::int64> range) { return owner.trimSilence(range); };
+    cropWindow.open(std::move(source), owner.getMaterialCrop());
 }

@@ -1106,12 +1106,20 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
         menu.addItem(id(StretchMenuItem::addMarkers), "Add Stretch Markers");
     else   // その位置に 1 つ（素材の端やほかの印に近すぎると付かないので灰色）
         menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", model.canAddStretchMarker(t));
+    menu.addSeparator();
+    menu.addItem(id(StretchMenuItem::cropSample), "Crop Sample...", cropAvailable);
     return menu;
 }
 
 void WaveformView::runStretchMenu(int x, int result)
 {
     const float t = toTime(x);
+    if ((StretchMenuItem) result == StretchMenuItem::cropSample)
+    {
+        if (onCropRequested)
+            onCropRequested();
+        return;
+    }
     switch ((StretchMenuItem) result)
     {
         case StretchMenuItem::addMarkers:

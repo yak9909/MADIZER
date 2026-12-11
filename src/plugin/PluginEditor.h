@@ -2,6 +2,7 @@
 
 #include "gui/AbSlots.h"
 #include "gui/Chrome.h"
+#include "gui/CropWindow.h"
 #include "gui/FxPage.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/ModPage.h"
@@ -42,6 +43,9 @@ public:
     madizer::gui::MainPage& getMainPage() { return mainPage; }
     madizer::gui::HeaderBar& getHeader() { return header; }
     madizer::gui::BottomBar& getBottom() { return bottom; }
+    madizer::gui::CropWindow& getCropWindow() { return cropWindow; }
+    // 切り取り窓を開く（D-009、D-048）。素材がなければ何もしない
+    void openCropWindow();
 
 protected:
     void dragOperationEnded(const juce::DragAndDropTarget::SourceDetails&) override;
@@ -65,6 +69,7 @@ private:
     madizer::gui::ModPage modPage { mainPage.getLfoPanel() };
     madizer::gui::FxPage fxPage;
     madizer::gui::BottomBar bottom { owner.getKeyboardState() };
+    madizer::gui::CropWindow cropWindow;   // ほかの部品の上に重ねる（最後に足す）
     juce::TooltipWindow tooltips { this, 700 };
 
     // パラメータとのつなぎ（D-080）。部品より後に作り、先に壊す

@@ -2449,3 +2449,153 @@ TEST_CASE("FX knobs store their values, can be modulated, and A/B keeps the chai
     for (auto* c : all)
         REQUIRE_FALSE(c->getWantsKeyboardFocus());
 }
+
+// ---- 切り取り窓（段階 2 Task 5。D-009、D-048） ----
+#include "TestHelpers.h"
+#include "gui/CropWindow.h"
+
+namespace
+{
+madizer::gui::CropWindow::Source cropSource(int* snaps = nullptr)
+{
+    madizer::gui::CropWindow::Source s;
+    s.name = "voice.wav";
+    s.peaks = std::vector<float>(100, 0.5f);
+    s.length = 48000;
+    s.sampleRate = 48000.0;
+    s.snap = [snaps](juce::int64 p) {
+        if (snaps != nullptr)
+            ++*snaps;
+        return p;
+    };
+    s.trim = [](juce::Range<juce::int64> r) { return juce::Range<juce::int64>(r.getStart() + 100, r.getEnd() - 100); };
+    return s;
+}
+
+void clickButton(juce::Component& root, const juce::String& id)
+{
+    auto* b = dynamic_cast<juce::Button*>(findById(root, id));
+    REQUIRE(b != nullptr);
+    b->onClick();
+}
+} // namespace
+
+TEST_CASE("crop window selects a range by dragging")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    CropWindow w;
+    w.setBounds(0, 0, 1280, 840);
+    int snaps = 0;
+    w.open(cropSource(&snaps), {});
+    REQUIRE(w.isVisible());
+    REQUIRE(w.getRange() == juce::Range<juce::int64>(0, 48000));
+
+    auto* wave = findById(w, "crop-wave");
+    REQUIRE(wave != nullptr);
+    const int width = wave->getWidth();
+    const auto onePixel = 48000 / width + 1;
+    wave->mouseDown(mouseAt(*wave, { width / 4, 10 }));
+    wave->mouseDrag(mouseAt(*wave, { 3 * width / 4, 10 }, {}, { width / 4, 10 }));
+    REQUIRE(std::abs(w.getRange().getStart() - 12000) <= onePixel);
+    REQUIRE(std::abs(w.getRange().getEnd() - 36000) <= onePixel);
+    REQUIRE(snaps > 0);
+
+    // 終わりの端をつかんで動かす：始まりはそのまま
+    const auto start = w.getRange().getStart();
+    const int endX = (int) (w.getRange().getEnd() * width / 48000);
+    wave->mouseDown(mouseAt(*wave, { endX, 10 }));
+    wave->mouseDrag(mouseAt(*wave, { 7 * width / 8, 10 }, {}, { endX, 10 }));
+    REQUIRE(w.getRange().getStart() == start);
+    REQUIRE(std::abs(w.getRange().getEnd() - 42000) <= onePixel);
+}
+
+TEST_CASE("crop window whole, trim, ok and cancel")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    CropWindow w;
+    w.setBounds(0, 0, 1280, 840);
+    juce::Range<juce::int64> applied;
+    int applies = 0, cancels = 0;
+    w.onApply = [&](juce::Range<juce::int64> r) {
+        applied = r;
+        ++applies;
+    };
+    w.onCancel = [&] { ++cancels; };
+
+    w.open(cropSource(), { 1000, 2000 });
+    REQUIRE(w.getRange() == juce::Range<juce::int64>(1000, 2000));
+    clickButton(w, "crop-whole");
+    REQUIRE(w.getRange() == juce::Range<juce::int64>(0, 48000));
+    clickButton(w, "crop-trim");
+    REQUIRE(w.getRange() == juce::Range<juce::int64>(100, 47900));
+    clickButton(w, "crop-ok");
+    REQUIRE_FALSE(w.isVisible());
+    REQUIRE(applies == 1);
+    REQUIRE(applied == juce::Range<juce::int64>(100, 47900));
+
+    w.open(cropSource(), { 1000, 2000 });
+    clickButton(w, "crop-cancel");
+    REQUIRE_FALSE(w.isVisible());
+    REQUIRE(cancels == 1);
+    REQUIRE(applies == 1);
+
+    // キーは受け取らない（D-016）
+    juce::Array<juce::Component*> all;
+    collectAll(w, all);
+    for (auto* c : all)
+    {
+        INFO(c->getComponentID());
+        REQUIRE_FALSE(c->getWantsKeyboardFocus());
+    }
+}
+
+TEST_CASE("loading a file opens the crop window and analyses when it closes")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& waveform = editor.getMainPage().getWaveform();
+    REQUIRE_FALSE(waveform.stretchMenu(100).getNumItems() == 0);
+
+    auto file = madizer::test::writeTempWav(madizer::test::sine(220.0, 48000.0, 48000), 48000.0);
+    waveform.onFileChosen(file);
+    auto& crop = editor.getCropWindow();
+    REQUIRE(crop.isVisible());
+    REQUIRE_FALSE(processor.isAnalysing());
+    REQUIRE(crop.getRange() == juce::Range<juce::int64>(0, 48000));
+
+    auto* wave = findById(crop, "crop-wave");
+    const int width = wave->getWidth();
+    wave->mouseDown(mouseAt(*wave, { width / 2, 10 }));
+    wave->mouseDrag(mouseAt(*wave, { width, 10 }, {}, { width / 2, 10 }));
+    clickButton(crop, "crop-ok");
+    REQUIRE(processor.isAnalysing());
+    REQUIRE(std::abs(processor.getMaterialCrop().getStart() - 24000) <= 48000 / width + 240);   // 0 への寄せは 5 ms まで
+    REQUIRE(processor.getMaterialCrop().getEnd() == 48000);
+
+    // 開き直すと、今の範囲から始まる
+    editor.openCropWindow();
+    REQUIRE(crop.getRange() == processor.getMaterialCrop());
+    clickButton(crop, "crop-cancel");
+    file.deleteFile();
+}
+
+TEST_CASE("Crop Sample is disabled without a sample")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto menu = editor.getMainPage().getWaveform().stretchMenu(100);
+    bool found = false;
+    for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+        if (it.getItem().text == "Crop Sample...")
+        {
+            found = true;
+            REQUIRE_FALSE(it.getItem().isEnabled);
+        }
+    REQUIRE(found);
+    editor.openCropWindow();
+    REQUIRE_FALSE(editor.getCropWindow().isVisible());
+}

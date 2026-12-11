@@ -72,7 +72,7 @@ private:
 };
 
 // SAMPLE の右クリックのメニューの項目（D-076）：範囲の両端に印、その位置に印、印を消す
-enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker };
+enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker, cropSample };
 
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
 // ふつうのサンプラーとしても使う（10 §3.5.1）：
@@ -98,6 +98,9 @@ public:
     explicit WaveformView(SampleModel& model);
     // 素材の読み込み（D-080）：見出しのファイル名を押す、または波形の欄にファイルを落とす
     std::function<void(const juce::File&)> onFileChosen;
+    // 右クリックの Crop Sample...（切り取り窓を開き直す。D-048）。素材がないときは灰色
+    std::function<void()> onCropRequested;
+    void setCropAvailable(bool available) { cropAvailable = available; }
     void chooseFile();
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
@@ -187,6 +190,7 @@ private:
     juce::String layerName { "Voice" };
     const std::vector<float>& peaks;          // 描く波形（SampleModel::peaks。素材を読むまでは見本の波形）
     std::unique_ptr<juce::FileChooser> chooser;
+    bool cropAvailable = false;
     Drag drag = Drag::none;
     float dragAnchor = 0.0f, dragCurrent = 0.0f;   // 探す範囲を引いている間の両端
     float viewStart = 0.0f, viewLength = 1.0f;     // 表示している範囲

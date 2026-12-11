@@ -50,6 +50,7 @@ target_sources(MADIZER PRIVATE
     src/gui/Skin.cpp
     src/gui/Widgets.cpp
     src/gui/HostFocus.cpp
+    src/gui/CropWindow.cpp
     src/gui/MainPanels.cpp
     src/gui/Modulation.cpp
     src/gui/ModPage.cpp
