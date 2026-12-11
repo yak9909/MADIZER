@@ -78,10 +78,14 @@ private:
     // ボイス 1 つ：ソースの値を求めて変調を当てはめる。返すのはつなぐ先ごとの量（0〜1 の割合）
     std::array<float, modTargetCount> modulateVoice(SamplerVoice& v);
     void fillGlobalSources(ModSourceValues& values) const;   // MACRO・演奏情報・Sync の LFO
-    float lfoGain(const LfoSpec& lfo, double elapsedSec) const;   // DELAY のあいだ 0、FADE IN で 1 へ
+    ModSourceValues voiceSources(SamplerVoice& v) const;     // ボイスのソースを全部（blockModMap がある時だけ呼ぶ）
+    static float lfoGain(double fadeMs, double delayMs, double elapsedSec);   // DELAY のあいだ 0、FADE IN で 1 へ
+    double modulatedLfoHz(const LfoSpec& lfo, float offset) const;
+    static AdsrSettings modulatedEnvelope(AdsrSettings e, int env, const std::array<float, modTargetCount>& offsets);   // env 0〜3
     const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
     void startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);   // ユニゾンぶん
-    void startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);
+    void startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
+                       float unisonPosition, float startDraw);   // ユニゾンの中の位置（-1〜1）と開始位置のばらつきの乱数
     void applyMix(SamplerVoice& v, const RegionSpec& r, LayerMix mix) const;   // 左右の倍率（全体の VOL・PAN ＋リージョンの VOL・PAN）
     void sequenceNoteOn(int note, float velocity, const MaterialPtr& material);
 

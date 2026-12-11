@@ -161,16 +161,16 @@ void Engine::modulateVoices(int samples)
     {
         if (!v.isActive())
             continue;
-        modulateVoice(v);
+        modulateVoice(v);   // ENV 2〜4 の設定と LFO の速さ・FADE IN・DELAY（変調したもの）もここで決まる
         // 求めたあとで、このボイスの LFO と時間を区切りのぶん進める（DELAY のあいだは進めない）
         auto& state = v.modState();
         for (size_t i = 0; i < map.lfos.size(); ++i)
-            if (state.elapsedSec * 1000.0 >= map.lfos[i].delayMs)
-                state.lfoPhase[i] += map.lfos[i].frequency(tempo) * seconds;
+            if (state.elapsedSec * 1000.0 >= state.lfoDelayMs[i])
+                state.lfoPhase[i] += state.lfoHz[i] * seconds;
         state.elapsedSec += seconds;
-        v.setModEnvelopes(map.envs);
         v.advanceModEnvelopes(samples);
     }
+    // Sync の LFO は全ボイスで 1 つ。速さは変調しない（つまみの値）
     for (size_t i = 0; i < map.lfos.size(); ++i)
     {
         syncPhase[i] += map.lfos[i].frequency(tempo) * seconds;
@@ -178,14 +178,73 @@ void Engine::modulateVoices(int samples)
     }
 }
 
-float Engine::lfoGain(const LfoSpec& lfo, double elapsedSec) const
+float Engine::lfoGain(double fadeMs, double delayMs, double elapsedSec)
 {
-    const double ms = elapsedSec * 1000.0 - lfo.delayMs;
+    const double ms = elapsedSec * 1000.0 - delayMs;
     if (ms < 0.0)
         return 0.0f;
-    if (lfo.fadeMs <= 0.0f)
+    if (fadeMs <= 0.0)
         return 1.0f;
-    return (float) juce::jmin(1.0, ms / lfo.fadeMs);
+    return (float) juce::jmin(1.0, ms / fadeMs);
+}
+
+// LFO の速さを変調する。Hz ならつまみの範囲で、拍に合わせるときは長さの番号（0〜8）の割合で動かす
+double Engine::modulatedLfoHz(const LfoSpec& lfo, float offset) const
+{
+    if (offset == 0.0f)
+        return lfo.frequency(tempo);
+    LfoSpec moved = lfo;
+    if (lfo.timing == LfoSpec::hz)
+        moved.rateHz = modulatedValue(lfoTarget(0, 0), lfo.rateHz, offset);
+    else
+        moved.division = juce::roundToInt(juce::jlimit(0.0f, 1.0f, (float) lfo.division / 8.0f + offset) * 8.0f);
+    return moved.frequency(tempo);
+}
+
+AdsrSettings Engine::modulatedEnvelope(AdsrSettings e, int env, const std::array<float, modTargetCount>& offsets)
+{
+    const auto off = [&](int stage) { return offsets[(size_t) envTarget(env, stage)]; };
+    e.attackSec = modulatedValue(envTarget(env, 0), e.attackSec * 1000.0f, off(0)) / 1000.0f;
+    e.decaySec = modulatedValue(envTarget(env, 1), e.decaySec * 1000.0f, off(1)) / 1000.0f;
+    e.sustainLevel = modulatedValue(envTarget(env, 2), e.sustainLevel, off(2));
+    e.releaseSec = modulatedValue(envTarget(env, 3), e.releaseSec * 1000.0f, off(3)) / 1000.0f;
+    return e;
+}
+
+ModSourceValues Engine::voiceSources(SamplerVoice& v) const
+{
+    ModSourceValues values;
+    fillGlobalSources(values);
+    const auto& state = v.modState();
+    values.set(ModSource::env1, v.ampLevel());
+    for (int i = 0; i < 3; ++i)
+        values.set((ModSource) ((int) ModSource::env1 + 1 + i), v.modEnvLevel(i));
+    values.set(ModSource::velocity, v.noteVelocity());
+    values.set(ModSource::note, juce::jlimit(0.0f, 1.0f, (float) v.note() / 127.0f));
+    values.set(ModSource::random, state.random);
+    for (size_t i = 0; i < blockModMap->lfos.size(); ++i)
+    {
+        const auto& lfo = blockModMap->lfos[i];
+        const auto source = (ModSource) ((int) ModSource::lfo1 + (int) i);
+        const float gain = lfoGain(state.lfoFadeMs[i], state.lfoDelayMs[i], state.elapsedSec);
+        const float y = lfo.mode == LfoSpec::sync ? values.uni[(size_t) source]
+                                                  : lfo.valueAt(state.lfoPhase[i], lfo.mode == LfoSpec::envelope);
+        values.setScaled(source, y, gain);
+    }
+    // 解析のソース（D-044）：今読んでいる所の音量（−60〜0 dB を 0〜1）、有声か、代表ピッチからのずれ（±1 半音を 0〜1）
+    if (const auto* a = v.matchingAnalysis(); a != nullptr && a->frameCount() > 0)
+    {
+        const int frame = a->frameAt((int) v.playPosition());
+        values.set(ModSource::loudness, juce::jlimit(0.0f, 1.0f, (a->loudnessDb[(size_t) frame] + 60.0f) / 60.0f));
+        const float hz = a->f0[(size_t) frame];
+        values.set(ModSource::voiced, hz > 0.0f ? 1.0f : 0.0f);
+        const float centre = v.region().pitchHz;
+        const float drift = hz > 0.0f && centre > 0.0f ? 12.0f * std::log2(hz / centre) : 0.0f;
+        values.set(ModSource::pitchDrift, juce::jlimit(0.0f, 1.0f, 0.5f + 0.5f * drift));
+    }
+    else
+        values.set(ModSource::pitchDrift, 0.5f);
+    return values;
 }
 
 void Engine::fillGlobalSources(ModSourceValues& values) const
@@ -206,53 +265,38 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
 {
     std::array<float, modTargetCount> offsets {};
     if (blockModMap != nullptr && !blockModMap->links.empty())
-    {
-        ModSourceValues values;
-        fillGlobalSources(values);
-        const auto& state = v.modState();
-        values.set(ModSource::env1, v.ampLevel());
-        for (int i = 0; i < 3; ++i)
-            values.set((ModSource) ((int) ModSource::env1 + 1 + i), v.modEnvLevel(i));
-        values.set(ModSource::velocity, v.noteVelocity());
-        values.set(ModSource::note, juce::jlimit(0.0f, 1.0f, (float) v.note() / 127.0f));
-        values.set(ModSource::random, state.random);
-        for (size_t i = 0; i < blockModMap->lfos.size(); ++i)
-        {
-            const auto& lfo = blockModMap->lfos[i];
-            const auto source = (ModSource) ((int) ModSource::lfo1 + (int) i);
-            const float gain = lfoGain(lfo, state.elapsedSec);
-            const float y = lfo.mode == LfoSpec::sync ? values.uni[(size_t) source]
-                                                      : lfo.valueAt(state.lfoPhase[i], lfo.mode == LfoSpec::envelope);
-            values.setScaled(source, y, gain);
-        }
-        // 解析のソース（D-044）：今読んでいる所の音量（−60〜0 dB を 0〜1）、有声か、代表ピッチからのずれ（±1 半音を 0〜1）
-        if (const auto* a = v.matchingAnalysis(); a != nullptr && a->frameCount() > 0)
-        {
-            const int sample = (int) v.playPosition();
-            const int frame = a->frameAt(sample);
-            values.set(ModSource::loudness, juce::jlimit(0.0f, 1.0f, (a->loudnessDb[(size_t) frame] + 60.0f) / 60.0f));
-            const float hz = a->f0[(size_t) frame];
-            values.set(ModSource::voiced, hz > 0.0f ? 1.0f : 0.0f);
-            const float centre = v.region().pitchHz;
-            const float drift = hz > 0.0f && centre > 0.0f ? 12.0f * std::log2(hz / centre) : 0.0f;
-            values.set(ModSource::pitchDrift, juce::jlimit(0.0f, 1.0f, 0.5f + 0.5f * drift));
-        }
-        else
-            values.set(ModSource::pitchDrift, 0.5f);
-        offsets = modOffsets(*blockModMap, values);
-    }
+        offsets = modOffsets(*blockModMap, voiceSources(v));
     const auto at = [&offsets](ModTarget t) { return offsets[(size_t) t]; };
+    const auto& map = blockModMap != nullptr ? *blockModMap : emptyModMap;
+    auto& state = v.modState();
 
-    // 高さ（FIN・CRS）
+    // 高さ（FIN・CRS、ユニゾンの DET：位置 × ±50 セント）
     PitchSettings p = pitch;
     p.fineCents = modulatedValue(ModTarget::fin, pitch.fineCents, at(ModTarget::fin));
     p.coarseSemitones = modulatedValue(ModTarget::crs, pitch.coarseSemitones, at(ModTarget::crs));
-    v.setRatio(playbackRatio(computeSemitoneOffset(p, v.pitchNote(), pitchBend) + v.region().tuneSemitones,
+    const float detune = modulatedValue(ModTarget::detune, unison.detune * 100.0f, at(ModTarget::detune)) / 100.0f;
+    v.setRatio(playbackRatio(computeSemitoneOffset(p, v.pitchNote(), pitchBend) + v.region().tuneSemitones
+                                 + state.unisonPosition * detune * 0.5f,
                              v.materialSampleRate(), hostRate));
-    // 音量・PAN（スライスの VOL・PAN は全体のつまみに足す。04 §3.1）
+    // 音量・PAN（スライスの VOL・PAN は全体のつまみに足す。04 §3.1）、ユニゾンの SPREAD：位置 × 左右いっぱい
+    const float spread = modulatedValue(ModTarget::spread, unison.spread * 100.0f, at(ModTarget::spread)) / 100.0f;
     LayerMix mix { modulatedValue(ModTarget::vol, layerMix.volumeDb, at(ModTarget::vol)),
-                   modulatedValue(ModTarget::pan, layerMix.pan, at(ModTarget::pan)) };
+                   modulatedValue(ModTarget::pan, layerMix.pan, at(ModTarget::pan)) + state.unisonPosition * spread * 100.0f };
     applyMix(v, v.region(), mix);
+    // ENV 1 の時間（鳴らしているセットのもの）と ENV 2〜4
+    v.setEnvelope(modulatedEnvelope(envelopeFor(v.region()), 0, offsets));
+    std::array<AdsrSettings, 3> envs;
+    for (int i = 0; i < 3; ++i)
+        envs[(size_t) i] = modulatedEnvelope(map.envs[(size_t) i], i + 1, offsets);
+    v.setModEnvelopes(envs);
+    // LFO の速さ・FADE IN・DELAY（ボイスごと）
+    for (int i = 0; i < (int) map.lfos.size(); ++i)
+    {
+        const auto& lfo = map.lfos[(size_t) i];
+        state.lfoHz[(size_t) i] = modulatedLfoHz(lfo, at(lfoTarget(i, 0)));
+        state.lfoFadeMs[(size_t) i] = modulatedValue(lfoTarget(i, 1), lfo.fadeMs, at(lfoTarget(i, 1)));
+        state.lfoDelayMs[(size_t) i] = modulatedValue(lfoTarget(i, 2), lfo.delayMs, at(lfoTarget(i, 2)));
+    }
     // 再生のしかた（SPEED・KEEP・SHIFT・FRAME。パラメータは %、ボイスは 0〜1 の倍率）
     PlaybackSettings s = playback;
     s.speed = modulatedValue(ModTarget::speed, playback.speed * 100.0f, at(ModTarget::speed)) / 100.0f;
@@ -260,7 +304,6 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     s.formantShift = modulatedValue(ModTarget::shift, playback.formantShift, at(ModTarget::shift));
     s.frame = modulatedValue(ModTarget::frame, playback.frame * 100.0f, at(ModTarget::frame)) / 100.0f;
     v.setPlayback(s);
-    v.setEnvelope(envelopeFor(v.region()));
     return offsets;
 }
 
@@ -378,32 +421,29 @@ void Engine::sequenceNoteOn(int note, float velocity, const MaterialPtr& materia
         }
 }
 
-// ユニゾン（M3）：ボイスごとのずれは、ボイスに渡すリージョンの写しに入れる（TUNE・PAN・VOL・開始位置）
+// ユニゾン（M3）：音量はリージョンの写しに入れる。ずれ（DET・SPREAD・RAND）はボイスの位置と乱数として持ち、
+// 変調した値を modulateVoice と鳴らし始め（RAND）で掛ける（M5）
 void Engine::startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
 {
     const int count = juce::jlimit(1, 16, unison.voices);
     noteRandom = random.nextFloat();   // ソース RANDOM（ノートごと）
     if (count == 1)
     {
-        startOneVoice(note, velocity, material, region, pitchNote);
+        startOneVoice(note, velocity, material, region, pitchNote, 0.0f, 0.0f);
         return;
     }
     const float gainDb = -10.0f * std::log10((float) count);   // 1/√count
-    const auto maxOffset = (juce::int64) (0.05 * (material != nullptr ? material->sampleRate : hostRate));
     for (int k = 0; k < count; ++k)
     {
         const float position = 2.0f * (float) k / (float) (count - 1) - 1.0f;   // −1〜1
         RegionSpec r = region;
-        r.tuneSemitones += position * unison.detune * 0.5f;   // ±50 セント
-        r.pan = juce::jlimit(-100.0f, 100.0f, r.pan + position * unison.spread * 100.0f);
         r.volumeDb += gainDb;
-        r.playStart = juce::jmax(r.start, r.playStart)
-                      + (juce::int64) (random.nextFloat() * unison.randomStart * (float) maxOffset);
-        startOneVoice(note, velocity, material, r, pitchNote);
+        startOneVoice(note, velocity, material, r, pitchNote, position, random.nextFloat());
     }
 }
 
-void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
+void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
+                           float unisonPosition, float startDraw)
 {
     SamplerVoice* target = nullptr;
     if (activeVoiceCount() < maxVoices)
@@ -432,13 +472,32 @@ void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const
     target->setStretch(blockMap);   // 古い並びもプロセッサが預かる
     target->noteOn(note, velocity, std::move(material), ratio, envelopeFor(region), nextOrder++, region, pitchNote);
     // モジュレーション（M5）：LFO は最初から、時間は 0 から。乱数はノートごと（ユニゾンのボイスで同じ）
+    const auto& map = blockModMap != nullptr ? *blockModMap : emptyModMap;
     auto& state = target->modState();
     state = {};
     state.random = noteRandom;
-    target->startModEnvelopes((blockModMap != nullptr ? *blockModMap : emptyModMap).envs);
+    state.unisonPosition = unisonPosition;
+    state.startDraw = startDraw;
+    for (size_t i = 0; i < map.lfos.size(); ++i)   // 最初の区切りまではつまみの値（modulateVoice が変調した値に替える）
+    {
+        state.lfoHz[i] = map.lfos[i].frequency(tempo);
+        state.lfoFadeMs[i] = map.lfos[i].fadeMs;
+        state.lfoDelayMs[i] = map.lfos[i].delayMs;
+    }
+    target->startModEnvelopes(map.envs);
     // 鳴らし始めの値から変調を当てはめ、左右の倍率はなめらかにせずにそろえる
-    modulateVoice(*target);
+    const auto offsets = modulateVoice(*target);
     target->snapGain();
+    // 鳴らし始めの位置：開始位置のばらつき（RAND。最大 50 ms 後ろへ）と、再合成の SCAN（リージョンの中の割合。0 なら開始位置）
+    const auto at = [&offsets](ModTarget t) { return offsets[(size_t) t]; };
+    const float rand = modulatedValue(ModTarget::rand, unison.randomStart * 100.0f, at(ModTarget::rand)) / 100.0f;
+    const float scan = modulatedValue(ModTarget::scan, playback.scan * 100.0f, at(ModTarget::scan)) / 100.0f;
+    const double from = target->regionStartPosition(), to = target->regionEndPosition();
+    double startAt = juce::jmax(from, (double) region.playStart) + startDraw * rand * 0.05 * target->materialSampleRate();
+    if (playback.method == PlaybackMethod::resynth && scan > 0.0f)
+        startAt = from + scan * (to - from);
+    if (startDraw > 0.0f || at(ModTarget::scan) != 0.0f)
+        target->moveStart(startAt);
 }
 
 void Engine::noteOff(int note)

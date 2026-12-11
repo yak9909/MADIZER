@@ -16,9 +16,27 @@ const juce::StringArray& noteSourceNames()
 const juce::StringArray& targetIds()
 {
     // ModTarget の順
-    static const juce::StringArray ids { "layer1.fin", "layer1.crs", "layer1.vol", "layer1.pan", "layer1.keep",
-                                         "layer1.shift", "layer1.speed", "layer1.frame", "master.volume" };
+    static const juce::StringArray ids = [] {
+        juce::StringArray out { "layer1.fin", "layer1.crs", "layer1.vol", "layer1.pan", "layer1.keep", "layer1.shift",
+                                "layer1.speed", "layer1.frame", "master.volume", "layer1.scan", "layer1.detune",
+                                "layer1.spread", "layer1.rand" };
+        for (int e = 1; e <= 4; ++e)
+            for (auto* stage : { "attack", "decay", "sustain", "release" })
+                out.add("env" + juce::String(e) + "." + stage);
+        for (int l = 1; l <= 6; ++l)
+            for (auto* knob : { "rate", "fade", "delay" })
+                out.add("lfo" + juce::String(l) + "." + knob);
+        jassert(out.size() == modTargetCount);
+        return out;
+    }();
     return ids;
+}
+
+juce::NormalisableRange<float> skewedAround(float start, float end, float centre)
+{
+    juce::NormalisableRange<float> r(start, end);
+    r.setSkewForCentre(centre);
+    return r;
 }
 
 // サイン（画面の LfoShape::preset(sine) と同じく、上から始まらず真ん中から上へ）
@@ -74,8 +92,19 @@ juce::NormalisableRange<float> modTargetRange(ModTarget t)
         case ModTarget::speed:  return { 0.0f, 400.0f };
         case ModTarget::frame:  return { 0.0f, 100.0f };
         case ModTarget::master: return { -60.0f, 6.0f };
-        case ModTarget::count:  break;
+        case ModTarget::scan:
+        case ModTarget::detune:
+        case ModTarget::spread:
+        case ModTarget::rand:   return { 0.0f, 100.0f };
+        default: break;
     }
+    // ENV の時間（ms。画面のつまみと同じく真ん中が 500 ms）とサステイン、LFO の RATE（Hz。真ん中 2 Hz）・FADE IN・DELAY（ms）
+    const int i = (int) t;
+    if (i >= (int) ModTarget::envFirst && i <= (int) ModTarget::envLast)
+        return (i - (int) ModTarget::envFirst) % 4 == 2 ? juce::NormalisableRange<float> { 0.0f, 1.0f }
+                                                         : skewedAround(0.0f, 10000.0f, 500.0f);
+    if (i >= (int) ModTarget::lfoFirst && i <= (int) ModTarget::lfoLast)
+        return (i - (int) ModTarget::lfoFirst) % 3 == 0 ? skewedAround(0.01f, 40.0f, 2.0f) : skewedAround(0.0f, 4000.0f, 500.0f);
     return { 0.0f, 1.0f };
 }
 

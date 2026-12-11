@@ -112,7 +112,12 @@ ENV のセット（D-027）には、4 個の ENV の設定がすべて入る。
 - 解析（D-044）：LOUDNESS は今読んでいる所の音量（−60〜0 dB を 0〜1）、VOICED は有声なら 1、PITCH DRIFT はスライスの代表ピッチからのずれ（±1 半音を 0〜1。両側でつなぐと -1〜1）。
 - ENV 1 は音量の ENV の今の値。
 - グローバルのつなぐ先（MASTER VOL）は、ブロックの頭で、最後に鳴らし始めたボイスの値を使う（D-047）。ボイスがなければ MACRO・演奏情報・Sync の LFO だけ。
-- 今つなげる先：LAYER 1 の FIN・CRS・VOL・PAN・KEEP・SHIFT・SPEED・FRAME と MASTER VOL。まだのもの：ENV 2〜4（ソースとしては 0）、DET・SPREAD・RAND・SCAN、ENV と LFO のつまみ、GLIDE、FX のつまみ、LAYER 2〜4（M6）。
+- ENV 2〜4：ボイスごと。ノートを押すと最初から、ENV 1 がリリースに入ると一緒にリリース。値は ENV の欄で ENV 2〜4 を選んで決める（スライスのセットとは別に 1 つずつ）。
+- 今つなげる先：LAYER 1 の FIN・CRS・VOL・PAN・KEEP・SHIFT・SPEED・FRAME・SCAN・DET・SPREAD・RAND、ENV 1〜4 の ATTACK・DECAY・SUSTAIN・RELEASE（ENV 1 は鳴らしているセットのもの）、LFO 1〜6 の RATE・FADE IN・DELAY、MASTER VOL。
+  - DET・SPREAD はボイスのユニゾンの中の位置（-1〜1）に掛けるので、鳴っている間も動く。RAND と SCAN は鳴らし始めの値で開始位置を決める。
+  - LFO の RATE は、Hz なら 0.01〜40 Hz（真ん中 2 Hz）の割合、拍に合わせるときは長さの番号（0〜8）の割合で動かす。Sync の LFO の速さは動かさない（全ボイスで 1 つのため）。
+  - ソースの持ち物（ENV・LFO のつまみ）を動かす値は、1 つ前の区切り（32 サンプル前）の値で決まる。
+- まだのもの：GLIDE（ポルタメントがまだない）、FX のつまみ（FX の音がまだない）、LAYER 2〜4（M6）。
 - FM・AM の深さなど、速い変化が必要なものは、サンプルごとに更新する（Q-902）。
 
 ### 3.7 DAW からの操作

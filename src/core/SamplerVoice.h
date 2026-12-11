@@ -74,9 +74,16 @@ public:
     struct ModState
     {
         std::array<double, 6> lfoPhase {};
+        std::array<double, 6> lfoHz {}, lfoFadeMs {}, lfoDelayMs {};   // 変調したあとの LFO の速さと FADE IN・DELAY
         double elapsedSec = 0.0;
-        float random = 0.0f;   // ノートごとの乱数（0〜1）
+        float random = 0.0f;       // ノートごとの乱数（0〜1）
+        float unisonPosition = 0.0f;   // ユニゾンの中の位置（-1〜1。1 つなら 0）。DET・SPREAD を掛ける
+        float startDraw = 0.0f;        // 開始位置のばらつきの乱数（0〜1）。RAND を掛ける
     };
+    // 鳴らし始めの位置を動かす（範囲に収める。SCAN・RAND の変調。M5）。ループに入るかも決め直す
+    void moveStart(double newPosition);
+    double regionStartPosition() const { return startPosition; }
+    double regionEndPosition() const { return endPosition; }
     ModState& modState() { return mod; }
     float ampLevel() const { return adsr.level(); }   // ENV 1 の今の値（ソース ENV 1）
     // ENV 2〜4（ソース）。鳴らし始めに最初から、ENV 1 がリリースに入るとリリース
@@ -144,7 +151,7 @@ private:
     juce::SmoothedValue<float> gainLeft { 1.0f }, gainRight { 1.0f };
     double hostRate = 44100.0;
     double position = 0.0, ratio = 1.0;
-    double endPosition = 0.0, loopStart = 0.0, loopEnd = 0.0;   // 素材の長さに収めたもの
+    double startPosition = 0.0, endPosition = 0.0, loopStart = 0.0, loopEnd = 0.0;   // 素材の長さに収めたもの
     int direction = 1;            // 往復のループで戻っている間は -1
     bool looping = false;         // ループしている（抜けたら false）
     bool released = false;        // ノートを離した

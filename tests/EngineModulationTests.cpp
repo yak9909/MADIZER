@@ -117,6 +117,49 @@ TEST_CASE("ENV 2 starts with the note and falls to its sustain", "[core][modulat
     REQUIRE(test::estimateFrequency(later, sr) == Approx(440.0).margin(2.0));
 }
 
+TEST_CASE("a macro on the ENV 1 attack slows the start of the note", "[core][modulation]")
+{
+    Engine fast, slow;
+    prepare(fast);
+    prepare(slow);
+    setLinks(slow, { { ModSource::macro1, envTarget(0, 0), 1.0f, false } });   // ATTACK を 10 秒へ
+    slow.setMacros({ 1.0f });
+    auto a = render(fast, 4800, noteOnAt0());
+    auto b = render(slow, 4800, noteOnAt0());
+    REQUIRE(b.getMagnitude(0, 2400, 2400) < 0.1f * a.getMagnitude(0, 2400, 2400));
+}
+
+TEST_CASE("SPREAD can be modulated while unison voices sound", "[core][modulation]")
+{
+    // 2 つのボイス（同じ位相）。SPREAD 0 なら左右とも 2 つ分、100% なら左は 1 つだけ（端まで振ると √2 倍）
+    Engine centred, spreadOut;
+    for (auto* e : { &centred, &spreadOut })
+    {
+        prepare(*e);
+        e->setUnison({ 2, 0.0f, 0.0f, 0.0f });
+    }
+    setLinks(spreadOut, { { ModSource::macro1, ModTarget::spread, 1.0f, false } });
+    render(spreadOut, 512, noteOnAt0());
+    render(centred, 512, noteOnAt0());
+    spreadOut.setMacros({ 1.0f });
+    render(spreadOut, 2400);   // なめらかに変わり終えるまで
+    render(centred, 2400);
+    auto a = render(centred, 4800);
+    auto b = render(spreadOut, 4800);
+    REQUIRE(b.getMagnitude(0, 0, 4800) / a.getMagnitude(0, 0, 4800) == Approx(std::sqrt(0.5)).margin(0.02));
+}
+
+TEST_CASE("an LFO rate can be modulated, in Hz and in beats", "[core][modulation]")
+{
+    LfoSpec hzLfo;   // 2 Hz
+    const auto range = modTargetRange(lfoTarget(0, 0));
+    REQUIRE(range.convertFrom0to1(range.convertTo0to1(2.0f) + 0.0f) == Approx(2.0f));
+    REQUIRE(modulatedValue(lfoTarget(0, 0), hzLfo.rateHz, 1.0f) == Approx(40.0f));
+    // ENV の時間は真ん中が 500 ms
+    REQUIRE(modTargetRange(envTarget(1, 0)).convertFrom0to1(0.5f) == Approx(500.0f).margin(0.5f));
+    REQUIRE(modTargetRange(envTarget(1, 2)).end == 1.0f);   // サステインは 0〜1
+}
+
 TEST_CASE("an envelope-mode LFO stops at the end of its shape", "[core][modulation]")
 {
     LfoSpec l;
@@ -200,11 +243,9 @@ TEST_CASE("every source and target of the MOD page is known to the engine or lis
 {
     for (const auto& name : gui::modcatalog::allSources())
         REQUIRE(modSourceFromName(name).has_value());
-    // まだエンジンで動かさないつなぐ先（M5 の残り・M6・FX）。打ち間違いを拾うため、ここに書いたもの以外は対応が要る
+    // まだエンジンで動かさないつなぐ先（M6 のレイヤー 2〜4、ポルタメントがまだない GLIDE）。打ち間違いを拾うため、ここに書いたもの以外は対応が要る
     const auto pending = [](const juce::String& id) {
-        return id.startsWith("layer2.") || id.startsWith("layer3.") || id.startsWith("layer4.") || id.startsWith("env")
-               || id.startsWith("lfo") || id == "glide"
-               || juce::StringArray { "layer1.scan", "layer1.detune", "layer1.spread", "layer1.rand" }.contains(id);
+        return id.startsWith("layer2.") || id.startsWith("layer3.") || id.startsWith("layer4.") || id == "glide";
     };
     int known = 0;
     for (const auto& group : gui::modcatalog::targetGroups())
@@ -226,10 +267,13 @@ TEST_CASE("modulation ranges are the parameter ranges", "[core][modulation]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
     MadizerAudioProcessor p;
-    const std::array<std::pair<ModTarget, const char*>, modTargetCount> ids { {
+    const std::vector<std::pair<ModTarget, const char*>> ids {
         { ModTarget::fin, params::fin }, { ModTarget::crs, params::crs }, { ModTarget::vol, params::vol },
         { ModTarget::pan, params::pan }, { ModTarget::keep, params::formantKeep }, { ModTarget::shift, params::formantShift },
-        { ModTarget::speed, params::speed }, { ModTarget::frame, params::frame }, { ModTarget::master, params::master } } };
+        { ModTarget::speed, params::speed }, { ModTarget::frame, params::frame }, { ModTarget::master, params::master },
+        { ModTarget::scan, params::scan }, { ModTarget::detune, params::detune }, { ModTarget::spread, params::spread },
+        { ModTarget::rand, params::randomStart }, { envTarget(0, 0), params::attack }, { envTarget(0, 1), params::decay },
+        { envTarget(0, 2), params::sustain }, { envTarget(0, 3), params::release } };
     for (auto [target, id] : ids)
     {
         INFO(id);

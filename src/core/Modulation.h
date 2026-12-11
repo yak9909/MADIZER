@@ -26,13 +26,19 @@ enum class ModSource : int
 };
 
 // つなぐ先。名前（"layer1.fin" など）は modcatalog::targetGroups と同じ。
-// レイヤー 2〜4（M6）、GLIDE（ポルタメントがまだない）、FX のつまみ（FX の音がまだない）は対応がなく、無視する
+// レイヤー 2〜4（M6）、GLIDE（ポルタメントがまだない）、FX のつまみ（FX の音がまだない）は対応がなく、無視する。
+// ENV n の時間は envFirst + (n − 1) × 4 + (ATTACK・DECAY・SUSTAIN・RELEASE)、LFO n は lfoFirst + (n − 1) × 3 + (RATE・FADE・DELAY)
 enum class ModTarget : int
 {
     fin = 0, crs, vol, pan, keep, shift, speed, frame,
     master,
+    scan, detune, spread, rand,
+    envFirst, envLast = envFirst + 15,
+    lfoFirst, lfoLast = lfoFirst + 17,
     count
 };
+inline ModTarget envTarget(int env, int stage) { return (ModTarget) ((int) ModTarget::envFirst + env * 4 + stage); }   // env 0〜3、stage 0〜3
+inline ModTarget lfoTarget(int lfo, int knob) { return (ModTarget) ((int) ModTarget::lfoFirst + lfo * 3 + knob); }     // lfo 0〜5、knob 0〜2
 
 inline constexpr int modSourceCount = (int) ModSource::count;
 inline constexpr int modTargetCount = (int) ModTarget::count;

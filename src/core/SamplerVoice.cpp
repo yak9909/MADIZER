@@ -27,6 +27,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     const auto end = region.end > start ? juce::jmin(n, region.end) : n;
     position = (double) juce::jlimit(start, juce::jmax(start, end - 1), juce::jmax(region.playStart, start));
     endPosition = (double) end;
+    startPosition = (double) start;
     loopStart = (double) juce::jlimit(start, end, region.loopStart);
     loopEnd = (double) juce::jlimit(start, end, region.loopEnd);
     // 開始位置がループより後ろなら、ループには入らない
@@ -46,6 +47,14 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     gainLeft.setCurrentAndTargetValue(gainLeft.getTargetValue());
     gainRight.setCurrentAndTargetValue(gainRight.getTargetValue());
     active = material != nullptr && end > start;
+}
+
+void SamplerVoice::moveStart(double newPosition)
+{
+    if (! active)
+        return;
+    position = juce::jlimit(startPosition, juce::jmax(startPosition, endPosition - 1.0), newPosition);
+    looping = spec.loop != RegionSpec::Loop::off && loopEnd - loopStart >= 2.0 && position < loopEnd;
 }
 
 void SamplerVoice::setEnvelope(const AdsrSettings& env)
