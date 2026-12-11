@@ -321,7 +321,7 @@ void MainPage::refreshSelection()
 void MainPage::showMaterial(std::vector<float> peaks, const juce::String& name)
 {
     model.peaks = peaks.empty() ? SampleModel::demoPeaks() : std::move(peaks);
-    model.sourceName = name.isEmpty() ? juce::String("voice_line.wav") : name;
+    model.sourceName = name;
     waveform.refresh();
 }
 

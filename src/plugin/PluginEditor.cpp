@@ -100,8 +100,16 @@ void MadizerAudioProcessorEditor::restoreSnapshot()
 
 void MadizerAudioProcessorEditor::showMaterial()
 {
+    // 文字は英語（D-059）。素材がないときは見本の波形のまま、読み込み方を出す
     const auto file = owner.getMaterialFile();
-    mainPage.showMaterial(owner.getMaterialPeaks(900), file == juce::File() ? juce::String() : file.getFileName());
+    juce::String name;
+    if (owner.isMaterialLoaded())
+        name = file.getFileName();
+    else if (file != juce::File())
+        name = "MISSING: " + file.getFileName();
+    else
+        name = "NO FILE - CLICK TO LOAD";
+    mainPage.showMaterial(owner.getMaterialPeaks(900), name);
     prePage.repaint();
 }
 

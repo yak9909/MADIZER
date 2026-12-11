@@ -93,7 +93,11 @@ bool MadizerAudioProcessor::loadMaterialFile(const juce::File& file)
         materialId = pool.add(file.getFileName(), file, loaded->sampleRate, std::move(loaded->audio));
     else
         pool.replace(materialId, file, loaded->sampleRate, std::move(loaded->audio));
-    materialFile = file;
+    {
+        const juce::ScopedLock lock(snapshotLock);
+        materialFile = file;
+    }
+    materialLoaded = true;
     engine.setMaterial(pool.get(materialId));
     pool.collectGarbage();
     if (onMaterialChanged)
@@ -104,7 +108,7 @@ bool MadizerAudioProcessor::loadMaterialFile(const juce::File& file)
 std::vector<float> MadizerAudioProcessor::getMaterialPeaks(int bins) const
 {
     const auto material = pool.get(materialId);
-    if (material == nullptr || bins <= 0)
+    if (!materialLoaded || material == nullptr || bins <= 0)
         return {};
     const auto& audio = material->audio;
     const int total = audio.getNumSamples();
@@ -119,6 +123,12 @@ std::vector<float> MadizerAudioProcessor::getMaterialPeaks(int bins) const
         peaks[(size_t) b] = juce::jlimit(0.0f, 1.0f, m);
     }
     return peaks;
+}
+
+juce::File MadizerAudioProcessor::getMaterialFile() const
+{
+    const juce::ScopedLock lock(snapshotLock);
+    return materialFile;
 }
 
 // ---- 画面からの演奏 ----
@@ -149,9 +159,9 @@ void MadizerAudioProcessor::setEditorSnapshot(const juce::var& snapshot)
 void MadizerAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto tree = state.copyState();
-    tree.setProperty("materialPath", materialFile.getFullPathName(), nullptr);
     {
         const juce::ScopedLock lock(snapshotLock);
+        tree.setProperty("materialPath", materialFile.getFullPathName(), nullptr);
         tree.setProperty("editorState", snapshotJson, nullptr);
     }
     if (auto xml = tree.createXml())
@@ -176,9 +186,19 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
 
     // 素材の読み込みと画面への通知はメッセージスレッドで行う
     auto finish = [this, path] {
-        const juce::File file(path);
-        if (path.isNotEmpty() && file.existsAsFile())
-            loadMaterialFile(file);
+        const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
+        if (file == juce::File() || !loadMaterialFile(file))
+        {
+            // ファイルがない・読めない：前の素材は鳴らさず、場所だけは持ち続ける（保存し直しても消えない）
+            {
+                const juce::ScopedLock lock(snapshotLock);
+                materialFile = file;
+            }
+            materialLoaded = false;
+            engine.setMaterial(nullptr);
+            if (onMaterialChanged)
+                onMaterialChanged();
+        }
         if (onSnapshotRestored)
             onSnapshotRestored();
     };

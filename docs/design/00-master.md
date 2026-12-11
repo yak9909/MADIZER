@@ -229,6 +229,7 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 | D-078 | MOD ページは、左に SOURCES（ソースの札。ドラッグでつまみか MATRIX につなぐ）、右の上に MATRIX（接続の一覧と編集）、右の下に LFO の大きな表示（MAIN の LFO と同じ形を編集）を置く。MATRIX にソースを落とすか + ADD を押すと、つなぐ先をメニューで選ぶ。理由：2026-12-10 のユーザーの要望「次のタブの作成に取り掛かって」。Serum・Vital の Matrix のページ（research/gui-layouts.md）と同じく、接続を一覧で見て直す場所にする。MOD ページではつまみが見えないので、落とし先を MATRIX にした | 09, 10 |
 | D-079 | FX ページは、左に VOICE FX、右に MASTER FX のチェーン、中央に FX の設定を全部並べる欄を置く。チェーンと設定の欄は PRE と同じ部品（並べ替え・オンオフ・+ ADD）。FX のつまみはモジュレーションでつなげ、FX を消すとつなぎも外す。見本の FX は EQ・Filter・Saturation・Compressor・Chorus・Phaser・Flanger・Delay・Reverb（つまみは 4 つまで）。理由：2026-12-10 のユーザーの要望「FX まで進めて」。10 の元の予定（左にボイス、右にマスター、中央に設定）と、PRE で選ばれた「設定を全部並べる」形（2026-12-08） | 08, 10 |
 | D-080 | 音に効くパラメータはプロセッサの APVTS に置き、DAW の自動化と保存はそこから行う。画面の部品のうち音に効くものは APVTS につなぎ、APVTS の値を正とする（画面を開いたときは写しより APVTS を優先。A/B の切り替えだけは部品の値でパラメータを書き換える）。まだ音に効かない見本の中身（スライス、PRE のチェーン、MATRIX など）は、プロセッサが JSON の写し（A/B の 2 つの組を含む）として持ち、プロジェクトに保存する。`getStateInformation` は画面に触らない。理由：2026-12-11 のユーザーの要望「実際に VST として実装に進めて」。見本の画面を作り直さずに、段階ごとに音に効く部品を増やすため。設計書 `superpowers/specs/2026-12-11-phase1-engine-design.md` | 10 |
+| D-081 | 画面は JUCE の部品（`juce::Component` に C++ で直接描く）のまま作る。WebView（HTML・CSS・JS で画面を作る形）には移さない。理由：2026-12-11 のユーザーの判断「WebView は重くて嫌なのでこのままでいく」 | 10 |
 | D-053 | フレームワークは JUCE 8（C++）を AGPLv3 で使う。CLAP は clap-juce-extensions で出す（JUCE が公式に CLAP に対応したら切り替えを検討する）。MADIZER も AGPLv3 で公開する | research/frameworks.md |
 
 ---

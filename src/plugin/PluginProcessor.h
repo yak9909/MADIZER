@@ -40,7 +40,9 @@ public:
 
     // ---- 素材（メッセージスレッドから）----
     bool loadMaterialFile(const juce::File& file);   // 読めなければ false（今の素材はそのまま）
-    juce::File getMaterialFile() const { return materialFile; }
+    // 素材のファイルの場所。保存した場所にファイルが見つからなくても、場所は持ち続ける（保存し直しても消えない）
+    juce::File getMaterialFile() const;
+    bool isMaterialLoaded() const { return materialLoaded; }   // 素材を鳴らせる状態か（見つからないときは false）
     // 素材の波形：bins 個の区間ごとの絶対値の最大（全チャンネル。0〜1 に収める）。素材がなければ空
     std::vector<float> getMaterialPeaks(int bins) const;
     std::function<void()> onMaterialChanged;   // 素材が変わったあと（メッセージスレッドで呼ぶ）
@@ -63,7 +65,8 @@ private:
     juce::AudioProcessorValueTreeState state;
     madizer::MaterialPool pool;
     madizer::MaterialId materialId = 0;
-    juce::File materialFile;
+    juce::File materialFile;       // snapshotLock で守る（getStateInformation はメッセージスレッドの外からも読む）
+    bool materialLoaded = false;   // メッセージスレッドだけで使う
     madizer::Engine engine;
 
     juce::MidiKeyboardState keyboardState;

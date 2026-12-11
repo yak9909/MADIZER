@@ -92,6 +92,35 @@ TEST_CASE("missing material file on restore leaves the processor silent", "[proc
     REQUIRE(q.getMaterialPeaks(10).empty());
 }
 
+TEST_CASE("restoring a state whose file is missing silences the old material and keeps the path", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto kept = sineWav(440.0);
+    auto moved = sineWav(220.0);
+    juce::MemoryBlock saved;
+    {
+        MadizerAudioProcessor p;
+        REQUIRE(p.loadMaterialFile(moved));
+        p.getStateInformation(saved);
+    }
+    moved.deleteFile();   // 素材のフォルダを動かした
+
+    MadizerAudioProcessor q;
+    REQUIRE(q.loadMaterialFile(kept));   // 前の素材が鳴っている
+    q.setStateInformation(saved.getData(), (int) saved.getSize());
+    REQUIRE_FALSE(q.isMaterialLoaded());
+    REQUIRE(q.getMaterialFile() == moved);
+    q.prepareToPlay(48000.0, 512);
+    REQUIRE(process(q, 512, noteOn()).getMagnitude(0, 0, 512) == 0.0f);
+
+    juce::MemoryBlock resaved;   // 保存し直しても場所は消えない
+    q.getStateInformation(resaved);
+    MadizerAudioProcessor r;
+    r.setStateInformation(resaved.getData(), (int) resaved.getSize());
+    REQUIRE(r.getMaterialFile() == moved);
+    kept.deleteFile();
+}
+
 TEST_CASE("parameter layout matches the plan", "[processor]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
