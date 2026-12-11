@@ -431,3 +431,61 @@ TEST_CASE("the editor starts empty: no material, not sliced, one layer, no steps
     REQUIRE(editor.getPrePage().allChains().size() == 2);   // SOURCE と、スライス 1 つ
     REQUIRE(editor.getPrePage().allChains()[1]->size() == 0);
 }
+
+#include "NativePump.h"   // JUCE のあとに（JUCE_WINDOWS を使う）
+
+#if JUCE_WINDOWS
+TEST_CASE("without the demo content, SLICE BY follows the model through reopening, A/B and loading (M7)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const juce::ScopedValueSetter<bool> noDemo(madizer::gui::demo::enabled(), false);
+    MadizerAudioProcessor processor;
+    const auto methodBox = [](MadizerAudioProcessorEditor& e) {
+        juce::ComboBox* found = nullptr;
+        std::function<void(juce::Component&)> walk = [&](juce::Component& c) {
+            if (c.getComponentID() == "slice-method")
+                found = dynamic_cast<juce::ComboBox*>(&c);
+            for (auto* child : c.getChildren())
+                walk(*child);
+        };
+        walk(e);
+        REQUIRE(found != nullptr);
+        return found;
+    };
+    {
+        MadizerAudioProcessorEditor editor(processor);
+        REQUIRE(methodBox(editor)->getSelectedItemIndex() == madizer::gui::SampleModel::none);
+        REQUIRE(editor.getMainPage().getModel().getMethod() == madizer::gui::SampleModel::none);
+    }
+    MadizerAudioProcessorEditor editor(processor);   // 写しを通して開き直す
+    auto& model = editor.getMainPage().getModel();
+    REQUIRE(model.isWhole());
+    REQUIRE(methodBox(editor)->getSelectedItemIndex() == madizer::gui::SampleModel::none);
+    editor.switchAb(1);
+    editor.switchAb(0);
+    REQUIRE(model.isWhole());
+    REQUIRE(methodBox(editor)->getSelectedItemIndex() == madizer::gui::SampleModel::none);
+
+    // 平らな波形のまま描いても落ちない
+    editor.setSize(editor.getWidth(), editor.getHeight());
+    REQUIRE(editor.createComponentSnapshot(editor.getLocalBounds()).isValid());
+
+    // 画面から読む → 切り取り窓をそのまま閉じる → 解析が届くと今の分け方（None）で分け直す：全体で 1 つのまま
+    auto file = madizer::test::writeTempWav(madizer::test::sine(220.0, 48000.0, 48000), 48000.0);
+    editor.getMainPage().getWaveform().onFileChosen(file);
+    editor.getCropWindow().onCancel();
+    for (int k = 0; k < 20 && ! processor.isAnalysisQueueIdle(); ++k)
+    {
+        REQUIRE(processor.getAnalysisWorker().waitUntilIdle(60000));
+        madizer::test::pumpMessages();
+    }
+    REQUIRE(processor.getAnalysis() != nullptr);
+    REQUIRE(model.getMethod() == methodBox(editor)->getSelectedItemIndex());
+    REQUIRE(model.isWhole());
+    // SLICE BY を Transient にすると解析から分かれる
+    methodBox(editor)->setSelectedItemIndex(madizer::gui::SampleModel::transient, juce::sendNotificationSync);
+    REQUIRE(model.getMethod() == madizer::gui::SampleModel::transient);
+    REQUIRE(editor.createComponentSnapshot(editor.getLocalBounds()).isValid());
+    file.deleteFile();
+}
+#endif
