@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AnalysisWorker.h"
 #include "core/Engine.h"
 #include "core/MaterialPool.h"
 
@@ -51,6 +52,11 @@ public:
     juce::int64 snapToZeroCrossing(juce::int64 pos) const;   // 元の音声で ±5 ms の中の、0 をまたぐ一番近い位置
     juce::Range<juce::int64> trimSilence(juce::Range<juce::int64> range) const;   // 両端の無音（−50 dB）を詰める
     void requestAnalysis();   // 今の素材の解析を頼む
+    // 今の素材（と範囲）の解析。まだ来ていなければ nullptr。先に YIN の結果が来て、あとで Harvest の結果に入れ替わる
+    madizer::AnalysisPtr getAnalysis() const;
+    bool isAnalysing() const { return analysing; }   // 頼んだ解析（Harvest まで）が終わっていない
+    std::function<void()> onAnalysisChanged;          // 解析が入れ替わったあと（メッセージスレッドで呼ぶ）
+    madizer::AnalysisWorker& getAnalysisWorker() { return analysisWorker; }   // テスト用
     // 素材のファイルの場所。保存した場所にファイルが見つからなくても、場所は持ち続ける（保存し直しても消えない）
     juce::File getMaterialFile() const;
     bool isMaterialLoaded() const { return materialLoaded; }   // 素材を鳴らせる状態か（見つからないときは false）
@@ -74,6 +80,7 @@ private:
     void applyParameters();
     // プールの今の素材を、エンジンと保存する場所に入れ、画面に知らせる
     void materialInstalled(bool analyseNow);
+    void analysisArrived(madizer::MaterialId id, int version, madizer::AnalysisPtr analysis, bool isFinal);
 
     juce::AudioProcessorValueTreeState state;
     madizer::MaterialPool pool;
@@ -96,6 +103,13 @@ private:
         std::atomic<float>*oct, *sem, *fin, *crs, *vol, *pan, *attack, *decay, *sustain, *release, *attackCurve, *decayCurve,
             *releaseCurve, *bendUp, *bendDown, *master, *voices;
     } raw {};
+
+    // 解析（メッセージスレッドだけで読み書きする）
+    madizer::AnalysisPtr currentAnalysis;
+    int currentAnalysisVersion = 0;
+    bool analysing = false;
+    // 最後に置く：最初に消える（裏のスレッドを止めてから、ほかのものを消す）
+    madizer::AnalysisWorker analysisWorker;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE(MadizerAudioProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MadizerAudioProcessor)

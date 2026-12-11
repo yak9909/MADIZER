@@ -41,6 +41,7 @@ target_sources(MADIZER PRIVATE
     src/core/Analysis.cpp
     src/core/LoopCandidates.cpp
     src/core/Crop.cpp
+    src/core/AnalysisWorker.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp

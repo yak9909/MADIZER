@@ -8,35 +8,16 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-#if JUCE_WINDOWS
- #ifndef NOMINMAX
-  #define NOMINMAX
- #endif
- #ifndef WIN32_LEAN_AND_MEAN
-  #define WIN32_LEAN_AND_MEAN
- #endif
- #include <windows.h>
+#include "NativePump.h"
 
+#if JUCE_WINDOWS
 namespace
 {
+using madizer::test::pumpMessages;
+
 HWND hwndOf(juce::Component& c)
 {
     return static_cast<HWND>(c.getPeer()->getNativeHandle());
-}
-
-// JUCE の非同期の呼び出し（TextEditor の Enter・Esc、callAsync）は Windows のメッセージで届くので、自分で回す
-void pumpMessages()
-{
-    for (int i = 0; i < 20; ++i)
-    {
-        MSG msg;
-        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&msg);
-            DispatchMessage(&msg);
-        }
-        Sleep(5);
-    }
 }
 
 juce::Label* editableLabel(juce::Component& root)

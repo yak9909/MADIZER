@@ -257,3 +257,67 @@ TEST_CASE("knob parameters reach the engine", "[processor]")
     REQUIRE(madizer::test::estimateFrequency(out, 48000.0, 2000) == Approx(880.0).margin(2.0));
     file.deleteFile();
 }
+
+// ---- 裏のスレッドでの解析（段階 2 Task 4） ----
+#include "NativePump.h"
+
+#if JUCE_WINDOWS
+TEST_CASE("analysis arrives after loading, first quick then refined", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav(220.0);
+    MadizerAudioProcessor p;
+    int changes = 0;
+    p.onAnalysisChanged = [&] { ++changes; };
+    REQUIRE(p.loadMaterialFile(file));
+    REQUIRE(p.isAnalysing());
+    REQUIRE(p.getAnalysis() == nullptr);
+    REQUIRE(p.getAnalysisWorker().waitUntilIdle(60000));
+    madizer::test::pumpMessages();
+    REQUIRE(changes == 2);
+    REQUIRE_FALSE(p.isAnalysing());
+    REQUIRE(p.getAnalysis() != nullptr);
+    REQUIRE(p.getAnalysis()->pitchMethod == madizer::PitchMethod::harvest);
+    REQUIRE(p.getAnalysis()->numSamples == 48000);
+    file.deleteFile();
+}
+
+TEST_CASE("a stale analysis is dropped", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav(220.0);
+    MadizerAudioProcessor p;
+    REQUIRE(p.loadMaterialFile(file));
+    REQUIRE(p.setMaterialCrop(0, 24000));
+    REQUIRE(p.getAnalysisWorker().waitUntilIdle(60000));
+    madizer::test::pumpMessages();
+    REQUIRE(p.getAnalysis() != nullptr);
+    REQUIRE(p.getAnalysis()->numSamples == 24000);
+    REQUIRE_FALSE(p.isAnalysing());
+    file.deleteFile();
+}
+
+TEST_CASE("deleting the processor while analysing does not crash", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav(220.0);
+    {
+        MadizerAudioProcessor p;
+        REQUIRE(p.loadMaterialFile(file));
+    }
+    madizer::test::pumpMessages();   // 消えたプロセッサあての結果が届いても何もしない
+    file.deleteFile();
+}
+
+TEST_CASE("loading without analysing does not start one", "[processor]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav(220.0);
+    MadizerAudioProcessor p;
+    REQUIRE(p.loadMaterialFile(file, false));
+    REQUIRE_FALSE(p.isAnalysing());
+    REQUIRE_FALSE(p.getAnalysisWorker().isBusy());
+    REQUIRE(p.getAnalysis() == nullptr);
+    file.deleteFile();
+}
+#endif

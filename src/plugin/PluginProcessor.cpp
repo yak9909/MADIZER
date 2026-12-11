@@ -117,6 +117,10 @@ void MadizerAudioProcessor::materialInstalled(bool analyseNow)
     }
     engine.setMaterial(material);
     pool.collectGarbage();
+    // 前の素材の解析はもう合わない：捨てて、走っているものも止める
+    currentAnalysis = nullptr;
+    analysing = false;
+    analysisWorker.cancel();
     if (analyseNow)
         requestAnalysis();
     if (onMaterialChanged)
@@ -125,6 +129,40 @@ void MadizerAudioProcessor::materialInstalled(bool analyseNow)
 
 void MadizerAudioProcessor::requestAnalysis()
 {
+    const auto material = pool.get(materialId);
+    if (!materialLoaded || material == nullptr)
+        return;
+    analysing = true;
+    // 結果は裏のスレッドから来る。メッセージスレッドに送り、プロセッサが生きていて素材が同じときだけ使う
+    analysisWorker.request(material, madizer::AnalysisSettings {},
+                           [weak = juce::WeakReference<MadizerAudioProcessor>(this)](
+                               madizer::MaterialId id, int version, madizer::AnalysisPtr analysis, bool isFinal) {
+                               juce::MessageManager::callAsync([weak, id, version, analysis, isFinal] {
+                                   if (auto* self = weak.get())
+                                       self->analysisArrived(id, version, analysis, isFinal);
+                               });
+                           });
+}
+
+void MadizerAudioProcessor::analysisArrived(madizer::MaterialId id, int version, madizer::AnalysisPtr analysis, bool isFinal)
+{
+    const auto material = pool.get(materialId);
+    if (id != materialId || material == nullptr || material->version != version || !materialLoaded)
+        return;   // 古い素材の解析
+    currentAnalysis = std::move(analysis);
+    currentAnalysisVersion = version;
+    if (isFinal)
+        analysing = false;
+    if (onAnalysisChanged)
+        onAnalysisChanged();
+}
+
+madizer::AnalysisPtr MadizerAudioProcessor::getAnalysis() const
+{
+    const auto material = pool.get(materialId);
+    if (!materialLoaded || material == nullptr || material->version != currentAnalysisVersion)
+        return nullptr;
+    return currentAnalysis;
 }
 
 juce::Range<juce::int64> MadizerAudioProcessor::getMaterialCrop() const
@@ -263,6 +301,9 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
             }
             materialLoaded = false;
             engine.setMaterial(nullptr);
+            currentAnalysis = nullptr;
+            analysing = false;
+            analysisWorker.cancel();
             if (onMaterialChanged)
                 onMaterialChanged();
         }
