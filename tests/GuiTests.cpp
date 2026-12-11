@@ -143,6 +143,9 @@ TEST_CASE("A/B restores the slices and their loops")
     const auto a = editor.captureState();
 
     editor.switchAb(1);
+    auto& model = editor.getMainPage().getModel();
+    const auto& region = model.region(model.getSelected());
+    waveform->setSearchRange(region.start, region.end);   // 範囲を引いてから候補を選ぶ（D-067）
     waveform->stepCandidate(+1);
     waveform->stepCandidate(+1);
     const auto b = editor.captureState();
@@ -866,7 +869,8 @@ TEST_CASE("chain rows and strip headers light up under the mouse")
     REQUIRE_FALSE(stack.isStripHeaderHovered(2));
 }
 
-TEST_CASE("a row's hover clears when the mouse leaves through its power button")
+// 本物の窓を最前面に出すので、ふだんは走らせない（madizer_tests "[window]"）
+TEST_CASE("a row's hover clears when the mouse leaves through its power button", "[.][window]")
 {
     // JUCE は、子（電源ボタン）から外へ直接出たとき、子にだけ mouseExit を送る。実際の窓に出し、本物のマウスの流れで確かめる
     using namespace madizer::gui;
@@ -2636,6 +2640,9 @@ TEST_CASE("real loop candidates and the sample title follow the analysis")
     REQUIRE_FALSE(model.sourceName.contains("REFINING"));
 
     const int sel = model.getSelected();
+    REQUIRE(model.loopCandidates(sel).empty());   // 解析が終わっても、範囲を引くまでは候補がない（D-067）
+    REQUIRE(model.region(sel).settings.loop == madizer::gui::SliceSettings::loopOff);
+    editor.getMainPage().getWaveform().setSearchRange(model.region(sel).start, model.region(sel).end);
     const auto list = model.loopCandidates(sel);
     REQUIRE_FALSE(list.empty());
     const double period = 48000.0 / 220.0;
@@ -2662,15 +2669,18 @@ TEST_CASE("loop candidates are cached until the source changes")
         return std::vector<LoopCandidate> { { from, from + (to - from) * 0.5f, 4, 0.9f } };
     };
     model.setCandidateSource(source, 1);
+    REQUIRE(calls == 0);   // 範囲を引いたスライスがないので、何も計算しない
+    model.setSearchRange(1, model.region(1).start, model.region(1).end);
+    model.setSearchRange(0, model.region(0).start, model.region(0).end);
     const int afterSet = calls;
-    REQUIRE(afterSet == model.size());   // 自動のループを選び直すために、スライスごとに 1 回
+    REQUIRE(afterSet == 2);
     model.loopCandidates(0);
     model.loopCandidates(0);
     REQUIRE(calls == afterSet);
     model.setSearchRange(0, model.region(0).start, (model.region(0).start + model.region(0).end) * 0.5f);
     REQUIRE(calls == afterSet + 1);
     model.setCandidateSource(source, 2);
-    REQUIRE(calls == afterSet + 1 + model.size());
+    REQUIRE(calls == afterSet + 1 + 2);   // 範囲を引いた 2 つのスライスだけ選び直す
 }
 
 TEST_CASE("the ANALYSIS pitch line is drawn from the pitch source")

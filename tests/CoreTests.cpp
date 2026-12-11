@@ -118,6 +118,45 @@ TEST_CASE("nearest zero crossing and trim silence", "[core]")
     REQUIRE(peaks[1] > 0.9f);
 }
 
+TEST_CASE("voice plays from the start position, loops and stops at the span end", "[core]")
+{
+    // 値が位置と同じ素材：整数の位置ではエルミート補間がその値をそのまま返すので、出力から読んだ位置がわかる
+    auto material = test::makeMaterial(counting(1000), 48000.0);
+    AdsrSettings env;
+    env.attackSec = 0.0f;
+    env.decaySec = 0.0f;
+    env.sustainLevel = 1.0f;
+    env.releaseSec = 0.0f;
+    SamplerVoice v;
+    v.setSampleRate(48000.0);
+    PlaySpan span;
+    span.start = 100;
+    span.end = 900;
+    span.playStart = 120;
+    span.loop = true;
+    span.loopStart = 200;
+    span.loopEnd = 300;
+    v.noteOn(60, 1.0f, material, 1.0, env, 1, span);
+    juce::AudioBuffer<float> out(1, 400);
+    out.clear();
+    v.renderAdd(out, 0, 400);
+    REQUIRE(out.getSample(0, 0) == Approx(120.0f));
+    REQUIRE(out.getSample(0, 179) == Approx(299.0f));
+    REQUIRE(out.getSample(0, 180) == Approx(200.0f));   // ループの終わりで始まりに戻る
+    REQUIRE(out.getSample(0, 280) == Approx(200.0f));
+    REQUIRE(v.isActive());
+
+    // ループなし：範囲の終わりで止まる
+    span.loop = false;
+    v.noteOn(60, 1.0f, material, 1.0, env, 2, span);
+    juce::AudioBuffer<float> rest(1, 1000);
+    rest.clear();
+    v.renderAdd(rest, 0, 1000);
+    REQUIRE(rest.getSample(0, 779) == Approx(899.0f));
+    REQUIRE(rest.getSample(0, 781) == 0.0f);
+    REQUIRE_FALSE(v.isActive());
+}
+
 TEST_CASE("loadAudioFile keeps sample rate and channel count", "[core]")
 {
     auto file = test::writeTempWav(juce::AudioBuffer<float>(2, 100), 44100.0);

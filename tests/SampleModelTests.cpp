@@ -61,6 +61,8 @@ TEST_CASE("loop candidates are whole numbers of cycles inside the region, best f
     SampleModel model;
     for (int i = 0; i < model.size(); ++i)
     {
+        REQUIRE(model.loopCandidates(i).empty());   // 範囲を引くまでは候補がない（D-067）
+        model.setSearchRange(i, model.region(i).start, model.region(i).end);
         const auto list = model.loopCandidates(i);
         REQUIRE(list.size() >= 4);
         for (size_t k = 0; k < list.size(); ++k)
@@ -76,10 +78,13 @@ TEST_CASE("loop candidates are whole numbers of cycles inside the region, best f
     }
 }
 
-TEST_CASE("slicing picks the best candidate, stepping makes the loop manual, drawing by hand clears it")
+TEST_CASE("slicing leaves loops off; drawing a range picks the best candidate, stepping makes it manual")
 {
     SampleModel model;
     auto& s = model.region(2).settings;
+    REQUIRE(s.loop == SliceSettings::loopOff);   // 最初から解析した候補を入れない（2026-12-11 の指摘）
+    REQUIRE_FALSE(s.hasSearchRange());
+    model.setSearchRange(2, model.region(2).start, model.region(2).end);
     REQUIRE(s.loop == SliceSettings::loopAuto);
     REQUIRE(s.candidate == 0);
     REQUIRE_THAT(s.loopStart, WithinAbs(model.loopCandidates(2)[0].start, 1e-6));
@@ -154,7 +159,8 @@ TEST_CASE("re-slicing drops manual edits (D-024)")
     model.setLoop(0, 0.1f, 0.2f);
     model.setPlayStart(0, 0.5f);
     model.reslice(SampleModel::none);
-    REQUIRE(model.region(0).settings.loop == SliceSettings::loopAuto);
+    REQUIRE(model.region(0).settings.loop == SliceSettings::loopOff);
+    REQUIRE_FALSE(model.region(0).settings.hasSearchRange());
     REQUIRE_THAT(model.region(0).playStart, WithinAbs(0.0, 1e-6));
 }
 

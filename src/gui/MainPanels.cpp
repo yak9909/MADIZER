@@ -369,7 +369,9 @@ void WaveformView::updateCandidateLabel()
     const auto& s = model.region(i).settings;
     const auto list = model.loopCandidates(i);
     juce::String text;
-    if (s.loop == SliceSettings::loopOff)
+    if (! s.hasSearchRange())
+        text = "CTRL+DRAG AREA";   // 探す範囲を引くまで候補はない（D-067）
+    else if (s.loop == SliceSettings::loopOff)
         text = "OFF";
     else if (s.candidate < 0 || s.candidate >= (int) list.size())
         text = "HAND";
@@ -628,14 +630,13 @@ void WaveformView::paint(juce::Graphics& g)
         g.fillRect(juce::Rectangle<float>(toX(h.start), waveTop, toX(h.end) - toX(h.start), (float) area.getBottom() - waveTop));
     }
 
-    // ループを探す範囲（D-067）：青く薄く塗り、両端に点線。リージョン全体のとき（まだ引いていない）は描かない
+    // ループを探す範囲（D-067）：青く薄く塗り、両端に点線。まだ引いていないときは描かない
     float searchLabelX = -1.0f;   // 「SEARCH」の文字は、波形に隠れないよう最後に描く
     {
         const bool dragging = drag == Drag::searchNew;
         const float a = dragging ? juce::jmin(dragAnchor, dragCurrent) : s.searchStart;
         const float b = dragging ? juce::jmax(dragAnchor, dragCurrent) : s.searchEnd;
-        const bool whole = a <= region.start + 1e-5f && b >= region.end - 1e-5f;
-        if (dragging || (!whole && s.loop != SliceSettings::loopOff))
+        if (dragging || s.hasSearchRange())
         {
             const float x1 = toX(juce::jlimit(region.start, region.end, a));
             const float x2 = toX(juce::jlimit(region.start, region.end, b));
@@ -656,8 +657,8 @@ void WaveformView::paint(juce::Graphics& g)
         }
     }
 
-    // ループの範囲：全体を薄く塗り、両端に線と、下に動かすための印
-    if (s.loop != SliceSettings::loopOff)
+    // ループの範囲：全体を薄く塗り、両端に線と、下に動かすための印（まだループの位置がないときは描かない）
+    if (s.loop != SliceSettings::loopOff && s.loopEnd > s.loopStart)
     {
         const float x1 = toX(s.loopStart), x2 = toX(s.loopEnd);
         g.setColour(palette::accent.withAlpha(0.10f));

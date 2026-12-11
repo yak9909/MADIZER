@@ -18,14 +18,15 @@ struct SliceSettings
     enum Loop { loopOff = 0, loopAuto = 1, loopManual = 2 };
     int envSet = 0;        // 0:A 1:B
     int end = 0;           // 0:Gate 1:Trigger
-    int loop = loopAuto;
+    int loop = loopOff;    // 探す範囲を人が引くまではループしない（D-067。2026-12-11 の指摘）
     int loopDir = 0;       // 0:Forward 1:Ping pong（Q-420）
     int noteOff = 0;       // 0:ループを抜けない 1:離したら抜ける
     int key = 0;           // C3 からの半音
     float loopStart = 0.0f, loopEnd = 0.0f;
     int candidate = 0;     // 使っているループ候補の番号（0 が一番よいもの）。-1 は両端を手で動かしたループ
-    // ループを探す範囲（D-067）。人が Ctrl ＋ドラッグで引く。引くまではリージョン全体
+    // ループを探す範囲（D-067）。人が Ctrl ＋ドラッグで引く。引くまでは空（候補を出さない。最初から解析しない）
     float searchStart = 0.0f, searchEnd = 0.0f;
+    bool hasSearchRange() const { return searchEnd > searchStart; }
 };
 
 // ループ候補（02 §3.1、04 §3.2.5.1）：周期の区切りに合わせた開始と終了。長さは周期の整数倍
@@ -90,10 +91,7 @@ public:
             r.playStart = r.start;
             r.settings.key = (int) i;
             r.settings.envSet = (i % 3 == 2) ? 1 : 0;
-            r.settings.searchStart = r.start;
-            r.settings.searchEnd = r.end;
-            regions.push_back(r);
-            useCandidate((int) i, 0, SliceSettings::loopAuto);
+            regions.push_back(r);   // ループと探す範囲はなし（人が Ctrl ＋ドラッグで引くまで）
         }
         selected = juce::jlimit(0, size() - 1, selected);
     }
@@ -134,7 +132,7 @@ public:
         candidateVersion = version;
         candidateCache.clear();
         for (int i = 0; i < size(); ++i)
-            if (region(i).settings.loop == SliceSettings::loopAuto)
+            if (region(i).settings.loop == SliceSettings::loopAuto && region(i).settings.hasSearchRange())
                 useCandidate(i, 0, SliceSettings::loopAuto);
     }
     int getCandidateVersion() const { return candidateVersion; }
@@ -144,6 +142,8 @@ public:
     {
         const auto& s = region(i).settings;
         const float from = s.searchStart, to = s.searchEnd;
+        if (! s.hasSearchRange())
+            return {};   // 人が範囲を引くまでは候補を出さない（D-067）
         if (candidateSource)
         {
             const auto key = std::make_pair(from, to);

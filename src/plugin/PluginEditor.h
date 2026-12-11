@@ -58,7 +58,10 @@ private:
     void showMaterial();
     void updateAnalysisViews();   // 解析を SAMPLE のループ候補と PRE の ANALYSIS のピッチに渡す（段階 2）
     int analysisViewVersion = 0;
-    void timerCallback() override { storeSnapshot(); }
+    void timerCallback() override;   // 50 ms ごと：鳴らす範囲をプロセッサに渡し、1 秒ごとに写しを預ける
+    void pushPlaySpan();             // 選んでいるスライスの範囲とループを、次に弾くノートに使わせる
+    madizer::PlaySpan lastPlaySpan;
+    int timerTicks = 0;
 
     MadizerAudioProcessor& owner;
     madizer::gui::MadizerLookAndFeel lookAndFeel; // 子より先に作り、後に壊す

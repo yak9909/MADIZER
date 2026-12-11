@@ -87,7 +87,38 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         const int wheel = juce::jlimit(0, 16383, juce::roundToInt((value + 1.0) * 8192.0));
         owner.postGuiMidi(juce::MidiMessage::pitchWheel(1, wheel));
     };
-    startTimer(1000);
+    pushPlaySpan();
+    startTimer(50);
+}
+
+void MadizerAudioProcessorEditor::timerCallback()
+{
+    pushPlaySpan();
+    if (++timerTicks % 20 == 0)
+        storeSnapshot();
+}
+
+void MadizerAudioProcessorEditor::pushPlaySpan()
+{
+    // 選んでいるスライスを、開始位置から鳴らす。ループの位置があればくり返す（試聴用の最小の形。本番は段階 3）。
+    // 位置は伸び縮みの印を無視した素材の割合（D-076 の伸ばし方は 05・03 の本番で決める）
+    const auto n = owner.getMaterialLength();
+    const auto& model = mainPage.getModel();
+    const auto& region = model.region(model.getSelected());
+    const auto& s = region.settings;
+    const auto at = [n](float t) { return (juce::int64) std::llround((double) juce::jlimit(0.0f, 1.0f, t) * (double) n); };
+    madizer::PlaySpan span;
+    span.start = model.isWhole() ? 0 : at(region.start);
+    span.end = model.isWhole() ? n : at(region.end);
+    span.playStart = at(region.playStart);
+    span.loop = s.loop != madizer::gui::SliceSettings::loopOff && s.loopEnd > s.loopStart;
+    span.loopStart = at(s.loopStart);
+    span.loopEnd = at(s.loopEnd);
+    span.exitLoopOnRelease = s.noteOff == 1;
+    if (span == lastPlaySpan && timerTicks > 0)
+        return;
+    lastPlaySpan = span;
+    owner.setPlaySpan(span);
 }
 
 MadizerAudioProcessorEditor::~MadizerAudioProcessorEditor()

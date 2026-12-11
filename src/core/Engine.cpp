@@ -29,6 +29,18 @@ void Engine::setMaterial(MaterialPtr material)
     currentMaterial.store(std::move(material));
 }
 
+void Engine::setPlaySpan(const PlaySpan& span)
+{
+    // 値ごとのアトミック。書き換えの途中で鳴らし始めても、ボイスが範囲を素材の中に収めるので外は読まない
+    spanStart = span.start;
+    spanEnd = span.end;
+    spanPlayStart = span.playStart;
+    spanLoopStart = span.loopStart;
+    spanLoopEnd = span.loopEnd;
+    spanLoop = span.loop;
+    spanExitOnRelease = span.exitLoopOnRelease;
+}
+
 void Engine::setMaxVoices(int n)
 {
     maxVoices = juce::jlimit(1, kMaxVoices, n);
@@ -142,7 +154,15 @@ void Engine::noteOn(int note, float velocity)
         target->kill();
     }
     const double ratio = playbackRatio(computeSemitoneOffset(pitch, note, pitchBend), material->sampleRate, hostRate);
-    target->noteOn(note, velocity, std::move(material), ratio, adsr, nextOrder++);
+    PlaySpan span;
+    span.start = spanStart.load();
+    span.end = spanEnd.load();
+    span.playStart = spanPlayStart.load();
+    span.loopStart = spanLoopStart.load();
+    span.loopEnd = spanLoopEnd.load();
+    span.loop = spanLoop.load();
+    span.exitLoopOnRelease = spanExitOnRelease.load();
+    target->noteOn(note, velocity, std::move(material), ratio, adsr, nextOrder++, span);
 }
 
 void Engine::noteOff(int note)

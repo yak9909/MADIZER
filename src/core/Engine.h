@@ -27,6 +27,8 @@ public:
     void prepare(double hostSampleRate, int maxBlockSize);
     void setMaterial(MaterialPtr material);   // メッセージスレッドから
     MaterialPtr getMaterial() const { return currentMaterial.load(); }
+    // 次に鳴らし始めるノートの範囲とループ（メッセージスレッドから。鳴っているノートは変えない）
+    void setPlaySpan(const PlaySpan& span);
 
     // 以下はオーディオスレッドから（processBlock の先頭）
     void setPitchSettings(const PitchSettings& s) { pitch = s; }
@@ -48,6 +50,8 @@ private:
 
     std::array<SamplerVoice, kMaxVoices> voices;
     std::atomic<std::shared_ptr<const Material>> currentMaterial;
+    std::atomic<juce::int64> spanStart { 0 }, spanEnd { 0 }, spanPlayStart { 0 }, spanLoopStart { 0 }, spanLoopEnd { 0 };
+    std::atomic<bool> spanLoop { false }, spanExitOnRelease { false };
     PitchSettings pitch;
     AdsrSettings adsr;
     LayerMix layerMix;

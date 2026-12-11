@@ -34,7 +34,7 @@ struct HostWindow : juce::Component
     HostWindow()
     {
         setWantsKeyboardFocus(true);
-        setBounds(200, 200, 400, 300);
+        setBounds(-4000, -4000, 400, 300);   // 画面の外（見えないが、窓としては表示されている扱い）
         addToDesktop(juce::ComponentPeer::windowHasTitleBar);
         setVisible(true);
     }
@@ -58,7 +58,9 @@ struct PluginWindow : juce::Component
 };
 } // namespace
 
-TEST_CASE("after a typed value is entered or cancelled, Windows focus goes back to the host window (D-016)")
+// 本物の窓を作り、Windows のフォーカスを動かす（使っているアプリから一瞬フォーカスを奪う）ので、ふだんは走らせない。
+// フォーカスの扱いを変えたときに：madizer_tests "[window]"
+TEST_CASE("after a typed value is entered or cancelled, Windows focus goes back to the host window (D-016)", "[.][window]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
     HostWindow host;
@@ -95,7 +97,7 @@ TEST_CASE("after a typed value is entered or cancelled, Windows focus goes back 
     }
 }
 
-TEST_CASE("the remembered host window is kept while the plugin already has focus, and a gone window falls back to the root")
+TEST_CASE("the remembered host window is kept while the plugin already has focus, and a gone window falls back to the root", "[.][window]")
 {
     using namespace madizer::gui;
     juce::ScopedJuceInitialiser_GUI juceInit;

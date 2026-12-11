@@ -52,6 +52,9 @@ public:
     juce::int64 snapToZeroCrossing(juce::int64 pos) const;   // 元の音声で ±5 ms の中の、0 をまたぐ一番近い位置
     juce::Range<juce::int64> trimSilence(juce::Range<juce::int64> range) const;   // 両端の無音（−50 dB）を詰める
     void requestAnalysis();   // 今の素材の解析を頼む
+    // 鳴らす範囲とループ（素材のサンプル位置。画面の選んでいるスライスから。メッセージスレッドから）
+    void setPlaySpan(const madizer::PlaySpan& span) { engine.setPlaySpan(span); }
+    juce::int64 getMaterialLength() const;   // 切り取ったあとの長さ。素材がなければ 0
     // 今の素材（と範囲）の解析。まだ来ていなければ nullptr。先に YIN の結果が来て、あとで Harvest の結果に入れ替わる
     madizer::AnalysisPtr getAnalysis() const;
     bool isAnalysing() const { return analysing; }   // 頼んだ解析（Harvest まで）が終わっていない

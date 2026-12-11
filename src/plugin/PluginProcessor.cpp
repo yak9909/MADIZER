@@ -173,6 +173,12 @@ juce::Range<juce::int64> MadizerAudioProcessor::getMaterialCrop() const
     return { material->cropStart, material->cropEnd };
 }
 
+juce::int64 MadizerAudioProcessor::getMaterialLength() const
+{
+    const auto material = pool.get(materialId);
+    return materialLoaded && material != nullptr ? material->audio.getNumSamples() : 0;
+}
+
 juce::int64 MadizerAudioProcessor::getOriginalLength() const
 {
     const auto material = pool.get(materialId);

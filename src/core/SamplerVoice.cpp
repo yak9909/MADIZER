@@ -10,13 +10,24 @@ void SamplerVoice::setSampleRate(double hostSampleRate)
     gainRight.reset(hostSampleRate, 0.02);
 }
 
-void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const AdsrSettings& env, std::uint64_t order)
+void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const AdsrSettings& env, std::uint64_t order,
+                          const PlaySpan& span)
 {
     material = std::move(m);   // 前の素材の参照はプールも持っているので、ここで解放は起きない
     midiNote = note;
     velocity = vel;
     ratio = r;
-    position = 0.0;
+    // 範囲を素材の長さに収める（素材が切り直されて短くなっていても、外を読まない）
+    const juce::int64 n = material != nullptr ? material->audio.getNumSamples() : 0;
+    const auto start = juce::jlimit<juce::int64>(0, n, span.start);
+    const auto end = span.end > start ? juce::jmin(n, span.end) : n;
+    position = (double) juce::jlimit(start, juce::jmax(start, end - 1), juce::jmax(span.playStart, start));
+    endPosition = (double) end;
+    loopStart = (double) juce::jlimit<juce::int64>(0, n, span.loopStart);
+    loopEnd = (double) juce::jlimit<juce::int64>(0, n, span.loopEnd);
+    looping = span.loop && loopEnd - loopStart >= 2.0;
+    beforeLoopEnd = position < loopEnd;
+    exitLoopOnRelease = span.exitLoopOnRelease;
     startOrder = order;
     adsr.reset();
     adsr.setSettings(env);
@@ -65,10 +76,14 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
         return;
     const int sourceChannels = material->audio.getNumChannels();
     const int outChannels = out.getNumChannels();
-    const double last = (double) (material->audio.getNumSamples() - 1);
+    const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
 
     for (int s = startSample; s < startSample + numSamples; ++s)
     {
+        // ループ：終わりを越えたら、越えたぶんを残して始まりに戻る（離したら抜ける設定では、離したあとは戻らない）
+        // 開始位置がループより後ろなら戻らない（beforeLoopEnd）。進む量がループより長くても外へ抜けないよう余りで戻す
+        if (looping && beforeLoopEnd && position >= loopEnd && ! (exitLoopOnRelease && isReleasing()))
+            position = loopStart + std::fmod(position - loopStart, loopEnd - loopStart);
         if (position > last)
         {
             kill();
