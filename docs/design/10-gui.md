@@ -61,6 +61,8 @@
   - 入力欄を開くときだけ、明示的にキーボードの入力を取りにいく。
   - 文字入力欄を、プラグインの画面とは別の小さな窓として開く（DAW の影響を受けにくい）。
 - つまり、**どう振る舞うかは DAW によって違う**。どの方式にするかは、実際の DAW で確かめてから決める（D-049、Q-1001）。
+- **Windows で入力のあとキーが DAW に戻らない原因（2026-12-11、§3.3 の④の NG）**：入力欄の `grabKeyboardFocus()` は Windows の `SetFocus` でプラグインの窓にフォーカスを取る。入力欄を閉じたときの `giveAwayKeyboardFocus()` は JUCE の中の印を外すだけで、Windows のフォーカスはプラグインの窓に残る。JUCE は受け取らなかったキーをすぐ上の親の窓に `PostMessage` で送るが、FL Studio・REAPER はそれを読まない。つまみの操作だけ（②）は OK なのは、部品がクリックでフォーカスを取らない（`MA_NOACTIVATE`）ので、フォーカスが DAW に残っているから。
+- **対処（`src/gui/HostFocus.*`）**：キーを取る直前に、Windows でフォーカスを持っていた窓を覚えておく（つまみの値の欄は `createEditorComponent()` で、PRE は `takeKeys()` で）。終わったときにフォーカスがまだプラグインの窓の中にあれば、覚えた窓に `SetFocus` で返す（つまみの値の欄は入力欄が消えたあとに非同期で、PRE は `releaseKeys()` で）。覚えた窓がもうないときは、DAW のいちばん外の窓（`GA_ROOT`）に返す。すぐ上の親には返さない。覚えておく窓は全体で 1 つで、フォーカスがすでにプラグインの窓の中にあるときは上書きしない。FL Studio でプラグインを別のプロセスで開く設定（bridged）にしていると、プロセスをまたぐ `SetFocus` は効かないことがある（確かめていない）。
 
 ### 3.3 確かめる DAW（D-049）
 FL Studio と REAPER では必ず確かめる。Ableton Live、Cubase、Bitwig は候補。
@@ -86,6 +88,8 @@ FL Studio と REAPER では必ず確かめる。Ableton Live、Cubase、Bitwig �
 | FL Studio | CLAP | OK | OK | OK | NG | OK |
 | REAPER | VST3 | OK | OK | OK | NG | OK |
 | REAPER | CLAP | OK | OK | OK | NG | OK |
+
+④は直した（2026-12-11 午後。原因と対処は §3.2）。ユーザーに 4 つの組で④を確かめ直してもらう。あわせて②・③と、PRE のキー（D-072：Ctrl+C など。Esc のあと DAW に戻るか）が壊れていないかも見る。
 
 ### 3.4 文字と配色（D-059、D-068）
 - 画面の文字は英語にする（D-059）。他の VST に合わせる。

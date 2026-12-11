@@ -1,4 +1,5 @@
 #include "gui/Widgets.h"
+#include "gui/HostFocus.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/Skin.h"
@@ -148,6 +149,13 @@ private:
 };
 
 // ---- Knob ----
+juce::TextEditor* ValueLabel::createEditorComponent()
+{
+    // Label::showEditor は、これを呼んだあとで入力欄にキーを取らせる。取られる前の窓をここで覚える
+    rememberHostFocus(*this);
+    return juce::Label::createEditorComponent();
+}
+
 Knob::Knob(const juce::String& n, double min, double max, double initial, const juce::String& s, int d)
     : name(n), suffix(s), decimals(d)
 {
@@ -178,6 +186,8 @@ Knob::Knob(const juce::String& n, double min, double max, double initial, const 
         slider.setValue(valueLabel.getText().retainCharacters("-0123456789.").getDoubleValue());
         updateValueText();
     };
+    // Enter・Esc・外のクリックのどれで閉じても、入力欄が消えたあとにキーを DAW に返す（D-016）
+    valueLabel.onEditorHide = [this] { giveBackHostFocusAsync(*this); };
     addAndMakeVisible(valueLabel);
     updateValueText();
 

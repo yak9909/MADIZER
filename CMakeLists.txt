@@ -39,6 +39,7 @@ target_sources(MADIZER PRIVATE
     src/gui/MadizerLookAndFeel.cpp
     src/gui/Skin.cpp
     src/gui/Widgets.cpp
+    src/gui/HostFocus.cpp
     src/gui/MainPanels.cpp
     src/gui/Modulation.cpp
     src/gui/ModPage.cpp
@@ -81,6 +82,7 @@ add_executable(madizer_tests
     tests/ProcessorTests.cpp
     tests/BindingTests.cpp
     tests/GuiTests.cpp
+    tests/FocusTests.cpp
     tests/EnvScaleTests.cpp
     tests/SampleModelTests.cpp
     tests/ModulationTests.cpp

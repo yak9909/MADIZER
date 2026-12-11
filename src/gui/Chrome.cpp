@@ -1,4 +1,5 @@
 #include "gui/Chrome.h"
+#include "gui/HostFocus.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/Skin.h"
@@ -711,7 +712,10 @@ void PrePage::takeKeys()
 {
     setWantsKeyboardFocus(true);
     if (isShowing())
+    {
+        rememberHostFocus(*this);   // 返すときに DAW の窓へ戻すため（D-016、HostFocus.h）
         grabKeyboardFocus();
+    }
     if (! takingKeys)
         juce::Desktop::getInstance().addGlobalMouseListener(&keyRelease);
     takingKeys = true;
@@ -726,6 +730,7 @@ void PrePage::releaseKeys()
     if (hasKeyboardFocus(true))
         giveAwayKeyboardFocus();
     setWantsKeyboardFocus(false);
+    giveBackHostFocus(*this);   // JUCE の中の印を外すだけでは、Windows のフォーカスがプラグインの窓に残る
 }
 
 void PrePage::releaseKeysIfOutside(const juce::MouseEvent& e)

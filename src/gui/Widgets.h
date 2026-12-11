@@ -42,6 +42,13 @@ private:
     bool altDragging = false;
 };
 
+// つまみの値の欄。入力欄がキーを取る直前に、そのときフォーカスを持っていた窓（DAW）を覚える（D-016、HostFocus.h）
+class ValueLabel : public juce::Label
+{
+protected:
+    juce::TextEditor* createEditorComponent() override;
+};
+
 // つまみ：上に本体、下に名前と値。値はダブルクリックで数値を入力できる。
 // 小さな形（setCompact）では値の行を持たず、触っている間だけ名前の位置に値を出す（MACRO。10 §3.6）。
 // setModTarget で名前を付けたつまみは、モジュレーションのソースを落としてつなげる（10 §3.10）。
@@ -91,7 +98,8 @@ private:
     KnobSlider slider;
     juce::String altSource;   // Alt ＋ドラッグで量を変えている接続のソース
     double altStartAmount = 0.0;
-    juce::Label nameLabel, valueLabel;
+    juce::Label nameLabel;
+    ValueLabel valueLabel;
     juce::String name, suffix;
     int decimals;
     bool compact = false, showingValue = false;
