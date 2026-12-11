@@ -1,4 +1,5 @@
 #include "plugin/PluginEditor.h"
+#include "gui/Demo.h"
 #include "gui/Layout.h"
 #include "gui/Palette.h"
 #include "gui/Widgets.h"
@@ -591,8 +592,17 @@ void MadizerAudioProcessorEditor::updateAnalysisViews()
     if (!owner.isMaterialLoaded(layer))
     {
         // 素材がない：見本の候補と見本のピッチ
-        model.setCandidateSource({}, analysisViewVersion);
-        model.setSliceSource({});
+        // 素材がない：候補なし、分けても全体で 1 つ（見本の値は出さない。M7）。見本を出すとき（テスト・PNG）は見本の候補と区切り
+        if (madizer::gui::demo::enabled())
+        {
+            model.setCandidateSource({}, analysisViewVersion);
+            model.setSliceSource({});
+        }
+        else
+        {
+            model.setCandidateSource([](float, float) { return std::vector<LoopCandidate> {}; }, analysisViewVersion);
+            model.setSliceSource([](int, float) { return std::vector<std::pair<float, float>> { { 0.0f, 1.0f } }; });
+        }
         view.setPitchSource({});
     }
     else if (analysis == nullptr)

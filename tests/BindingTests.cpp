@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "TestHelpers.h"
+#include "gui/Demo.h"
 #include "plugin/Parameters.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
@@ -401,4 +402,32 @@ TEST_CASE("state restored while the editor is open reaches the editor", "[bindin
     processor.setStateInformation(saved.getData(), (int) saved.getSize());
     REQUIRE(layerKnob(editor, "crs").getValue() == Approx(7.0));
     REQUIRE(editor.getMainPage().getEnvPanel().getSet(0).sustain == Approx(0.4));
+}
+
+TEST_CASE("the editor starts empty: no material, not sliced, one layer, no steps, default ENV (M7)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const juce::ScopedValueSetter<bool> noDemo(madizer::gui::demo::enabled(), false);
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& page = editor.getMainPage();
+    auto& model = page.getModel();
+    REQUIRE(model.isWhole());
+    REQUIRE(model.size() == 1);
+    REQUIRE(model.steps.empty());
+    for (float p : model.peaks)
+        REQUIRE(p == 0.0f);   // 見本の波形は出さない
+    // 分け直しても、素材がなければ全体で 1 つ。ループ候補もない
+    model.reslice(madizer::gui::SampleModel::transient);
+    REQUIRE(model.size() == 1);
+    REQUIRE(model.loopCandidates(0).empty());
+    for (int l = 0; l < 4; ++l)
+        REQUIRE(page.getLayerList().getName(l) == "(empty)");
+    REQUIRE(page.getLayerList().getPower(0).getToggleState());
+    REQUIRE_FALSE(page.getLayerList().getPower(1).getToggleState());
+    const auto a = page.getEnvPanel().getSet(0), b = page.getEnvPanel().getSet(1);
+    REQUIRE(b.attack == Approx(a.attack));
+    REQUIRE(b.sustain == Approx(a.sustain));
+    REQUIRE(editor.getPrePage().allChains().size() == 2);   // SOURCE と、スライス 1 つ
+    REQUIRE(editor.getPrePage().allChains()[1]->size() == 0);
 }

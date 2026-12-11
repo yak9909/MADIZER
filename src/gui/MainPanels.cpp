@@ -1,3 +1,4 @@
+#include "gui/Demo.h"
 #include "gui/MainPanels.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
@@ -60,6 +61,8 @@ void placeInColumnsCentred(juce::Rectangle<int> rowArea, std::initializer_list<K
 // ---- LayerList ----
 LayerList::LayerList() : Panel("layers", "LAYERS")
 {
+    if (demo::enabled())   // 見本の名前（テスト・PNG。M7）
+        rows = {{ { "Voice", "PSOLA", true }, { "Voice -1 oct", "PSOLA", true }, { "Saw", "Wavetable", true }, { "(empty)", "", false } }};
     for (size_t i = 0; i < powerButtons.size(); ++i)
     {
         powerButtons[i] = std::make_unique<IconButton>("power", IconButton::Icon::power);
@@ -1734,6 +1737,8 @@ void EnvGraph::paint(juce::Graphics& g)
 // ---- EnvPanel ----
 EnvPanel::EnvPanel() : Panel("env", "ENV")
 {
+    if (demo::enabled())   // 見本のセット B（テスト・PNG。M7）
+        sets[1] = { 4.0, 90.0, 0.0, 60.0 };
     a = std::make_unique<Knob>("ATTACK", 0.0, 10000.0, 12.0, " ms");
     d = std::make_unique<Knob>("DECAY", 0.0, 10000.0, 320.0, " ms");
     s = std::make_unique<Knob>("SUSTAIN", 0.0, 1.0, 0.72, "", 2);

@@ -39,8 +39,9 @@ private:
     int rowAt(juce::Point<int> p) const;
 
     struct Row { juce::String name, detail; bool used; };
-    std::array<Row, 4> rows {{ { "Voice", "PSOLA", true }, { "Voice -1 oct", "PSOLA", true },
-                               { "Saw", "Wavetable", true }, { "(empty)", "", false } }};
+    // 最初は素材なし（見本の名前は出さない。M7）。名前と再生方式はエディタが入れ、オンオフはパラメータ（レイヤー 1 だけオン）
+    std::array<Row, 4> rows {{ { "(empty)", "Resample", true }, { "(empty)", "Resample", false },
+                               { "(empty)", "Resample", false }, { "(empty)", "Resample", false } }};
     std::array<std::unique_ptr<IconButton>, 4> powerButtons;
     int selected = 0;
     int hovered = -1;
@@ -325,7 +326,8 @@ private:
     IconButton lockButton { "lock", IconButton::Icon::lock };
     EnvGraph graph;
     std::unique_ptr<Knob> a, d, s, r;
-    std::array<envscale::Adsr, 5> sets {{ { 12.0, 320.0, 0.72, 180.0 }, { 4.0, 90.0, 0.0, 60.0 },
+    // セット B の初期値はセット A（ENV 1 のパラメータの初期値）と同じ（見本の値をやめた。M7）
+    std::array<envscale::Adsr, 5> sets {{ { 12.0, 320.0, 0.72, 180.0 }, { 12.0, 320.0, 0.72, 180.0 },
                                           { 0.0, 500.0, 0.0, 200.0 }, { 0.0, 500.0, 0.0, 200.0 }, { 0.0, 500.0, 0.0, 200.0 } }};
     int currentSet = 0, currentSlice = 2, envTab = 0;
     bool loading = false;

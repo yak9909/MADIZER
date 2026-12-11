@@ -1,4 +1,5 @@
 #include "gui/Chrome.h"
+#include "gui/Demo.h"
 #include "gui/HostFocus.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
@@ -284,6 +285,12 @@ MainPage::MainPage()
         addAndMakeVisible(c);
 
     layers.onSelect = [this](int index) { selectLayer(index); };
+    // 最初の状態は分けない（見本のスライスを出さない。M7）。中身のないレイヤーもこの形で始まる
+    if (! demo::enabled())
+    {
+        model.reslice(SampleModel::none);
+        model.peaks = std::vector<float>(900, 0.0f);
+    }
     defaultModel = model.toVar();
     // MODE の行の ? の判断：出していないレイヤーのスライスの数は、預かっている中身から数える
     sequence.sliceCount = [this](int index) {
@@ -331,7 +338,10 @@ void MainPage::refreshSelection()
 
 void MainPage::showMaterial(std::vector<float> peaks, const juce::String& name)
 {
-    model.peaks = peaks.empty() ? SampleModel::demoPeaks() : std::move(peaks);
+    // 素材がなければ平らな波形（見本の波形は出さない。M7）
+    if (peaks.empty())
+        peaks = demo::enabled() ? SampleModel::demoPeaks() : std::vector<float>(900, 0.0f);
+    model.peaks = std::move(peaks);
     model.sourceName = name;
     waveform.refresh();
 }
@@ -460,7 +470,9 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
     // 初めの状態（見本）：SOURCE に Normalize・DC Remove、スライス 3 に Pitch Flatten
     source.add(PreOp::normalize, PreStage::source);
     source.add(PreOp::dcRemove, PreStage::source);
-    slices[2].add(PreOp::pitchFlatten, PreStage::slice);
+    // スライスの見本の処理は、見本を出すときだけ（MAIN は分けない状態で始まる。M7）
+    if (demo::enabled())
+        slices[2].add(PreOp::pitchFlatten, PreStage::slice);
     knownGeneration = model.getSliceGeneration();
 
     // どちらかのチェーンで処理を選ぶと、もう片方の選択を外し、PROCESS のその帯に印を付ける
