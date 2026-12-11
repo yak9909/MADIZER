@@ -390,6 +390,35 @@ TEST_CASE("nearest pitch mode picks the closest slice and plays it at the key", 
     REQUIRE(out.getSample(0, 50) == Approx(300.0f + 50.0f * std::pow(2.0f, -1.0f / 12.0f)).margin(0.5f));   // 1 半音下げて鳴らす
 }
 
+TEST_CASE("unison starts several detuned and spread voices per note (M3)", "[core]")
+{
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, 48000.0, counting(1000));
+    Engine engine;
+    engine.prepare(48000.0, 64);
+    engine.setMaterial(pool.get(id));
+    AdsrSettings env;
+    env.attackSec = env.decaySec = env.releaseSec = 0.0f;
+    env.sustainLevel = 1.0f;
+    engine.setAdsrSettings(env);
+    engine.setUnison({ 3, 1.0f, 1.0f, 0.0f });
+
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+    juce::AudioBuffer<float> out(2, 64);
+    engine.process(out, midi);
+    REQUIRE(engine.activeVoiceCount() == 3);
+    // 左右に広げたので左右の大きさが違う（両端のボイスは片側だけ）、真ん中のボイスは元の高さ
+    REQUIRE(out.getSample(0, 40) != Approx(out.getSample(1, 40)));
+
+    engine.setUnison({ 1, 1.0f, 1.0f, 0.0f });
+    juce::MidiBuffer off;
+    off.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+    engine.process(out, off);
+    engine.process(out, midi);
+    REQUIRE(engine.activeVoiceCount() == 1);
+}
+
 TEST_CASE("crop preview plays the original audio range once", "[core]")
 {
     MaterialPool pool;

@@ -45,6 +45,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     for (int n : voiceChoices)
         names.add(juce::String(n) + " V");
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { voices, 1 }, "VOICES", names, defaultVoiceChoice));
+    layout.add(number(unison, "UNISON", 1.0f, 16.0f, 1.0f, 1.0f));
+    layout.add(number(detune, "DETUNE", 0.0f, 100.0f, 0.0f, 20.0f, "%"));
+    layout.add(number(spread, "SPREAD", 0.0f, 100.0f, 0.0f, 50.0f, "%"));
+    layout.add(number(randomStart, "RANDOM START", 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     return layout;
 }
 } // namespace madizer::params

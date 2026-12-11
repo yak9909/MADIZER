@@ -50,7 +50,7 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void showLayer(int index, const juce::String& name);
-    // パラメータにつなぐつまみ（D-080）："oct" "sem" "fin" "crs" "vol" "pan"
+    // パラメータにつなぐつまみ（D-080）："oct" "sem" "fin" "crs" "vol" "pan"、ユニゾン "unison" "detune" "spread" "randstart"
     Knob& knob(const juce::String& id);
 
 private:

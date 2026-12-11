@@ -136,17 +136,21 @@ void Engine::updateVoices()
 {
     for (auto& v : voices)
     {
-        // スライスごとの VOL・PAN は全体のつまみに足す（04 §3.1）
-        const auto& r = v.region();
-        LayerMix mix = layerMix;
-        mix.volumeDb += r.volumeDb;
-        mix.pan = juce::jlimit(-100.0f, 100.0f, mix.pan + r.pan);
-        const auto [left, right] = layerGains(mix);
-        v.setGain(left, right);
+        applyMix(v, v.region());
         if (v.isActive())
-            v.setEnvelope(envelopeFor(r));
+            v.setEnvelope(envelopeFor(v.region()));
     }
     retune();
+}
+
+// スライスごとの VOL・PAN は全体のつまみに足す（04 §3.1）
+void Engine::applyMix(SamplerVoice& v, const RegionSpec& r) const
+{
+    LayerMix mix = layerMix;
+    mix.volumeDb += r.volumeDb;
+    mix.pan = juce::jlimit(-100.0f, 100.0f, mix.pan + r.pan);
+    const auto [left, right] = layerGains(mix);
+    v.setGain(left, right);
 }
 
 const AdsrSettings& Engine::envelopeFor(const RegionSpec& r) const
@@ -252,7 +256,31 @@ void Engine::sequenceNoteOn(int note, float velocity, const MaterialPtr& materia
         }
 }
 
+// ユニゾン（M3）：ボイスごとのずれは、ボイスに渡すリージョンの写しに入れる（TUNE・PAN・VOL・開始位置）
 void Engine::startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
+{
+    const int count = juce::jlimit(1, 16, unison.voices);
+    if (count == 1)
+    {
+        startOneVoice(note, velocity, material, region, pitchNote);
+        return;
+    }
+    const float gainDb = -10.0f * std::log10((float) count);   // 1/√count
+    const auto maxOffset = (juce::int64) (0.05 * (material != nullptr ? material->sampleRate : hostRate));
+    for (int k = 0; k < count; ++k)
+    {
+        const float position = 2.0f * (float) k / (float) (count - 1) - 1.0f;   // −1〜1
+        RegionSpec r = region;
+        r.tuneSemitones += position * unison.detune * 0.5f;   // ±50 セント
+        r.pan = juce::jlimit(-100.0f, 100.0f, r.pan + position * unison.spread * 100.0f);
+        r.volumeDb += gainDb;
+        r.playStart = juce::jmax(r.start, r.playStart)
+                      + (juce::int64) (random.nextFloat() * unison.randomStart * (float) maxOffset);
+        startOneVoice(note, velocity, material, r, pitchNote);
+    }
+}
+
+void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
 {
     SamplerVoice* target = nullptr;
     if (activeVoiceCount() < maxVoices)
@@ -274,6 +302,7 @@ void Engine::startVoice(int note, float velocity, MaterialPtr material, const Re
     }
     const double ratio = playbackRatio(computeSemitoneOffset(pitch, pitchNote, pitchBend) + region.tuneSemitones,
                                        material->sampleRate, hostRate);
+    applyMix(*target, region);   // 鳴らし始めから、このリージョンの VOL・PAN で（noteOn が今の値を目標の値にそろえる）
     target->noteOn(note, velocity, std::move(material), ratio, envelopeFor(region), nextOrder++, region, pitchNote);
 }
 

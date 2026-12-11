@@ -116,7 +116,7 @@ private:
     struct Raw
     {
         std::atomic<float>*oct, *sem, *fin, *crs, *vol, *pan, *attack, *decay, *sustain, *release, *attackCurve, *decayCurve,
-            *releaseCurve, *bendUp, *bendDown, *master, *voices;
+            *releaseCurve, *bendUp, *bendDown, *master, *voices, *unison, *detune, *spread, *randomStart;
     } raw {};
 
     // 解析（メッセージスレッドだけで読み書きする）

@@ -15,6 +15,15 @@ struct LayerMix
     float pan = 0.0f;   // -100〜100
 };
 
+// ユニゾン（05 §3.8。M3）。ノート 1 つで voices 個のボイスを鳴らし、高さ・左右・開始位置を少しずつずらす。
+// detune 1 で ±50 セント、spread 1 で左右いっぱい、randomStart 1 で開始位置を最大 50 ms 後ろへばらつかせる。
+// 全体の大きさがそろうよう、音量は √voices で割る
+struct UnisonSettings
+{
+    int voices = 1;
+    float detune = 0.2f, spread = 0.5f, randomStart = 0.0f;   // 0〜1
+};
+
 // 等パワーの PAN（中央で左右とも 1 倍）と音量から、左右の倍率を決める
 std::pair<float, float> layerGains(const LayerMix& mix);
 
@@ -40,6 +49,7 @@ public:
     void setAdsrSettings(const AdsrSettings& s) { adsr = s; }
     void setMaxVoices(int n);
     void setLayerMix(const LayerMix& mix) { layerMix = mix; }
+    void setUnison(const UnisonSettings& u) { unison = u; }
     void setMasterGainDb(float db);
 
     void process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi);   // out を消してから描く
@@ -52,7 +62,9 @@ private:
     void updateVoices();   // 鳴っているボイスの高さ・ENV・左右の倍率を今の設定に合わせる
     void retune();
     const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
-    void startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);
+    void startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);   // ユニゾンぶん
+    void startOneVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);
+    void applyMix(SamplerVoice& v, const RegionSpec& r) const;   // 左右の倍率（全体の VOL・PAN ＋リージョンの VOL・PAN）
     void sequenceNoteOn(int note, float velocity, const MaterialPtr& material);
 
 public:
@@ -83,6 +95,8 @@ private:
     PitchSettings pitch;
     AdsrSettings adsr;
     LayerMix layerMix;
+    UnisonSettings unison;
+    juce::Random random;   // オーディオスレッドだけ（開始位置のばらつき）
     juce::SmoothedValue<float> masterGain { 1.0f };
     double hostRate = 44100.0;
     float pitchBend = 0.0f;

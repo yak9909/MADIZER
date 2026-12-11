@@ -234,9 +234,11 @@ TEST_CASE("parameter layout matches the plan", "[processor]")
     MadizerAudioProcessor p;
     for (auto* id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::attack,
                       params::decay, params::sustain, params::release, params::attackCurve, params::decayCurve,
-                      params::releaseCurve, params::bendUp, params::bendDown, params::master, params::voices })
+                      params::releaseCurve, params::bendUp, params::bendDown, params::master, params::voices,
+                      params::unison, params::detune, params::spread, params::randomStart })
         REQUIRE(p.getState().getParameter(id) != nullptr);
-    REQUIRE(p.getParameters().size() == 17);
+    REQUIRE(p.getParameters().size() == 21);   // 段階 1 の 17 ＋ ユニゾンの 4（M3）
+    REQUIRE(paramValue(p, params::unison) == 1.0f);
     REQUIRE(paramValue(p, params::bendUp) == 4.0f);
     REQUIRE(paramValue(p, params::bendDown) == 4.0f);
     REQUIRE(paramValue(p, params::attack) == Approx(12.0f));

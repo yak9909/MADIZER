@@ -14,7 +14,7 @@ MadizerAudioProcessor::MadizerAudioProcessor()
     raw = { p(params::oct), p(params::sem), p(params::fin), p(params::crs), p(params::vol), p(params::pan),
             p(params::attack), p(params::decay), p(params::sustain), p(params::release), p(params::attackCurve),
             p(params::decayCurve), p(params::releaseCurve), p(params::bendUp), p(params::bendDown), p(params::master),
-            p(params::voices) };
+            p(params::voices), p(params::unison), p(params::detune), p(params::spread), p(params::randomStart) };
 }
 
 void MadizerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -57,6 +57,8 @@ void MadizerAudioProcessor::applyParameters()
     engine.setMasterGainDb(raw.master->load());
     const int choice = juce::jlimit(0, (int) params::voiceChoices.size() - 1, juce::roundToInt(raw.voices->load()));
     engine.setMaxVoices(params::voiceChoices[(size_t) choice]);
+    engine.setUnison({ juce::roundToInt(raw.unison->load()), raw.detune->load() / 100.0f, raw.spread->load() / 100.0f,
+                       raw.randomStart->load() / 100.0f });
 }
 
 void MadizerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)

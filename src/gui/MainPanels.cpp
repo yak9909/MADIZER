@@ -222,6 +222,10 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "fin") return *fin;
     if (id == "crs") return *crs;
     if (id == "vol") return *vol;
+    if (id == "unison") return *unison;
+    if (id == "detune") return *detune;
+    if (id == "spread") return *spread;
+    if (id == "randstart") return *randomStart;
     jassert(id == "pan");
     return *pan;
 }

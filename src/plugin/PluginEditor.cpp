@@ -181,7 +181,8 @@ void MadizerAudioProcessorEditor::attachParameters()
     const auto attach = [&](madizer::gui::Knob& knob, const char* id) {
         sliderAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(id), knob.getSlider()));
     };
-    for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan })
+    for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
+                     params::detune, params::spread, params::randomStart })
         attach(layer.knob(id), id);
     attach(*header.master, params::master);
     voicesAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::voices), bottom.getVoices());

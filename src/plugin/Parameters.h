@@ -25,6 +25,11 @@ inline constexpr const char* bendUp = "bendup";
 inline constexpr const char* bendDown = "benddown";
 inline constexpr const char* master = "master";
 inline constexpr const char* voices = "voices";
+// ユニゾン（05 §3.8、M3）：ボイス数・デチューン・広がり・開始位置のばらつき
+inline constexpr const char* unison = "unison";
+inline constexpr const char* detune = "detune";
+inline constexpr const char* spread = "spread";
+inline constexpr const char* randomStart = "randstart";
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V
