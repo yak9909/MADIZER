@@ -50,6 +50,9 @@ public:
     void setMaxVoices(int n);
     void setLayerMix(const LayerMix& mix) { layerMix = mix; }
     void setUnison(const UnisonSettings& u) { unison = u; }
+    void setPlayback(const PlaybackSettings& p) { playback = p; }
+    // 今の素材の解析（メッセージスレッドから。PSOLA などが使う。素材を替えるときは先に nullptr にする）
+    void setAnalysis(AnalysisPtr a) { analysisPtr.store(std::move(a)); }
     void setMasterGainDb(float db);
 
     void process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi);   // out を消してから描く
@@ -96,6 +99,9 @@ private:
     AdsrSettings adsr;
     LayerMix layerMix;
     UnisonSettings unison;
+    PlaybackSettings playback;
+    std::atomic<AnalysisPtr> analysisPtr;
+    AnalysisPtr blockAnalysis;   // ブロックの頭で読んだもの（オーディオスレッドだけ）
     juce::Random random;   // オーディオスレッドだけ（開始位置のばらつき）
     juce::SmoothedValue<float> masterGain { 1.0f };
     double hostRate = 44100.0;

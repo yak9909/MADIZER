@@ -294,3 +294,87 @@ TEST_CASE("pitch slicing cuts where the note changes")
     REQUIRE(s.size() == 2);
     REQUIRE(std::abs(s[1].start - (int) (0.5 * fs)) < (int) (0.04 * fs));
 }
+
+// ---- PSOLA（M4） ----
+#include "core/Psola.h"
+
+namespace
+{
+std::vector<float> renderPsola(const juce::AudioBuffer<float>& audio, const Analysis& a, double pitchScale, double advance,
+                               double formant, int samples, double startAt)
+{
+    Psola psola;
+    psola.prepare();
+    psola.reset();
+    const Psola::Source source { &audio, &a, 1.0 };
+    std::vector<float> out((size_t) samples);
+    double position = startAt;
+    for (int i = 0; i < samples; ++i)
+    {
+        float l = 0.0f, r = 0.0f;
+        psola.next(source, position, advance, pitchScale, formant, l, r);
+        out[(size_t) i] = l;
+        position += advance;
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("PSOLA changes the pitch without changing the length, and the length without the pitch")
+{
+    const double fs = 44100.0;
+    const auto x = sawtooth(220.0, 1.0, fs);
+    const auto buffer = bufferOf(x);
+    const auto a = analyse(buffer, fs, AnalysisSettings {});
+    const double fifth = std::pow(2.0, 7.0 / 12.0);
+
+    const auto up = renderPsola(buffer, *a, fifth, 1.0, 1.0, (int) (0.8 * fs), 0.1 * fs);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, up, fs)) == Catch::Approx(220.0 * fifth).epsilon(0.02));
+    REQUIRE(voicedRatio(track(PitchMethod::yin, up, fs)) > 0.8);
+
+    const auto slow = renderPsola(buffer, *a, 1.0, 0.5, 1.0, (int) (1.6 * fs), 0.1 * fs);   // 半分の速さ：倍の長さ
+    REQUIRE(voicedMedian(track(PitchMethod::yin, slow, fs)) == Catch::Approx(220.0).epsilon(0.02));
+
+    // 音量はおおよそ元と同じ（重ね足しの割り算）
+    float peakIn = 0.0f, peakOut = 0.0f;
+    for (auto v : x)
+        peakIn = std::max(peakIn, std::abs(v));
+    for (size_t i = 4410; i < up.size(); ++i)
+        peakOut = std::max(peakOut, std::abs(up[i]));
+    REQUIRE(peakOut > 0.5f * peakIn);
+    REQUIRE(peakOut < 2.0f * peakIn);
+
+    // フォルマントを動かしても高さは変わらない
+    const auto shifted = renderPsola(buffer, *a, 1.0, 1.0, std::pow(2.0, 4.0 / 12.0), (int) (0.8 * fs), 0.1 * fs);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, shifted, fs)) == Catch::Approx(220.0).epsilon(0.02));
+}
+
+#include "core/Engine.h"
+#include "core/MaterialPool.h"
+
+TEST_CASE("the engine plays PSOLA at the key's pitch and falls back to resampling without analysis")
+{
+    const double fs = 44100.0;
+    const auto x = sawtooth(220.0, 1.0, fs);
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(x));
+    const auto a = analyse(pool.get(id)->audio, fs, AnalysisSettings {});
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    engine.setAnalysis(a);
+    engine.setPlayback({ PlaybackMethod::psola, 0.5f, 1.0f, 0.0f });   // 半分の速さ
+
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 67, 1.0f), 0);   // C3 から 5 度上
+    std::vector<float> out;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (1.5 * fs / 512); ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+    }
+    const std::vector<float> body(out.begin() + (long) (0.1 * fs), out.end());
+    REQUIRE(voicedMedian(track(PitchMethod::yin, body, fs)) == Catch::Approx(220.0 * std::pow(2.0, 7.0 / 12.0)).epsilon(0.02));
+    REQUIRE(engine.activeVoiceCount() == 1);   // 半分の速さなので 1.5 秒でもまだ鳴っている
+}

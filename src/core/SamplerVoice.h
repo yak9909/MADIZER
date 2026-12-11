@@ -1,13 +1,31 @@
 #pragma once
 
 #include "core/Adsr.h"
+#include "core/Analysis.h"
 #include "core/Material.h"
+#include "core/Psola.h"
 #include "core/RegionMap.h"
 
 #include <cstdint>
 
 namespace madizer
 {
+// 再生方式（D-043、05 §3.6。M4）。番号は画面の PLAYBACK の項目の順と同じ
+enum class PlaybackMethod
+{
+    resample = 0,
+    psola,
+    resynth,
+    wavetable
+};
+
+// レイヤーの再生のしかた（LAYER の欄）。speed は PSOLA の長さの速さ（1 で元の長さ）。
+// formantKeep（0〜1）は高さを変えたときにフォルマントを保つ割合、formantShift はフォルマントを動かす半音
+struct PlaybackSettings
+{
+    PlaybackMethod method = PlaybackMethod::resample;
+    float speed = 1.0f, formantKeep = 1.0f, formantShift = 0.0f;
+};
 // リサンプル再生のボイス 1 つ（05）。リージョンの開始位置から鳴らし、ループがあればくり返し、範囲の終わりで止まる。
 // ノートを離したときの動きは 04 §3.4.2 の表（Gate / Trigger とループの抜け方。D-028）、
 // Trigger では範囲の終わりでちょうど 0 になるよう逆算してリリースに入る（D-022）。
@@ -17,7 +35,11 @@ namespace madizer
 class SamplerVoice
 {
 public:
+    SamplerVoice() { psola.prepare(); }
     void setSampleRate(double hostSampleRate);
+    // 鳴らし方（ブロックの頭で毎回）。解析がない・素材と合わないときは、PSOLA でもリサンプル再生で鳴らす
+    void setPlayback(const PlaybackSettings& s) { playback = s; }
+    void setAnalysis(AnalysisPtr a) { analysis = std::move(a); }
     // pitchNote は高さを決めるノート（分けないときは押したノート、分けたときは基準の 60）
     void noteOn(int midiNote, float velocity, MaterialPtr material, double ratio, const AdsrSettings& env, std::uint64_t order,
                 const RegionSpec& region = {}, int pitchNote = -1);
@@ -40,7 +62,12 @@ private:
     void release();          // ENV のリリースに入る（1 回だけ）
     void advanceLoop();      // 進めたあと、ループ・抜け方・Trigger の決まりを当てはめる
 
+    double stepPerSample() const;   // 出力 1 サンプルで読む位置が進む量（向きを除く）
+
     MaterialPtr material;
+    AnalysisPtr analysis;
+    PlaybackSettings playback;
+    Psola psola;
     Adsr adsr;
     AdsrSettings envSettings;
     RegionSpec spec;

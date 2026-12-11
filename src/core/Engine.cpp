@@ -98,6 +98,7 @@ void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi
 {
     out.clear();
     blockMap = regionMap.load();
+    blockAnalysis = analysisPtr.load();
     updateVoices();
     int position = 0;
     const int total = out.getNumSamples();
@@ -136,6 +137,7 @@ void Engine::updateVoices()
 {
     for (auto& v : voices)
     {
+        v.setPlayback(playback);
         applyMix(v, v.region());
         if (v.isActive())
             v.setEnvelope(envelopeFor(v.region()));
@@ -303,6 +305,8 @@ void Engine::startOneVoice(int note, float velocity, MaterialPtr material, const
     const double ratio = playbackRatio(computeSemitoneOffset(pitch, pitchNote, pitchBend) + region.tuneSemitones,
                                        material->sampleRate, hostRate);
     applyMix(*target, region);   // 鳴らし始めから、このリージョンの VOL・PAN で（noteOn が今の値を目標の値にそろえる）
+    target->setPlayback(playback);
+    target->setAnalysis(blockAnalysis);   // 古い解析の参照はプロセッサも持っているので、ここで解放は起きない
     target->noteOn(note, velocity, std::move(material), ratio, envelopeFor(region), nextOrder++, region, pitchNote);
 }
 

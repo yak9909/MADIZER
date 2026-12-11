@@ -51,7 +51,8 @@ public:
     void resized() override;
     void showLayer(int index, const juce::String& name);
     // パラメータにつなぐつまみ（D-080）："oct" "sem" "fin" "crs" "vol" "pan"、ユニゾン "unison" "detune" "spread" "randstart"
-    Knob& knob(const juce::String& id);
+    Knob& knob(const juce::String& id);   // ほかに再生方式の "speed"、フォルマントの "keep" "shift"（M4）
+    juce::ComboBox& getPlayback() { return playback; }
 
 private:
     void showMethodKnobs();   // 再生方式に合うつまみだけを出す（05 §3.6・§3.7）

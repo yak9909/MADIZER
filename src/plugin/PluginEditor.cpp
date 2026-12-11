@@ -93,6 +93,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         cropWindow.dismiss();
         sliderAttachments.clear();
         voicesAttachment.reset();
+        playbackAttachment.reset();
         restoreSnapshot();
         attachParameters();
         bridge->pullFromParameters();
@@ -182,8 +183,11 @@ void MadizerAudioProcessorEditor::attachParameters()
         sliderAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(id), knob.getSlider()));
     };
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
-                     params::detune, params::spread, params::randomStart })
+                     params::detune, params::spread, params::randomStart, params::speed, params::formantKeep,
+                     params::formantShift })
         attach(layer.knob(id), id);
+    playbackAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::playback),
+                                                                             layer.getPlayback());
     attach(*header.master, params::master);
     voicesAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::voices), bottom.getVoices());
 }

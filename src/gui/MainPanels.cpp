@@ -226,6 +226,9 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "detune") return *detune;
     if (id == "spread") return *spread;
     if (id == "randstart") return *randomStart;
+    if (id == "speed") return *speed;
+    if (id == "keep") return *keep;
+    if (id == "shift") return *shift;
     jassert(id == "pan");
     return *pan;
 }

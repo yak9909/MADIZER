@@ -93,6 +93,7 @@ private:
     // プールの今の素材を、エンジンと保存する場所に入れ、画面に知らせる
     void materialInstalled(bool analyseNow);
     void analysisArrived(madizer::MaterialId id, int version, madizer::AnalysisPtr analysis, bool isFinal);
+    void retireEngineAnalysis(madizer::AnalysisPtr next);   // エンジンの解析を替える（古いものは預かる）
 
     juce::AudioProcessorValueTreeState state;
     madizer::MaterialPool pool;
@@ -116,13 +117,16 @@ private:
     struct Raw
     {
         std::atomic<float>*oct, *sem, *fin, *crs, *vol, *pan, *attack, *decay, *sustain, *release, *attackCurve, *decayCurve,
-            *releaseCurve, *bendUp, *bendDown, *master, *voices, *unison, *detune, *spread, *randomStart;
+            *releaseCurve, *bendUp, *bendDown, *master, *voices, *unison, *detune, *spread, *randomStart, *playback, *speed,
+            *formantKeep, *formantShift;
     } raw {};
 
     // 解析（メッセージスレッドだけで読み書きする）
     madizer::AnalysisPtr currentAnalysis;
     int currentAnalysisVersion = 0;
     bool analysing = false;
+    madizer::AnalysisPtr engineAnalysis;                  // エンジンに渡している解析
+    std::vector<madizer::AnalysisPtr> retiredAnalyses;    // ボイスがまだ持っているかもしれない古い解析
     // 最後に置く：最初に消える（裏のスレッドを止めてから、ほかのものを消す）
     madizer::AnalysisWorker analysisWorker;
 

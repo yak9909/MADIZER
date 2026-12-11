@@ -82,7 +82,7 @@ private:
 
     // パラメータとのつなぎ（D-080）。部品より後に作り、先に壊す
     std::vector<std::unique_ptr<juce::SliderParameterAttachment>> sliderAttachments;
-    std::unique_ptr<juce::ComboBoxParameterAttachment> voicesAttachment;
+    std::unique_ptr<juce::ComboBoxParameterAttachment> voicesAttachment, playbackAttachment;
     std::unique_ptr<ParamBridge> bridge;
 
     std::array<juce::Component*, 4> pages { &mainPage, &prePage, &modPage, &fxPage };

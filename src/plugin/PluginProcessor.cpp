@@ -14,7 +14,8 @@ MadizerAudioProcessor::MadizerAudioProcessor()
     raw = { p(params::oct), p(params::sem), p(params::fin), p(params::crs), p(params::vol), p(params::pan),
             p(params::attack), p(params::decay), p(params::sustain), p(params::release), p(params::attackCurve),
             p(params::decayCurve), p(params::releaseCurve), p(params::bendUp), p(params::bendDown), p(params::master),
-            p(params::voices), p(params::unison), p(params::detune), p(params::spread), p(params::randomStart) };
+            p(params::voices), p(params::unison), p(params::detune), p(params::spread), p(params::randomStart),
+            p(params::playback), p(params::speed), p(params::formantKeep), p(params::formantShift) };
 }
 
 void MadizerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -59,6 +60,8 @@ void MadizerAudioProcessor::applyParameters()
     engine.setMaxVoices(params::voiceChoices[(size_t) choice]);
     engine.setUnison({ juce::roundToInt(raw.unison->load()), raw.detune->load() / 100.0f, raw.spread->load() / 100.0f,
                        raw.randomStart->load() / 100.0f });
+    engine.setPlayback({ (madizer::PlaybackMethod) juce::jlimit(0, 3, juce::roundToInt(raw.playback->load())),
+                         raw.speed->load() / 100.0f, raw.formantKeep->load() / 100.0f, raw.formantShift->load() });
 }
 
 void MadizerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -121,6 +124,8 @@ void MadizerAudioProcessor::materialInstalled(bool analyseNow)
         materialFile = material->sourceFile;
         materialCrop = { material->cropStart, material->cropEnd };
     }
+    // 解析を先に外してから素材を替える（オーディオスレッドが新しい素材と古い解析を組み合わせないように）
+    retireEngineAnalysis(nullptr);
     engine.setMaterial(material);
     pool.collectGarbage();
     // 前の素材の解析はもう合わない：捨てて、走っているものも止める
@@ -157,10 +162,20 @@ void MadizerAudioProcessor::analysisArrived(madizer::MaterialId id, int version,
         return;   // 古い素材の解析
     currentAnalysis = std::move(analysis);
     currentAnalysisVersion = version;
+    retireEngineAnalysis(currentAnalysis);
     if (isFinal)
         analysing = false;
     if (onAnalysisChanged)
         onAnalysisChanged();
+}
+
+void MadizerAudioProcessor::retireEngineAnalysis(madizer::AnalysisPtr next)
+{
+    // エンジンとボイスが持っている古い解析は、ここで預かってからメッセージスレッドで解放する（包絡は数十 MB ある）
+    retiredAnalyses.push_back(engineAnalysis);
+    engineAnalysis = std::move(next);
+    engine.setAnalysis(engineAnalysis);
+    std::erase_if(retiredAnalyses, [](const madizer::AnalysisPtr& a) { return a == nullptr || a.use_count() == 1; });
 }
 
 madizer::AnalysisPtr MadizerAudioProcessor::getAnalysis() const
@@ -332,6 +347,7 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
                 materialCrop = crop;
             }
             materialLoaded = false;
+            retireEngineAnalysis(nullptr);
             engine.setMaterial(nullptr);
             currentAnalysis = nullptr;
             analysing = false;

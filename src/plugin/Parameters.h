@@ -30,6 +30,12 @@ inline constexpr const char* unison = "unison";
 inline constexpr const char* detune = "detune";
 inline constexpr const char* spread = "spread";
 inline constexpr const char* randomStart = "randstart";
+// 再生方式とフォルマント（05 §3.5・§3.6、M4）
+inline constexpr const char* playback = "playback";        // Resample・PSOLA・Resynth・Wavetable
+inline constexpr const char* speed = "speed";              // PSOLA・再合成の長さの速さ（%）
+inline constexpr const char* formantKeep = "keep";         // フォルマントを保つ割合（%）
+inline constexpr const char* formantShift = "shift";       // フォルマントを動かす半音
+inline const juce::StringArray playbackNames { "Resample", "PSOLA", "Resynth", "Wavetable" };
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V
