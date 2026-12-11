@@ -50,6 +50,8 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void showLayer(int index, const juce::String& name);
+    // パラメータにつなぐつまみ（D-080）："oct" "sem" "fin" "crs" "vol" "pan"
+    Knob& knob(const juce::String& id);
 
 private:
     void showMethodKnobs();   // 再生方式に合うつまみだけを出す（05 §3.6・§3.7）
@@ -78,10 +80,27 @@ enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker };
 //   ドラッグ → 範囲の選択。右クリックで伸び縮みの印を付け、印を左右にドラッグして伸び縮み（D-076。REAPER と同じ）
 //   Ctrl ＋ドラッグ → ループを探す範囲（D-067）。ループの両端の印をドラッグして動かす（Harmor と同じ）
 
-class WaveformView : public Panel
+// 押すと onClick を呼ぶ文字（SAMPLE の見出しのファイル名）
+class ClickLabel : public juce::Label
+{
+public:
+    std::function<void()> onClick;
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (onClick && e.mouseWasClicked() && !e.mods.isPopupMenu())
+            onClick();
+    }
+};
+
+class WaveformView : public Panel, public juce::FileDragAndDropTarget
 {
 public:
     explicit WaveformView(SampleModel& model);
+    // 素材の読み込み（D-080）：見出しのファイル名を押す、または波形の欄にファイルを落とす
+    std::function<void(const juce::File&)> onFileChosen;
+    void chooseFile();
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
     void paint(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
@@ -166,7 +185,8 @@ private:
 
     SampleModel& model;
     juce::String layerName { "Voice" };
-    std::vector<float> peaks;                 // 見本用の波形（決まった式で作る）
+    const std::vector<float>& peaks;          // 描く波形（SampleModel::peaks。素材を読むまでは見本の波形）
+    std::unique_ptr<juce::FileChooser> chooser;
     Drag drag = Drag::none;
     float dragAnchor = 0.0f, dragCurrent = 0.0f;   // 探す範囲を引いている間の両端
     float viewStart = 0.0f, viewLength = 1.0f;     // 表示している範囲
@@ -175,7 +195,8 @@ private:
     std::unique_ptr<Knob> sensitivity;
     juce::TextButton resliceButton { "RE-SLICE" }, autoLoopButton { "AUTO LOOP ALL" };
     IconButton prevLoop { "previous loop", IconButton::Icon::chevronLeft }, nextLoop { "next loop", IconButton::Icon::chevronRight };
-    juce::Label sourceLabel, sliceByLabel, loopLabel, candidateLabel;
+    ClickLabel sourceLabel;
+    juce::Label sliceByLabel, loopLabel, candidateLabel;
 };
 
 // SLICE：選んだスライスの設定（Slicex と同じく、選ぶと中身が切り替わる）。分けないときは REGION
@@ -268,6 +289,10 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void showSet(int setIndex, int sliceIndex);
+    // セットの値の出し入れ（D-080。セット 0 を ENV 1 のパラメータとつなぐ）。表示中のセットなら、つまみとグラフも直す
+    envscale::Adsr getSet(int index) const { return sets[(size_t) juce::jlimit(0, (int) sets.size() - 1, index)]; }
+    int getShownSet() const { return currentSet; }   // 選んでいるスライスのセット（段階 1 ではこのセットが鳴る）
+    void setSet(int index, const envscale::Adsr& e);
     juce::var saveState() const override;
     void loadState(const juce::var& state) override;
 

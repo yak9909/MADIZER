@@ -142,7 +142,7 @@ private:
     void setHoveredSlice(int index);
 
     SampleModel& model;
-    std::vector<float> peaks;
+    const std::vector<float>& peaks;   // SampleModel::peaks（素材を読むまでは見本の波形）
     bool hasFlatten = false, normalized = false, scrolling = false;
     pitchflatten::Params flatten;
     float viewStart = 0.0f, viewLength = 1.0f, scrollStartView = 0.0f;

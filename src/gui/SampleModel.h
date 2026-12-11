@@ -60,6 +60,11 @@ public:
 
     SampleModel() { reslice(transient); }
 
+    // 描く波形（区間ごとの絶対値の最大。0〜1）と素材の名前。素材を読み込むまでは見本の波形（D-080）。
+    // 素材はプロセッサが持つので、A/B と見本の中身の写し（toVar）には入れない
+    std::vector<float> peaks = demoPeaks();
+    juce::String sourceName { "voice_line.wav" };
+
     // 分け直す。手で直した内容（区切り、ループ、開始位置）は残さない（D-024）
     void reslice(int newMethod)
     {

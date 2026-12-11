@@ -215,6 +215,17 @@ void LayerPanel::showLayer(int index, const juce::String& name)
         knob->setModTarget(prefix + id);
 }
 
+Knob& LayerPanel::knob(const juce::String& id)
+{
+    if (id == "oct") return *oct;
+    if (id == "sem") return *sem;
+    if (id == "fin") return *fin;
+    if (id == "crs") return *crs;
+    if (id == "vol") return *vol;
+    jassert(id == "pan");
+    return *pan;
+}
+
 void LayerPanel::resized()
 {
     using namespace layout;
@@ -279,8 +290,12 @@ void LayerPanel::paint(juce::Graphics& g)
 }
 
 // ---- WaveformView ----
-WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(m), peaks(SampleModel::demoPeaks())
+WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(m), peaks(m.peaks)
 {
+    // 素材の読み込み（D-080）：見出しのファイル名を押して選ぶ。ファイルを落としても読み込む（isInterestedInFileDrag）
+    sourceLabel.setTooltip("Click to load an audio file (or drop one on the waveform)");
+    sourceLabel.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    sourceLabel.onClick = [this] { chooseFile(); };
 
     setupCaption(sliceByLabel, "SLICE BY");
     setupCombo(sliceMethod, SampleModel::methodNames(), model.getMethod());
@@ -374,7 +389,36 @@ void WaveformView::setLayerName(const juce::String& name)
     // 伸び縮みで素材の長さが変わったら、元の長さとの比を出す（D-076）
     const float length = model.stretchedLength();
     const auto stretched = std::abs(length - 1.0f) >= 0.005f ? "  /  length x" + juce::String(length, 2) : juce::String();
-    sourceLabel.setText(name + "  /  voice_line.wav  /  " + count + stretched, juce::dontSendNotification);
+    sourceLabel.setText(name + "  /  " + model.sourceName + "  /  " + count + stretched, juce::dontSendNotification);
+}
+
+void WaveformView::chooseFile()
+{
+    chooser = std::make_unique<juce::FileChooser>("Load an audio file", juce::File(), "*.wav;*.aiff;*.aif;*.flac");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [this](const juce::FileChooser& fc) {
+                             if (const auto file = fc.getResult(); file.existsAsFile() && onFileChosen)
+                                 onFileChosen(file);
+                         });
+}
+
+bool WaveformView::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (juce::File(f).hasFileExtension("wav;aiff;aif;flac"))
+            return true;
+    return false;
+}
+
+void WaveformView::filesDropped(const juce::StringArray& files, int, int)
+{
+    for (auto& f : files)
+        if (juce::File file(f); file.hasFileExtension("wav;aiff;aif;flac"))
+        {
+            if (onFileChosen)
+                onFileChosen(file);
+            return;
+        }
 }
 
 void WaveformView::refresh()
@@ -1659,6 +1703,15 @@ void EnvPanel::storeKnobs()
     e.sustain = s->getSlider().getValue();
     e.release = r->getSlider().getValue();
     graph.setEnvelope(e);
+}
+
+void EnvPanel::setSet(int index, const envscale::Adsr& e)
+{
+    if (index < 0 || index >= (int) sets.size())
+        return;
+    sets[(size_t) index] = e;
+    if (index == currentSet)
+        loadKnobs();
 }
 
 void EnvPanel::showSet(int setIndex, int sliceIndex)

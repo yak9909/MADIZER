@@ -2,10 +2,11 @@
 #include "gui/Layout.h"
 #include "gui/Palette.h"
 #include "gui/Widgets.h"
+#include "plugin/Parameters.h"
 #include "plugin/PluginProcessor.h"
 
 MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& processor)
-    : AudioProcessorEditor(processor)
+    : AudioProcessorEditor(processor), owner(processor)
 {
     setLookAndFeel(&lookAndFeel);
 
@@ -24,11 +25,84 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
 
     // 値・文字列の入力中以外はキーボード入力を受け取らない（D-016）
     madizer::gui::disableKeyboardFocus(*this);
+
+    // ---- プロセッサとのつなぎ（D-080）。順番が大事：写しを戻す → つなぐ（パラメータの値が部品に入る） ----
+    restoreSnapshot();
+    attachParameters();
+    bridge = std::make_unique<ParamBridge>(owner.getState(), mainPage.getEnvPanel());
+    lastSnapshotJson = juce::JSON::toString(snapshot(), true);
+    showMaterial();
+
+    mainPage.getWaveform().onFileChosen = [this](const juce::File& file) { owner.loadMaterialFile(file); };
+    owner.onMaterialChanged = [this] { showMaterial(); };
+    owner.onSnapshotRestored = [this] {
+        // 状態を戻したあと（DAW がプロジェクトを開いた）：つなぎを外してから写しを戻し、つなぎ直す
+        sliderAttachments.clear();
+        voicesAttachment.reset();
+        restoreSnapshot();
+        attachParameters();
+        bridge->pullFromParameters();
+        lastSnapshotJson = juce::JSON::toString(snapshot(), true);
+    };
+    bottom.onPitchWheel = [this](double value) {
+        const int wheel = juce::jlimit(0, 16383, juce::roundToInt((value + 1.0) * 8192.0));
+        owner.postGuiMidi(juce::MidiMessage::pitchWheel(1, wheel));
+    };
+    startTimer(1000);
 }
 
 MadizerAudioProcessorEditor::~MadizerAudioProcessorEditor()
 {
+    stopTimer();
+    storeSnapshot();
+    owner.onMaterialChanged = nullptr;
+    owner.onSnapshotRestored = nullptr;
     setLookAndFeel(nullptr);
+}
+
+// ---- プロセッサとのつなぎ（D-080） ----
+void MadizerAudioProcessorEditor::attachParameters()
+{
+    namespace params = madizer::params;
+    auto& state = owner.getState();
+    auto& layer = mainPage.getLayerPanel();
+    const auto attach = [&](madizer::gui::Knob& knob, const char* id) {
+        sliderAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(id), knob.getSlider()));
+    };
+    for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan })
+        attach(layer.knob(id), id);
+    attach(*header.master, params::master);
+    voicesAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::voices), bottom.getVoices());
+}
+
+juce::var MadizerAudioProcessorEditor::snapshot()
+{
+    return abSlots.toVar(captureState());
+}
+
+void MadizerAudioProcessorEditor::storeSnapshot()
+{
+    const auto snap = snapshot();
+    const auto json = juce::JSON::toString(snap, true);
+    if (json == lastSnapshotJson)
+        return;
+    owner.setEditorSnapshot(snap);
+    lastSnapshotJson = json;
+}
+
+void MadizerAudioProcessorEditor::restoreSnapshot()
+{
+    const auto current = abSlots.fromVar(owner.getEditorSnapshot());
+    if (!current.isVoid())
+        applyState(current);
+    header.ab.setSelected(abSlots.getActive());
+}
+
+void MadizerAudioProcessorEditor::showMaterial()
+{
+    const auto file = owner.getMaterialFile();
+    mainPage.showMaterial(owner.getMaterialPeaks(900), file == juce::File() ? juce::String() : file.getFileName());
+    prePage.repaint();
 }
 
 void MadizerAudioProcessorEditor::showPage(int index)

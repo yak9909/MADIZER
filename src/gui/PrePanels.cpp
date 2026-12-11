@@ -495,7 +495,7 @@ void HarmonicEqEditor::paint(juce::Graphics& g)
 }
 
 // ---- AnalysisView ----
-AnalysisView::AnalysisView(SampleModel& m) : Panel("pre-analysis", "ANALYSIS"), model(m), peaks(SampleModel::demoPeaks())
+AnalysisView::AnalysisView(SampleModel& m) : Panel("pre-analysis", "ANALYSIS"), model(m), peaks(m.peaks)
 {
 }
 

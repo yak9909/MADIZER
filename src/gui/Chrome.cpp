@@ -175,6 +175,10 @@ BottomBar::BottomBar(juce::MidiKeyboardState& state) : keyboard(state)
     pitchWheel.setRange(-1.0, 1.0);
     pitchWheel.setValue(0.0, juce::dontSendNotification);
     pitchWheel.onDragEnd = [this] { pitchWheel.setValue(0.0); }; // 手を離すと真ん中に戻る
+    pitchWheel.onValueChange = [this] {
+        if (onPitchWheel)
+            onPitchWheel(pitchWheel.getValue());
+    };
     modWheel.setRange(0.0, 1.0);
 
     for (auto [label, text] : { std::pair { &pitchLabel, "PITCH" }, { &modLabel, "MOD" } })
@@ -311,6 +315,13 @@ void MainPage::selectSlice(int index)
 void MainPage::refreshSelection()
 {
     selectSlice(model.getSelected());
+    waveform.refresh();
+}
+
+void MainPage::showMaterial(std::vector<float> peaks, const juce::String& name)
+{
+    model.peaks = peaks.empty() ? SampleModel::demoPeaks() : std::move(peaks);
+    model.sourceName = name.isEmpty() ? juce::String("voice_line.wav") : name;
     waveform.refresh();
 }
 

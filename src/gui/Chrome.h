@@ -61,6 +61,9 @@ public:
     explicit BottomBar(juce::MidiKeyboardState& state);
     void paint(juce::Graphics& g) override;
     void resized() override;
+    juce::ComboBox& getVoices() { return voices; }
+    juce::Slider& getPitchWheel() { return pitchWheel; }
+    std::function<void(double)> onPitchWheel;   // -1〜1。動かしたとき・手を離して真ん中に戻ったとき
 
 private:
     juce::Slider pitchWheel, modWheel;
@@ -95,6 +98,12 @@ public:
     SampleModel& getModel() { return model; }   // PRE ページと共有する
     LfoPanel& getLfoPanel() { return lfo; }     // MOD ページの LFO の大きな表示と共有する
     void refreshSelection();                    // ほかのページで選ぶスライスを変えたあと
+    // パラメータとのつなぎ（D-080）
+    EnvPanel& getEnvPanel() { return env; }
+    LayerPanel& getLayerPanel() { return layer; }
+    WaveformView& getWaveform() { return waveform; }
+    // 素材を読み込んだあと：波形と名前を差し替えて描き直す（peaks が空なら見本の波形のまま）
+    void showMaterial(std::vector<float> peaks, const juce::String& name);
 
 private:
     void selectSlice(int index);

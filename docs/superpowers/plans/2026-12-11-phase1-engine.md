@@ -153,7 +153,7 @@ TEST_CASE("gui pitch wheel bends sounding notes") { /* ノートオン → postG
 
 ### Task 6: 画面のつなぎ
 
-**Files:** Create `src/plugin/ParamBridge.h/.cpp`。Modify `PluginEditor.h/.cpp`、`gui/MainPanels.h/.cpp`（ENV のセット 0 の出し入れ、波形の素材、ファイルの読み込み）、`gui/Chrome.h/.cpp`（BottomBar の部品を外から触れるように）、`gui/SampleModel.h`（`peaks` と `sourceName` を持つ。A/B には入れない）、`gui/PrePanels.*`（ANALYSIS が `model.peaks` を描く）。Test `tests/GuiTests.cpp`。
+**Files:** Create `src/plugin/ParamBridge.h/.cpp`。Modify `PluginEditor.h/.cpp`、`gui/MainPanels.h/.cpp`（ENV のセットの出し入れ、波形の素材、ファイルの読み込み）、`gui/Chrome.h/.cpp`（BottomBar の部品を外から触れるように）、`gui/SampleModel.h`（`peaks` と `sourceName` を持つ。A/B には入れない）、`gui/PrePanels.*`（ANALYSIS が `model.peaks` を描く）。Test `tests/GuiTests.cpp`。
 
 **Interfaces（Produces）:**
 ```cpp
@@ -168,10 +168,10 @@ class WaveformView : public Panel, public juce::FileDragAndDropTarget {
 class LayerPanel { public: Knob& knob(const juce::String& id); };   // "oct" "sem" "fin" "crs" "vol" "pan"
 // MainPage：getEnvPanel()、getWaveform()、getLayerPanel()。BottomBar：getVoices()、getPitchWheel()
 // ParamBridge.h
-class ParamBridge : private juce::Timer {   // 30 Hz で ENV のセット 0 と APVTS を見比べ、変わった側からもう一方へ写す
+class ParamBridge : private juce::Timer {   // 30 Hz で ENV の画面に出ているセット と APVTS を見比べ、変わった側からもう一方へ写す
 public:
     ParamBridge(juce::AudioProcessorValueTreeState&, EnvPanel&);
-    void pullFromParameters();   // 画面を開いたとき：APVTS の値でセット 0 を直す
+    void pullFromParameters();   // 画面を開いたとき：APVTS の値で画面に出ているセット を直す
 };
 ```
 エディタのコンストラクタの順番：部品を作る → `applyState(写しの今の組)`・A/B の組を戻す → つまみと VOICES のつなぎ（`SliderParameterAttachment`・`ComboBoxParameterAttachment`）を作る → `bridge.pullFromParameters()` → 素材があれば波形を出す。つまみの値の文字は `Knob` の書式のまま（`textFromValue` をつなぎのあとで付け直す）。

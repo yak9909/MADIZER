@@ -35,6 +35,7 @@ target_sources(MADIZER PRIVATE
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
+    src/plugin/ParamBridge.cpp
     src/gui/MadizerLookAndFeel.cpp
     src/gui/Skin.cpp
     src/gui/Widgets.cpp
@@ -78,6 +79,7 @@ add_executable(madizer_tests
     tests/SmokeTests.cpp
     tests/CoreTests.cpp
     tests/ProcessorTests.cpp
+    tests/BindingTests.cpp
     tests/GuiTests.cpp
     tests/EnvScaleTests.cpp
     tests/SampleModelTests.cpp

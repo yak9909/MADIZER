@@ -31,6 +31,27 @@ public:
         return clipboard;
     }
 
+    // 保存用（D-080）：選んでいる組の番号と、2 つの組（選んでいる組は current で置き換える）
+    juce::var toVar(const juce::var& current) const
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty("active", active);
+        o->setProperty("slots", juce::Array<juce::var> { active == 0 ? current : slots[0], active == 1 ? current : slots[1] });
+        return juce::var(o);
+    }
+
+    // 保存したものを戻し、選んでいる組の状態を返す（無ければ void）
+    juce::var fromVar(const juce::var& v)
+    {
+        const auto* list = v["slots"].getArray();
+        if (list == nullptr || list->size() != 2)
+            return {};
+        slots[0] = (*list)[0];
+        slots[1] = (*list)[1];
+        active = juce::jlimit(0, 1, (int) v["active"]);
+        return slots[active];
+    }
+
 private:
     juce::var slots[2];
     juce::var clipboard;
