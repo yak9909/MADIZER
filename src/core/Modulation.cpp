@@ -1,4 +1,5 @@
 #include "core/Modulation.h"
+#include "core/Ranges.h"
 
 #include <cmath>
 
@@ -106,7 +107,7 @@ juce::NormalisableRange<float> modTargetRange(ModTarget t)
     const int i = (int) t;
     if (i >= (int) ModTarget::envFirst && i <= (int) ModTarget::envLast)
         return (i - (int) ModTarget::envFirst) % 4 == 2 ? juce::NormalisableRange<float> { 0.0f, 1.0f }
-                                                         : skewedAround(0.0f, 10000.0f, 500.0f);
+                                                         : ranges::envTime<float>();
     if (i >= (int) ModTarget::lfoFirst && i <= (int) ModTarget::lfoLast)
         return (i - (int) ModTarget::lfoFirst) % 3 == 0 ? skewedAround(0.01f, 40.0f, 2.0f) : skewedAround(0.0f, 4000.0f, 500.0f);
     return { 0.0f, 1.0f };

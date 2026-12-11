@@ -1,4 +1,5 @@
 #include "plugin/Parameters.h"
+#include "core/Ranges.h"
 
 namespace madizer::params
 {
@@ -12,11 +13,10 @@ std::unique_ptr<juce::AudioParameterFloat> number(const juce::String& id, const 
                                                        juce::AudioParameterFloatAttributes().withLabel(unit));
 }
 
-// ENV の時間：画面のつまみと同じく、真ん中が 500 ms
+// ENV の時間：画面のつまみと同じ指数の形（ranges::envTime。真ん中が 500 ms、0 の近くが細かい）
 std::unique_ptr<juce::AudioParameterFloat> time(const char* id, const char* name, float initial)
 {
-    juce::NormalisableRange<float> range(0.0f, 10000.0f, 1.0f);
-    range.setSkewForCentre(500.0f);
+    const auto range = madizer::ranges::envTime<float>();
     return std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { id, 1 }, name, range, initial,
                                                        juce::AudioParameterFloatAttributes().withLabel("ms"));
 }

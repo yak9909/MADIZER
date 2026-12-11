@@ -80,7 +80,7 @@ private:
 };
 
 // SAMPLE の右クリックのメニューの項目（D-076）：範囲の両端に印、その位置に印、印を消す
-enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker, cropSample, addSlice, removeSlice };
+enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker, cropSample, addSlice, removeSlice, findLoop };
 
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
 // ふつうのサンプラーとしても使う（10 §3.5.1）：
@@ -110,7 +110,11 @@ public:
     std::function<void()> onCropRequested;
     void setCropAvailable(bool available) { cropAvailable = available; }
     void reslice();   // 今の SLICE BY と SENS で分け直す（D-024：手で直した内容は残さない）
-    int boundaryAt(int x) const;   // x の近く（5 画素）にあるスライスの区切りの番号。なければ −1
+    int boundaryAt(int x) const;
+    // スライスの区切り（スライスの印）をつかめる所：区切りの線の ±6 px か、番号の札（スライス 2 から。札はその区切りのつまみ）。
+    // なければ -1（2026-12-12 の指摘「SLICE マーカーを編集する機能がない」：線しかつかめず、印もカーソルもなかった）
+    int boundaryAtPoint(juce::Point<int> p) const;
+    juce::Rectangle<float> sliceTag(int index) const;   // x の近く（5 画素）にあるスライスの区切りの番号。なければ −1
     void chooseFile();
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
@@ -262,6 +266,10 @@ public:
     double getVisibleMs() const;
     std::function<void(bool)> onLockChanged;
     std::function<void(const envscale::Adsr&)> onCurveChanged;   // 丸でカーブを変えたあと
+    // 点のドラッグで時間・サステインを変えたあと（Serum・Vital と同じ操作。2026-12-12 の要望）
+    std::function<void(const envscale::Adsr&)> onPointsChanged;
+    int pointAt(juce::Point<float> pos) const;   // 動かせる点（1：ATTACK の頂点、2：DECAY の終わり、3：サステインの終わり、4：RELEASE の終わり）。なければ -1
+    juce::Point<float> pointPosition(int index) const { return geometry().p[(size_t) juce::jlimit(0, 4, index)]; }
 
     // カーブの丸の位置（グラフの座標）。押せない区間（幅や高さがほとんどない）は空
     std::optional<juce::Point<float>> curveHandle(int segment) const;
@@ -284,6 +292,8 @@ private:
     double frozenMs = 1000.0;    // ドラッグ中に保つ表示の長さ
     double dragStartMs = 1000.0;
     int dragCurve = -1, hoverCurve = -1;
+    int dragPoint = -1, hoverPoint = -1;
+    envscale::Adsr dragStartEnv;
     double dragStartPower = 0.0;
 };
 

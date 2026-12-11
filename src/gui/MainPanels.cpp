@@ -1,5 +1,6 @@
 #include "gui/Demo.h"
 #include "gui/MainPanels.h"
+#include "core/Ranges.h"
 #include "gui/Layout.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/Skin.h"
@@ -397,7 +398,23 @@ int WaveformView::boundaryAt(int x) const
     if (model.isWhole())
         return -1;
     const float t = toTime(x);
-    return model.boundaryNear(t, std::abs(toTime(x + 5) - t));
+    return model.boundaryNear(t, std::abs(toTime(x + 6) - t));
+}
+
+juce::Rectangle<float> WaveformView::sliceTag(int index) const
+{
+    const float waveTop = (float) cursorLane().getBottom();
+    return { toX(model.region(index).start), waveTop + 4.0f, 22.0f, 16.0f };
+}
+
+int WaveformView::boundaryAtPoint(juce::Point<int> p) const
+{
+    if (model.isWhole() || ! waveBounds().contains(p) || cursorLane().contains(p))
+        return -1;
+    for (int i = 1; i < model.size(); ++i)
+        if (sliceTag(i).expanded(2.0f).contains(p.toFloat()))
+            return i;   // 区切りの番号はスライスの番号（そのスライスの始まり）
+    return boundaryAt(p.x);
 }
 
 void WaveformView::reslice()
@@ -432,7 +449,7 @@ void WaveformView::updateCandidateLabel()
     const auto list = model.loopCandidates(i);
     juce::String text;
     if (! s.hasSearchRange())
-        text = "CTRL+DRAG AREA";   // 探す範囲を引くまで候補はない（D-067）
+        text = "SELECT > FIND";   // 範囲を選んで右クリックの Find Loop で探すまで候補はない（D-067）
     else if (s.loop == SliceSettings::loopOff)
         text = "OFF";
     else if (s.candidate < 0 || s.candidate >= (int) list.size())
@@ -657,7 +674,7 @@ void WaveformView::paint(juce::Graphics& g)
     // 操作のヒント（見出しの行。以前は下の行に置いていた）
     g.setColour(palette::textDim().withAlpha(0.45f));
     g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
-    g.drawText("TOP: START   DRAG: SELECT   CTRL + DRAG: LOOP AREA", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
+    g.drawText("TOP: START   DRAG: SELECT   RIGHT CLICK: MENU", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
                juce::Justification::centredLeft);
 
     const auto area = waveBounds();
@@ -1030,7 +1047,7 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
         markerMoved = false;
         clearSelection();
     }
-    else if (const int boundary = drag == Drag::none && ! e.mods.isCtrlDown() ? boundaryAt(e.x) : -1; boundary >= 0)
+    else if (const int boundary = drag == Drag::none ? boundaryAtPoint(e.getPosition()) : -1; boundary >= 0)
     {
         // スライスの区切りの線をつかむ（04 §3.2.4。M1）：前のスライスの終わりとこのスライスの始まりを一緒に動かす
         drag = Drag::boundary;
@@ -1042,14 +1059,6 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     {
         model.select(model.regionAt(t));
         model.setPlayStart(model.getSelected(), t);
-    }
-    else if (drag == Drag::none && e.mods.isCtrlDown())
-    {
-        model.select(model.regionAt(t));
-        // 探す範囲を引く（D-067）。手を離したときに候補を探す
-        dragAnchor = t;
-        dragCurrent = t;
-        drag = Drag::searchNew;
     }
     else if (drag == Drag::none)
     {
@@ -1189,6 +1198,11 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
     juce::PopupMenu menu;
     const float t = toTime(x);
     const int y = cursorLane().getBottom() + 20;   // 印の線の上の高さ（x だけで判断する）
+    // ループを探す（D-067）：普通に選んだ範囲の中から候補を探す（2026-12-12 の指摘「SEARCH は普通の範囲選択と独立させない。
+    // 選択範囲を指定し、コンテキストメニューから実行する」）
+    const bool inSelection = hasSelection() && t >= selectionStart && t <= selectionEnd;
+    menu.addItem(id(StretchMenuItem::findLoop), "Find Loop in Selection", inSelection);
+    menu.addSeparator();
     if (stretchMarkerAt({ x, y }) >= 0)
         menu.addItem(id(StretchMenuItem::removeMarker), "Remove Stretch Marker");
     else if (hasSelection() && t >= selectionStart && t <= selectionEnd)
@@ -1224,6 +1238,19 @@ void WaveformView::runStretchMenu(int x, int result)
             sliceMethod.setSelectedItemIndex(model.getMethod(), juce::dontSendNotification);
             clearSelection();
             refresh();
+            if (onSliceSelected)
+                onSliceSelected(model.getSelected());
+        }
+        return;
+    }
+    if ((StretchMenuItem) result == StretchMenuItem::findLoop)
+    {
+        if (hasSelection())
+        {
+            // 範囲の真ん中のスライスで探す（範囲はそのスライスの中に収める）
+            model.select(model.regionAt((selectionStart + selectionEnd) * 0.5f));
+            setSearchRange(selectionStart, selectionEnd);
+            clearSelection();
             if (onSliceSelected)
                 onSliceSelected(model.getSelected());
         }
@@ -1316,7 +1343,7 @@ void WaveformView::mouseMove(const juce::MouseEvent& e)
         return;
     }
     const auto hit = hitTest(e.getPosition());
-    if (hit == Drag::none && stretchMarkerAt(e.getPosition()) >= 0)
+    if (hit == Drag::none && (stretchMarkerAt(e.getPosition()) >= 0 || boundaryAtPoint(e.getPosition()) >= 0))
     {
         setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
         return;
@@ -1543,6 +1570,16 @@ std::optional<juce::Point<float>> EnvGraph::curveHandle(int segment) const
     return h;
 }
 
+int EnvGraph::pointAt(juce::Point<float> pos) const
+{
+    const auto g = geometry();
+    // 重なったときは後ろの点（RELEASE → サステイン → DECAY → ATTACK）を先に取る。0 ms の区間でも右の点をつかめるように
+    for (int i = 4; i >= 1; --i)
+        if (g.p[(size_t) i].getDistanceFrom(pos) <= envHitRadius && g.plot.contains(g.p[(size_t) i]))
+            return i;
+    return -1;
+}
+
 int EnvGraph::curveAt(juce::Point<float> pos) const
 {
     for (int i = 0; i < envscale::numCurves; ++i)
@@ -1554,13 +1591,24 @@ int EnvGraph::curveAt(juce::Point<float> pos) const
 void EnvGraph::mouseDown(const juce::MouseEvent& e)
 {
     dragStartMs = getVisibleMs();
-    dragCurve = e.mods.isPopupMenu() ? -1 : curveAt(e.position);
+    dragPoint = e.mods.isPopupMenu() ? -1 : pointAt(e.position);
+    dragCurve = e.mods.isPopupMenu() || dragPoint >= 0 ? -1 : curveAt(e.position);
     if (dragCurve >= 0)
         dragStartPower = envscale::curveOf(env, dragCurve);
+    if (dragPoint >= 0)
+    {
+        dragStartEnv = env;
+        beginEdit();   // ドラッグの間は縮尺を止める（つかんだ点がカーソルから離れない）
+    }
 }
 
 void EnvGraph::mouseUp(const juce::MouseEvent&)
 {
+    if (dragPoint >= 0)
+    {
+        dragPoint = -1;
+        endEdit();
+    }
     if (dragCurve >= 0)
     {
         dragCurve = -1;
@@ -1583,26 +1631,54 @@ void EnvGraph::mouseDoubleClick(const juce::MouseEvent& e)
 
 void EnvGraph::mouseMove(const juce::MouseEvent& e)
 {
-    const int i = curveAt(e.position);
-    if (i != hoverCurve)
+    const int p = pointAt(e.position);
+    const int i = p >= 0 ? -1 : curveAt(e.position);
+    if (i != hoverCurve || p != hoverPoint)
     {
         hoverCurve = i;
+        hoverPoint = p;
         repaint();
     }
-    setMouseCursor(i >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor(p >= 0 ? juce::MouseCursor::DraggingHandCursor
+                          : (i >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor));
 }
 
 void EnvGraph::mouseExit(const juce::MouseEvent&)
 {
-    if (hoverCurve >= 0)
+    if (hoverCurve >= 0 || hoverPoint >= 0)
     {
-        hoverCurve = -1;
+        hoverCurve = hoverPoint = -1;
         repaint();
     }
 }
 
 void EnvGraph::mouseDrag(const juce::MouseEvent& e)
 {
+    if (dragPoint >= 0)
+    {
+        // 左右：その点の区間の時間（ATTACK・DECAY・RELEASE）。上下：サステイン（DECAY の終わりとサステインの終わり）
+        const auto g = geometry();
+        const double msPerPixel = getVisibleMs() / juce::jmax(1.0f, g.inner.getWidth());
+        const double dt = e.getDistanceFromDragStartX() * msPerPixel;
+        const double dy = -e.getDistanceFromDragStartY() / juce::jmax(1.0f, g.inner.getHeight());
+        const auto clampTime = [](double ms) { return juce::jlimit(0.0, 10000.0, ms); };
+        env = dragStartEnv;
+        if (dragPoint == 1)
+            env.attack = clampTime(dragStartEnv.attack + dt);
+        else if (dragPoint == 2)
+        {
+            env.decay = clampTime(dragStartEnv.decay + dt);
+            env.sustain = juce::jlimit(0.0, 1.0, dragStartEnv.sustain + dy);
+        }
+        else if (dragPoint == 3)
+            env.sustain = juce::jlimit(0.0, 1.0, dragStartEnv.sustain + dy);
+        else if (dragPoint == 4)
+            env.release = clampTime(dragStartEnv.release + dt);
+        if (onPointsChanged)
+            onPointsChanged(env);
+        repaint();
+        return;
+    }
     if (dragCurve >= 0)
     {
         // LFO の区間の丸と同じ：上へドラッグで、丸が上へ動く向きに曲げる（12 px で 1）
@@ -1707,13 +1783,18 @@ void EnvGraph::paint(juce::Graphics& g)
     g.setFont(uiFont(10.0f, true));
     g.drawText("NOTE OFF", juce::Rectangle<float>(p3.x + 4.0f, plot.getY() + 4.0f, 64.0f, 14.0f), juce::Justification::centredLeft);
 
-    for (auto p : { p1, p2, p3 })
+    // 動かせる点（ドラッグで時間・サステイン）。カーソルを乗せた点・つかんだ点は大きく
+    const std::array<juce::Point<float>, 4> points { p1, p2, p3, p4 };
+    for (int i = 0; i < 4; ++i)
     {
+        const auto p = points[(size_t) i];
+        const bool hot = i + 1 == hoverPoint || i + 1 == dragPoint;
+        const float r = hot ? 6.0f : 5.0f;
         g.setColour(palette::well());
-        g.fillEllipse(p.x - 5.0f, p.y - 5.0f, 10.0f, 10.0f);
+        g.fillEllipse(p.x - r, p.y - r, r * 2.0f, r * 2.0f);
         juce::Path ring;
-        ring.addEllipse(p.x - 4.0f, p.y - 4.0f, 8.0f, 8.0f);
-        skin::strokeGlow(g, ring, palette::line, 2.0f);
+        ring.addEllipse(p.x - (r - 1.0f), p.y - (r - 1.0f), (r - 1.0f) * 2.0f, (r - 1.0f) * 2.0f);
+        skin::strokeGlow(g, ring, hot ? palette::line.brighter(0.3f) : palette::line, 2.0f);
     }
 
     // カーブを曲げる丸（区間の真ん中。LFO と同じ小さな輪）
@@ -1743,14 +1824,28 @@ EnvPanel::EnvPanel() : Panel("env", "ENV")
     d = std::make_unique<Knob>("DECAY", 0.0, 10000.0, 320.0, " ms");
     s = std::make_unique<Knob>("SUSTAIN", 0.0, 1.0, 0.72, "", 2);
     r = std::make_unique<Knob>("RELEASE", 0.0, 10000.0, 180.0, " ms");
-    for (auto* k : { a.get(), d.get(), r.get() })
-        k->getSlider().setSkewFactorFromMidPoint(500.0);
+    for (auto* k : { a.get(), d.get(), r.get() })   // パラメータと同じ指数の形（0 の近くが細かい。ranges::envTime）
+        k->getSlider().setNormalisableRange(madizer::ranges::envTime<double>());
+    for (auto* k : { a.get(), d.get(), r.get() })   // 10 ms より短いときは小数 1 桁まで出す
+    {
+        k->textFromValue = [](double v) { return juce::String(v, v < 10.0 ? 1 : 0) + " ms"; };
+        k->updateValueText();
+    }
 
     lockButton.raisedStyle = true;
     lockButton.setClickingTogglesState(true);
     lockButton.setTooltip("Fit the envelope to the view");
     lockButton.onClick = [this] { graph.setLocked(lockButton.getToggleState()); };
     graph.onLockChanged = [this](bool isLocked) { lockButton.setToggleState(isLocked, juce::dontSendNotification); };
+    graph.onPointsChanged = [this](const envscale::Adsr& edited) {
+        sets[(size_t) shownIndex()] = edited;
+        loading = true;   // つまみの通知でセットを書き直さない（値は同じ）
+        a->getSlider().setValue(edited.attack, juce::sendNotificationSync);
+        d->getSlider().setValue(edited.decay, juce::sendNotificationSync);
+        s->getSlider().setValue(edited.sustain, juce::sendNotificationSync);
+        r->getSlider().setValue(edited.release, juce::sendNotificationSync);
+        loading = false;
+    };
     graph.onCurveChanged = [this](const envscale::Adsr& shaped) {
         auto& e = sets[(size_t) shownIndex()];
         e.attackCurve = shaped.attackCurve;

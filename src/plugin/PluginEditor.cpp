@@ -1,5 +1,6 @@
 #include "plugin/PluginEditor.h"
 #include "gui/Demo.h"
+#include "gui/HostFocus.h"
 #include "gui/Layout.h"
 #include "gui/Palette.h"
 #include "gui/Widgets.h"
@@ -393,6 +394,8 @@ void MadizerAudioProcessorEditor::dragOperationEnded(const juce::DragAndDropTarg
 {
     modulationHub.dragging = {};
     modulationHub.changed();
+    // ドラッグの写しが取ったキーボードのフォーカスを DAW の窓に返す（写しが消えてから。D-016）
+    madizer::gui::giveBackHostFocusAsync(*this);
 }
 
 // ---- A/B（10 §3.9）----

@@ -1,4 +1,5 @@
 #include "gui/Modulation.h"
+#include "gui/HostFocus.h"
 #include "gui/MadizerLookAndFeel.h"
 #include "gui/Palette.h"
 #include "gui/Skin.h"
@@ -126,6 +127,9 @@ void ModSourceHandle::mouseDrag(const juce::MouseEvent& e)
     hub->dragging = source;
     hub->changed();
     const juce::Point<int> offset(-w / 2, -30);
+    // JUCE のドラッグの写しは Esc を受けるためにキーボードのフォーカスを取る（juce_DragAndDropContainer.cpp）。
+    // 取る前の DAW の窓を覚えておき、ドラッグが終わったら返す（D-016。エディタの dragOperationEnded）
+    rememberHostFocus(*this);
     container->startDragging(modDragPrefix + source, this, juce::ScaledImage(image), false, &offset);
 }
 } // namespace madizer::gui
