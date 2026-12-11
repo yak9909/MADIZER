@@ -102,11 +102,13 @@ public:
         for (size_t i = 0; i < modEnvs.size(); ++i)
             modEnvs[i].setSettings(settings[i]);
     }
-    void advanceModEnvelopes(int samples)
+    // つなぎが使う ENV だけ進める（使わない ENV の値は使われないので、止めたままでよい）
+    void advanceModEnvelopes(int samples, bool env2, bool env3, bool env4)
     {
-        for (auto& e : modEnvs)
-            for (int k = 0; k < samples && e.isActive(); ++k)
-                e.next();
+        const bool used[] { env2, env3, env4 };
+        for (size_t i = 0; i < modEnvs.size(); ++i)
+            for (int k = 0; used[i] && k < samples && modEnvs[i].isActive(); ++k)
+                modEnvs[i].next();
     }
     float modEnvLevel(int index) const { return modEnvs[(size_t) index].level(); }
     float noteVelocity() const { return velocity; }

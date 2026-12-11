@@ -65,6 +65,8 @@ public:
     void setMacros(const std::array<float, 8>& values) { macros = values; }
     void setTempo(double bpm) { tempo = bpm; }
     static constexpr int modulationStep = 32;   // この数のサンプルごとに変調の値を求め直す
+    // LFO の速さを変調する。Hz ならつまみの範囲（0.01〜40 Hz）の割合、拍に合わせるときは長さの番号（0〜8）の割合で動かす
+    static double modulatedLfoHz(const LfoSpec& lfo, float offset, double bpm);
 
     void process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi);   // out を消してから描く
     int activeVoiceCount() const;
@@ -80,7 +82,7 @@ private:
     void fillGlobalSources(ModSourceValues& values) const;   // MACRO・演奏情報・Sync の LFO
     ModSourceValues voiceSources(SamplerVoice& v) const;     // ボイスのソースを全部（blockModMap がある時だけ呼ぶ）
     static float lfoGain(double fadeMs, double delayMs, double elapsedSec);   // DELAY のあいだ 0、FADE IN で 1 へ
-    double modulatedLfoHz(const LfoSpec& lfo, float offset) const;
+
     static AdsrSettings modulatedEnvelope(AdsrSettings e, int env, const std::array<float, modTargetCount>& offsets);   // env 0〜3
     const AdsrSettings& envelopeFor(const RegionSpec& r) const;   // セット B ならリージョンの並びの値、A なら ENV 1
     void startVoice(int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote);   // ユニゾンぶん
@@ -135,6 +137,7 @@ private:
     float masterDb = 0.0f;
     std::atomic<ModMapPtr> modMap;
     ModMapPtr blockModMap;   // ブロックの頭で読んだもの（オーディオスレッドだけ。古いものはプロセッサが預かる）
+    std::array<bool, modSourceCount> usedSources {};   // blockModMap のつなぎが使うソース
     std::array<float, 8> macros {};
     double tempo = 120.0;
     float modWheel = 0.0f, aftertouch = 0.0f, noteRandom = 0.0f;

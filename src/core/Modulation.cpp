@@ -131,7 +131,7 @@ double lfoDivisionBeats(int division)
     return beats[(size_t) juce::jlimit(0, (int) beats.size() - 1, division)];
 }
 
-double LfoSpec::frequency(double bpm) const
+double LfoSpec::frequencyOf(int timing, float rateHz, int division, double bpm)
 {
     if (timing == hz)
         return juce::jmax(0.0, (double) rateHz);

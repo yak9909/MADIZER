@@ -273,8 +273,15 @@ TEST_CASE("measure playback methods", "[.][bench]")
     const auto id = pool.add("saw", {}, fs, buffer);
     const auto analysis = madizer::analyse(pool.get(id)->audio, fs, madizer::AnalysisSettings {});
     const auto table = madizer::makeWavetableFromAnalysis(*analysis);
+    // つなぎあり（M5）：LFO 1 → FIN、LFO 2 → SHIFT、ENV 2 → CRS、MACRO 1 → LFO 1 の RATE
+    auto links = std::make_shared<madizer::ModMap>();
+    links->links = { { madizer::ModSource::lfo1, madizer::ModTarget::fin, 0.2f, true },
+                     { (madizer::ModSource) ((int) madizer::ModSource::lfo1 + 1), madizer::ModTarget::shift, 0.3f, true },
+                     { (madizer::ModSource) ((int) madizer::ModSource::env1 + 1), madizer::ModTarget::crs, 0.1f, false },
+                     { madizer::ModSource::macro1, madizer::lfoTarget(0, 0), 0.3f, false } };
+    for (const bool withLinks : { false, true })
     for (const int method : { 0, 1, 2, 3 })
-        for (const auto [notes, unison] : { std::pair { 8, 1 }, std::pair { 1, 16 } })
+        for (const auto [notes, unison] : { std::pair { 8, 1 }, std::pair { 1, 16 }, std::pair { 8, 16 } })
         {
             madizer::Engine engine;
             engine.prepare(fs, 512);
@@ -286,6 +293,11 @@ TEST_CASE("measure playback methods", "[.][bench]")
             p.method = (madizer::PlaybackMethod) method;
             engine.setPlayback(p);
             engine.setUnison({ unison, 0.3f, 0.5f, 0.0f });
+            if (withLinks)
+            {
+                engine.setModMap(links);
+                engine.setMacros({ 0.5f });
+            }
             juce::MidiBuffer midi;
             for (int k = 0; k < notes; ++k)
                 midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
@@ -294,7 +306,7 @@ TEST_CASE("measure playback methods", "[.][bench]")
                 for (int b = 0; b < (int) (fs / 512); ++b)
                     engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
             });
-            std::cout << madizer::params::playbackNames[method] << " " << notes << " notes x UNI " << unison << ": " << ms
+            std::cout << (withLinks ? "[4 links] " : "") << madizer::params::playbackNames[method] << " " << notes << " notes x UNI " << unison << ": " << ms
                       << " ms per second (" << ms / 10.0 << " % of real time)\n";
         }
 }

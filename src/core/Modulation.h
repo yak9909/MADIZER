@@ -74,7 +74,8 @@ struct LfoSpec
     float fadeMs = 0.0f, delayMs = 0.0f;
     LfoSpec();             // 形はサイン
     float valueAt(double phase, bool once) const;   // once（Envelope）なら 1 を越えたら終わりの値
-    double frequency(double bpm) const;             // 1 秒あたりの周期の数
+    double frequency(double bpm) const { return frequencyOf(timing, rateHz, division, bpm); }   // 1 秒あたりの周期の数
+    static double frequencyOf(int timing, float rateHz, int division, double bpm);
     bool operator==(const LfoSpec&) const = default;
 };
 

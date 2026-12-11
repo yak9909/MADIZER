@@ -160,6 +160,72 @@ TEST_CASE("an LFO rate can be modulated, in Hz and in beats", "[core][modulation
     REQUIRE(modTargetRange(envTarget(1, 2)).end == 1.0f);   // サステインは 0〜1
 }
 
+TEST_CASE("tempo LFO rates are modulated by whole divisions", "[core][modulation]")
+{
+    LfoSpec l;
+    l.timing = LfoSpec::tempo;
+    l.division = 5;   // 1/4、120 BPM で 2 Hz
+    REQUIRE(Engine::modulatedLfoHz(l, 0.0f, 120.0) == Approx(2.0));
+    REQUIRE(Engine::modulatedLfoHz(l, 1.0f / 8.0f, 120.0) == Approx(4.0));    // 1/8
+    REQUIRE(Engine::modulatedLfoHz(l, 0.04f, 120.0) == Approx(2.0));          // 半分に届かなければ同じ長さ
+    REQUIRE(Engine::modulatedLfoHz(l, -1.0f, 120.0) == Approx(2.0 / 32.0));   // 8 bar
+    l.timing = LfoSpec::hz;
+    REQUIRE(Engine::modulatedLfoHz(l, 1.0f, 120.0) == Approx(40.0));
+}
+
+TEST_CASE("a modulated LFO rate makes the phase run faster", "[core][modulation]")
+{
+    // 1 回だけ（Envelope）の上りののこぎりを CRS に。1 Hz なら 100 ms ではまだ途中、RATE を 40 Hz にすると終わって 1 オクターブ上
+    std::array<LfoSpec, 6> lfos;
+    for (int k = 0; k <= lfoTableSize; ++k)
+        lfos[0].table[(size_t) k] = (float) k / lfoTableSize;
+    lfos[0].mode = LfoSpec::envelope;
+    lfos[0].rateHz = 1.0f;
+    Engine slow, fast;
+    prepare(slow);
+    prepare(fast);
+    setLinks(slow, { { ModSource::lfo1, ModTarget::crs, octaveUp, false } }, lfos);
+    setLinks(fast, { { ModSource::lfo1, ModTarget::crs, octaveUp, false }, { ModSource::macro1, lfoTarget(0, 0), 1.0f, false } }, lfos);
+    fast.setMacros({ 1.0f });
+    render(slow, 4800, noteOnAt0());
+    render(fast, 4800, noteOnAt0());
+    auto a = render(slow, 4800);
+    auto b = render(fast, 4800);
+    REQUIRE(test::estimateFrequency(a, sr) < 560.0);
+    REQUIRE(test::estimateFrequency(b, sr) == Approx(880.0).margin(2.0));
+}
+
+TEST_CASE("unison DET without links detunes the outer voices by the knob", "[core][modulation]")
+{
+    // 2 つのボイスを左右の端へ（SPREAD 100%）。左は位置 -1：DET 100% で 50 セント下
+    Engine e;
+    prepare(e);
+    e.setUnison({ 2, 1.0f, 1.0f, 0.0f });
+    auto out = render(e, 24000, noteOnAt0());
+    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(440.0 * std::pow(2.0, -0.5 / 12.0)).margin(1.0));
+}
+
+TEST_CASE("unison RAND moves the start of each voice", "[core][modulation]")
+{
+    // 上りの直線の素材：最初のサンプルの値が、開始位置を表す。ATTACK 0 で、左（位置 -1 のボイスだけ）を見る
+    juce::AudioBuffer<float> ramp(1, (int) sr);
+    for (int i = 0; i < ramp.getNumSamples(); ++i)
+        ramp.setSample(0, i, (float) i / (float) ramp.getNumSamples());
+    const auto firstSample = [&](float randomStart) {
+        Engine e;
+        e.prepare(sr, 512);
+        e.setMaterial(test::makeMaterial(ramp, sr));
+        AdsrSettings env;
+        env.attackSec = 0.0f;
+        e.setAdsrSettings(env);
+        e.setUnison({ 2, 0.0f, 1.0f, randomStart });
+        auto out = render(e, 64, noteOnAt0());
+        return out.getSample(0, 1);
+    };
+    REQUIRE(firstSample(0.0f) < 1e-4f);
+    REQUIRE(firstSample(1.0f) > 1e-4f);   // 最大 50 ms 後ろから（乱数が 0.002 未満だと 4 サンプルに届かない）
+}
+
 TEST_CASE("an envelope-mode LFO stops at the end of its shape", "[core][modulation]")
 {
     LfoSpec l;

@@ -95,6 +95,11 @@ void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi
     blockMap = regionMap.load();
     blockAnalysis = analysisPtr.load();
     blockModMap = modMap.load();
+    // つなぎが使うソース（使わない ENV 2〜4 は進めない、解析は読まない）
+    usedSources.fill(false);
+    if (blockModMap != nullptr)
+        for (const auto& l : blockModMap->links)
+            usedSources[(size_t) l.source] = true;
     // マスターの音量：グローバルのつなぐ先は、最後に鳴らし始めたボイスの値を使う（D-047）。ブロックの頭で 1 回
     {
         SamplerVoice* latest = nullptr;
@@ -142,9 +147,11 @@ void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi
 // modulationStep ごとに区切り、区切りの頭で変調を当てはめてから描く
 void Engine::render(juce::AudioBuffer<float>& out, int start, int count)
 {
+    // つなぎがなければ値は動かないので、区切らずに描く（M4 までと同じ重さ）
+    const bool modulated = blockModMap != nullptr && !blockModMap->links.empty();
     while (count > 0)
     {
-        const int n = juce::jmin(count, modulationStep);
+        const int n = modulated ? juce::jmin(count, modulationStep) : count;
         modulateVoices(n);
         for (auto& v : voices)
             v.renderAdd(out, start, n);
@@ -168,7 +175,8 @@ void Engine::modulateVoices(int samples)
             if (state.elapsedSec * 1000.0 >= state.lfoDelayMs[i])
                 state.lfoPhase[i] += state.lfoHz[i] * seconds;
         state.elapsedSec += seconds;
-        v.advanceModEnvelopes(samples);
+        v.advanceModEnvelopes(samples, usedSources[(size_t) ModSource::env1 + 1], usedSources[(size_t) ModSource::env1 + 2],
+                              usedSources[(size_t) ModSource::env1 + 3]);
     }
     // Sync の LFO は全ボイスで 1 つ。速さは変調しない（つまみの値）
     for (size_t i = 0; i < map.lfos.size(); ++i)
@@ -189,16 +197,14 @@ float Engine::lfoGain(double fadeMs, double delayMs, double elapsedSec)
 }
 
 // LFO の速さを変調する。Hz ならつまみの範囲で、拍に合わせるときは長さの番号（0〜8）の割合で動かす
-double Engine::modulatedLfoHz(const LfoSpec& lfo, float offset) const
+double Engine::modulatedLfoHz(const LfoSpec& lfo, float offset, double bpm)
 {
     if (offset == 0.0f)
-        return lfo.frequency(tempo);
-    LfoSpec moved = lfo;
+        return lfo.frequency(bpm);
     if (lfo.timing == LfoSpec::hz)
-        moved.rateHz = modulatedValue(lfoTarget(0, 0), lfo.rateHz, offset);
-    else
-        moved.division = juce::roundToInt(juce::jlimit(0.0f, 1.0f, (float) lfo.division / 8.0f + offset) * 8.0f);
-    return moved.frequency(tempo);
+        return LfoSpec::frequencyOf(lfo.timing, modulatedValue(lfoTarget(0, 0), lfo.rateHz, offset), lfo.division, bpm);
+    const int division = juce::roundToInt(juce::jlimit(0.0f, 1.0f, (float) lfo.division / 8.0f + offset) * 8.0f);
+    return LfoSpec::frequencyOf(lfo.timing, lfo.rateHz, division, bpm);
 }
 
 AdsrSettings Engine::modulatedEnvelope(AdsrSettings e, int env, const std::array<float, modTargetCount>& offsets)
@@ -226,13 +232,17 @@ ModSourceValues Engine::voiceSources(SamplerVoice& v) const
     {
         const auto& lfo = blockModMap->lfos[i];
         const auto source = (ModSource) ((int) ModSource::lfo1 + (int) i);
+        if (!usedSources[(size_t) source])
+            continue;   // どのつなぎも使わない LFO は求めない（位相は進める）
         const float gain = lfoGain(state.lfoFadeMs[i], state.lfoDelayMs[i], state.elapsedSec);
         const float y = lfo.mode == LfoSpec::sync ? values.uni[(size_t) source]
                                                   : lfo.valueAt(state.lfoPhase[i], lfo.mode == LfoSpec::envelope);
         values.setScaled(source, y, gain);
     }
     // 解析のソース（D-044）：今読んでいる所の音量（−60〜0 dB を 0〜1）、有声か、代表ピッチからのずれ（±1 半音を 0〜1）
-    if (const auto* a = v.matchingAnalysis(); a != nullptr && a->frameCount() > 0)
+    const bool wantsAnalysis = usedSources[(size_t) ModSource::loudness] || usedSources[(size_t) ModSource::voiced]
+                               || usedSources[(size_t) ModSource::pitchDrift];
+    if (const auto* a = wantsAnalysis ? v.matchingAnalysis() : nullptr; a != nullptr && a->frameCount() > 0)
     {
         const int frame = a->frameAt((int) v.playPosition());
         values.set(ModSource::loudness, juce::jlimit(0.0f, 1.0f, (a->loudnessDb[(size_t) frame] + 60.0f) / 60.0f));
@@ -293,7 +303,7 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     for (int i = 0; i < (int) map.lfos.size(); ++i)
     {
         const auto& lfo = map.lfos[(size_t) i];
-        state.lfoHz[(size_t) i] = modulatedLfoHz(lfo, at(lfoTarget(i, 0)));
+        state.lfoHz[(size_t) i] = modulatedLfoHz(lfo, at(lfoTarget(i, 0)), tempo);
         state.lfoFadeMs[(size_t) i] = modulatedValue(lfoTarget(i, 1), lfo.fadeMs, at(lfoTarget(i, 1)));
         state.lfoDelayMs[(size_t) i] = modulatedValue(lfoTarget(i, 2), lfo.delayMs, at(lfoTarget(i, 2)));
     }
