@@ -109,8 +109,20 @@ public:
     // 素材を読み込んだあと：波形と名前を差し替えて描き直す（peaks が空なら見本の波形のまま）
     void showMaterial(std::vector<float> peaks, const juce::String& name);
 
+    // レイヤー（M6b）：スライスの区切りと設定・伸び縮みの印はレイヤーごとに持ち、選んだレイヤーのものを出す。
+    // ステップ列は全体で 1 本（D-038）なので、替えても残す
+    LayerList& getLayerList() { return layers; }
+    int getCurrentLayer() const { return currentLayer; }
+    void selectLayer(int index);
+    std::function<void(int oldLayer, int newLayer)> onLayerChanged;   // レイヤーを替えたあと（エディタがつなぎ直す）
+
 private:
     void selectSlice(int index);
+    juce::var layerModelVar() const;   // 今のモデルの中身（ステップ列は除かない。読むときに今のステップ列で上書きする）
+    void loadLayerModel(const juce::var& v);
+    int currentLayer = 0;
+    std::array<juce::var, 4> layerModels;   // 出していないレイヤーの中身（出しているレイヤーの分は model にある）
+    juce::var defaultModel;                 // 中身のないレイヤーを初めて出すときの形
 
     SampleModel model;   // 部品より先に作る
     LayerList layers;

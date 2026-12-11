@@ -44,9 +44,14 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
     // 値・文字列の入力中以外はキーボード入力を受け取らない（D-016）
     madizer::gui::disableKeyboardFocus(*this);
 
+    // レイヤー（M6b）：替えたら LAYER のつまみをつなぎ直し、PRE の中身を出し入れする。写しを戻す前につなぐ
+    defaultPreState = prePage.saveState();
+    mainPage.onLayerChanged = [this](int oldLayer, int newLayer) { layerChanged(oldLayer, newLayer); };
+
     // ---- プロセッサとのつなぎ（D-080）。順番が大事：写しを戻す → つなぐ（パラメータの値が部品に入る） ----
     restoreSnapshot();
     attachParameters();
+    updateLayerRows();
     bridge = std::make_unique<ParamBridge>(owner.getState(), mainPage.getEnvPanel());
     updateAnalysisViews();
     lastSnapshotJson = juce::JSON::toString(snapshot(), true);
@@ -54,54 +59,55 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
 
     // 画面から読み込んだときは、切り取り窓を開き、閉じてから解析を頼む（設計書 §3-6）
     mainPage.getWaveform().onFileChosen = [this](const juce::File& file) {
-        if (owner.loadMaterialFile(file, false))
+        if (owner.loadMaterialFile(file, false, shownLayer()))
         {
-            resliceOnAnalysis = true;
+            resliceOnAnalysis[(size_t) shownLayer()] = true;
             openCropWindow();
         }
     };
     mainPage.getWaveform().onCropRequested = [this] { openCropWindow(); };
     mainPage.getSequencePanel().onPositionChosen = [this](int step) { owner.setSequencePosition(step); };
     cropWindow.onApply = [this](juce::Range<juce::int64> range) {
-        if (range != owner.getMaterialCrop())
-            resliceOnAnalysis = true;   // 切り直したら、前の区切りは別の音を指すので分け直す
-        owner.setMaterialCrop(range.getStart(), range.getEnd());
+        const int layer = shownLayer();
+        if (range != owner.getMaterialCrop(layer))
+            resliceOnAnalysis[(size_t) layer] = true;   // 切り直したら、前の区切りは別の音を指すので分け直す
+        owner.setMaterialCrop(range.getStart(), range.getEnd(), layer);
     };
     cropWindow.onCancel = [this] {
         // 最初の読み込みで取り消したときは全体のまま。まだ解析していなければ頼む
-        if (!owner.isAnalysing() && owner.getAnalysis() == nullptr)
-            owner.requestAnalysis();
+        const int layer = shownLayer();
+        if (!owner.isAnalysing(layer) && owner.getAnalysis(layer) == nullptr)
+            owner.requestAnalysis(layer);
     };
-    // 画面はまだレイヤー 1 だけを出す（M6b でレイヤーを選べるようにする）
+    // 出しているレイヤーのものだけを画面に出す。ほかのレイヤーの分け直しは、そのレイヤーを出したときに行う
     owner.onMaterialChanged = [this](int layer) {
-        if (layer != 0)
+        updateLayerRows();
+        if (layer != shownLayer())
             return;
         showMaterial();
         updateAnalysisViews();
     };
     owner.onAnalysisChanged = [this](int layer) {
-        if (layer != 0)
+        if (layer != shownLayer())
             return;
         showMaterial();   // 見出しの ANALYZING・代表ピッチ
         updateAnalysisViews();
-        // 画面から読み込んだ（切り直した）素材は、最初の解析が届いたら今の分け方で分け直す（見本の区切りを残さない）。
-        // プロジェクトを開いたときは分け直さない（保存したスライスを消さないため）
-        if (resliceOnAnalysis && owner.getAnalysis() != nullptr)
-        {
-            resliceOnAnalysis = false;
-            mainPage.getWaveform().reslice();
-        }
+        resliceIfPending();
     };
     owner.onSnapshotRestored = [this] {
         // 状態を戻したあと（DAW がプロジェクトを開いた）：つなぎを外してから写しを戻し、つなぎ直す。
         // 切り取り窓は前の素材の長さと波形を持っているので、開いていたら閉じる
         cropWindow.dismiss();
         sliderAttachments.clear();
+        layerAttachments.clear();
+        for (auto& a : powerAttachments)
+            a.reset();
         voicesAttachment.reset();
         playbackAttachment.reset();
         waveAttachment.reset();
         restoreSnapshot();
         attachParameters();
+        updateLayerRows();
         bridge->pullFromParameters();
         updateAnalysisViews();   // 戻したスライスの範囲で、ループ候補を選び直す
         lastSnapshotJson = juce::JSON::toString(snapshot(), true);
@@ -122,6 +128,7 @@ void MadizerAudioProcessorEditor::timerCallback()
 {
     pushRegionMap();
     pushModMap();
+    updateLayerRows();
     mainPage.getSequencePanel().setPosition(owner.getSequencePosition());
     if (++timerTicks % 20 == 0)
         storeSnapshot();
@@ -131,7 +138,8 @@ void MadizerAudioProcessorEditor::pushRegionMap()
 {
     // 位置は伸び縮みの印を無視した素材の割合（D-076 の伸ばし方は M4 で決める）。
     // 素材がないときは送らない（画面の見本のスライスで、保存した並びを消さないため）
-    const auto n = owner.getMaterialLength();
+    const int layer = shownLayer();
+    const auto n = owner.getMaterialLength(layer);
     if (n <= 0)
         return;
     using madizer::gui::SliceSettings;
@@ -143,7 +151,7 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     map.steps = model.steps;
     for (const auto& m : model.getStretchMarkers())   // 伸び縮みの印（割合 → サンプル）
         map.stretch.push_back({ (double) m.source * (double) n, (double) m.position * (double) n });
-    const auto analysis = owner.getAnalysis();
+    const auto analysis = owner.getAnalysis(layer);
     for (int i = 0; i < model.size(); ++i)
     {
         const auto& region = model.region(i);
@@ -173,7 +181,7 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     const auto b = mainPage.getEnvPanel().getSet(1);
     map.envB = { (float) b.attack / 1000.0f, (float) b.decay / 1000.0f, (float) b.sustain, (float) b.release / 1000.0f,
                  (float) b.attackCurve, (float) b.decayCurve, (float) b.releaseCurve };
-    owner.setRegionMap(map);   // 同じなら何もしない
+    owner.setRegionMap(map, layer);   // 同じなら何もしない
 }
 
 void MadizerAudioProcessorEditor::pushModMap()
@@ -212,6 +220,11 @@ void MadizerAudioProcessorEditor::pushModMap()
         map.envs[(size_t) i] = { (float) e.attack / 1000.0f, (float) e.decay / 1000.0f, (float) e.sustain, (float) e.release / 1000.0f,
                                  (float) e.attackCurve, (float) e.decayCurve, (float) e.releaseCurve };
     }
+    // ENV 1 のセット B（全レイヤーで共通。M6b）
+    const auto b = mainPage.getEnvPanel().getSet(1);
+    map.hasEnvB = true;
+    map.envB = { (float) b.attack / 1000.0f, (float) b.decay / 1000.0f, (float) b.sustain, (float) b.release / 1000.0f,
+                 (float) b.attackCurve, (float) b.decayCurve, (float) b.releaseCurve };
     owner.setModMap(map);   // 同じなら何もしない
 }
 
@@ -230,21 +243,78 @@ void MadizerAudioProcessorEditor::attachParameters()
 {
     namespace params = madizer::params;
     auto& state = owner.getState();
-    auto& layer = mainPage.getLayerPanel();
     const auto attach = [&](madizer::gui::Knob& knob, const juce::String& id) {
         sliderAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(id), knob.getSlider()));
     };
-    for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
-                     params::detune, params::spread, params::randomStart, params::speed, params::formantKeep,
-                     params::formantShift, params::frame, params::scan })
-        attach(layer.knob(id), id);
-    playbackAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::playback),
-                                                                             layer.getPlayback());
-    waveAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::wave), layer.getWave());
+    attachLayerParameters();
+    for (int l = 0; l < 4; ++l)
+        powerAttachments[(size_t) l] = std::make_unique<juce::ButtonParameterAttachment>(
+            *state.getParameter(params::layerOnId(l)), mainPage.getLayerList().getPower(l));
     attach(*header.master, params::master);
     for (int i = 0; i < 8; ++i)
         attach(bottom.getMacros().knob(i), params::macroId(i));
     voicesAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::voices), bottom.getVoices());
+}
+
+void MadizerAudioProcessorEditor::attachLayerParameters()
+{
+    namespace params = madizer::params;
+    auto& state = owner.getState();
+    auto& panel = mainPage.getLayerPanel();
+    const int layer = shownLayer();
+    layerAttachments.clear();
+    playbackAttachment.reset();
+    waveAttachment.reset();
+    for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
+                     params::detune, params::spread, params::randomStart, params::speed, params::formantKeep,
+                     params::formantShift, params::frame, params::scan })
+        layerAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(params::layerId(id, layer)),
+                                                                                     panel.knob(id).getSlider()));
+    playbackAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::layerId(params::playback, layer)),
+                                                                             panel.getPlayback());
+    waveAttachment = std::make_unique<juce::ComboBoxParameterAttachment>(*state.getParameter(params::layerId(params::wave, layer)),
+                                                                         panel.getWave());
+}
+
+void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
+{
+    // PRE の中身をレイヤーごとに出し入れする（A/B で戻している間は、PRE は後で写しから戻すので写さない）
+    if (! restoringState)
+    {
+        preStates[(size_t) oldLayer] = prePage.saveState();
+        const auto next = preStates[(size_t) newLayer];
+        prePage.loadState(next.isVoid() ? defaultPreState : next);
+        preStates[(size_t) newLayer] = juce::var();
+    }
+    attachLayerParameters();
+    showMaterial();
+    updateAnalysisViews();
+    updateLayerRows();
+    resliceIfPending();
+}
+
+void MadizerAudioProcessorEditor::resliceIfPending()
+{
+    // 画面から読み込んだ（切り直した）素材は、最初の解析が届いたら今の分け方で分け直す（見本の区切りを残さない）。
+    // プロジェクトを開いたときは分け直さない（保存したスライスを消さないため）
+    const int layer = shownLayer();
+    if (resliceOnAnalysis[(size_t) layer] && owner.getAnalysis(layer) != nullptr)
+    {
+        resliceOnAnalysis[(size_t) layer] = false;
+        mainPage.getWaveform().reslice();
+    }
+}
+
+void MadizerAudioProcessorEditor::updateLayerRows()
+{
+    auto& list = mainPage.getLayerList();
+    for (int l = 0; l < 4; ++l)
+    {
+        const auto file = owner.getMaterialFile(l);
+        const int method = juce::roundToInt(owner.getState().getRawParameterValue(madizer::params::layerId(madizer::params::playback, l))->load());
+        list.setRow(l, file != juce::File() ? file.getFileNameWithoutExtension() : juce::String("(empty)"),
+                    madizer::params::playbackNames[juce::jlimit(0, 3, method)]);
+    }
 }
 
 juce::var MadizerAudioProcessorEditor::snapshot()
@@ -266,27 +336,28 @@ void MadizerAudioProcessorEditor::restoreSnapshot()
 {
     const auto current = abSlots.fromVar(owner.getEditorSnapshot());
     if (!current.isVoid())
-        applyState(current);
+        applyState(current, false);
     header.ab.setSelected(abSlots.getActive());
 }
 
 void MadizerAudioProcessorEditor::showMaterial()
 {
     // 文字は英語（D-059）。素材がないときは見本の波形のまま、読み込み方を出す
-    const auto file = owner.getMaterialFile();
+    const int layer = shownLayer();
+    const auto file = owner.getMaterialFile(layer);
     juce::String name;
-    if (owner.isMaterialLoaded())
+    if (owner.isMaterialLoaded(layer))
     {
         // 解析の様子（段階 2）：解析中、代表ピッチ（素材全体）、Harvest で求め直している間は REFINING
         name = file.getFileName();
-        const auto analysis = owner.getAnalysis();
+        const auto analysis = owner.getAnalysis(layer);
         if (analysis == nullptr)
-            name += owner.isAnalysing() ? "  /  ANALYZING" : "";
+            name += owner.isAnalysing(layer) ? "  /  ANALYZING" : "";
         else
         {
             const float hz = madizer::representativePitch(*analysis, 0, analysis->numSamples);
             name += "  /  " + (hz > 0.0f ? pitchName(hz) : juce::String("NO PITCH"));
-            if (owner.isAnalysing())
+            if (owner.isAnalysing(layer))
                 name += "  /  REFINING";
         }
     }
@@ -294,8 +365,8 @@ void MadizerAudioProcessorEditor::showMaterial()
         name = "MISSING: " + file.getFileName();
     else
         name = "NO FILE - CLICK TO LOAD";
-    mainPage.showMaterial(owner.getMaterialPeaks(900), name);
-    mainPage.getWaveform().setCropAvailable(owner.isMaterialLoaded());
+    mainPage.showMaterial(owner.getMaterialPeaks(900, layer), name);
+    mainPage.getWaveform().setCropAvailable(owner.isMaterialLoaded(layer));
     prePage.repaint();
 }
 
@@ -396,20 +467,61 @@ juce::var MadizerAudioProcessorEditor::captureState()
     o->setProperty("holders", holders);
     o->setProperty("values", values);
     o->setProperty("modulation", modulationHub.matrix.toVar());
+    // レイヤー（M6b）：出していないレイヤーの PRE と、4 レイヤー分のパラメータ（部品の値には出しているレイヤーの分しか入らない）
+    juce::Array<juce::var> pre, layerParams;
+    for (int l = 0; l < 4; ++l)
+    {
+        pre.add(l == shownLayer() ? juce::var() : preStates[(size_t) l]);
+        auto* values = new juce::DynamicObject();
+        for (auto* id : madizer::params::layerParams)
+        {
+            const auto full = madizer::params::layerId(id, l);
+            values->setProperty(full, owner.getState().getRawParameterValue(full)->load());
+        }
+        layerParams.add(juce::var(values));
+    }
+    auto* layers = new juce::DynamicObject();
+    layers->setProperty("pre", pre);
+    layers->setProperty("params", layerParams);
+    o->setProperty("layers", juce::var(layers));
     return juce::var(o);
 }
 
-void MadizerAudioProcessorEditor::applyState(const juce::var& state)
+void MadizerAudioProcessorEditor::applyState(const juce::var& state, bool setParameters)
 {
     const auto* holders = state["holders"].getArray();
     const auto* values = state["values"].getArray();
     if (holders == nullptr || values == nullptr)
         return;
-    // 先に部品の中の状態を戻し（スライスの数などが決まる）、そのあとで部品の値を戻す
+    // レイヤー（M6b）：先に出していないレイヤーの PRE とパラメータを戻す（M6a までの写しにはない）
+    const juce::ScopedValueSetter<bool> restoring(restoringState, true);
+    const auto& layers = state["layers"];
+    for (int l = 0; l < 4; ++l)
+        preStates[(size_t) l] = juce::var();
+    if (const auto* pre = layers["pre"].getArray())
+        for (int l = 0; l < juce::jmin(4, pre->size()); ++l)
+            preStates[(size_t) l] = (*pre)[l];
+    if (setParameters)
+        if (const auto* list = layers["params"].getArray())
+            for (const auto& item : *list)
+                if (const auto* obj = item.getDynamicObject())
+                    for (const auto& [name, value] : obj->getProperties())
+                        if (auto* p = owner.getState().getParameter(name.toString()))
+                        {
+                            const float normalised = p->convertTo0to1((float) value);
+                            if (std::abs(p->getValue() - normalised) > 1e-7f)
+                            {
+                                p->beginChangeGesture();
+                                p->setValueNotifyingHost(normalised);
+                                p->endChangeGesture();
+                            }
+                        }
+    // 先に部品の中の状態を戻し（スライスの数・出しているレイヤーが決まる）、そのあとで部品の値を戻す
     // PRE は MAIN のあと：分け直しの回数を MAIN の区切りと合わせて戻してから、スライスのチェーンを戻す
     int index = 0;
     for (auto* root : abRoots())
         loadHolders(*root, *holders, index);
+    preStates[(size_t) shownLayer()] = juce::var();
     index = 0;
     for (auto* root : abRoots())
         loadValues(*root, *values, index);
@@ -459,9 +571,10 @@ void MadizerAudioProcessorEditor::updateAnalysisViews()
     using madizer::gui::LoopCandidate;
     auto& model = mainPage.getModel();
     auto& view = prePage.getAnalysisView();
-    const auto analysis = owner.getAnalysis();
+    const int layer = shownLayer();
+    const auto analysis = owner.getAnalysis(layer);
     ++analysisViewVersion;
-    if (!owner.isMaterialLoaded())
+    if (!owner.isMaterialLoaded(layer))
     {
         // 素材がない：見本の候補と見本のピッチ
         model.setCandidateSource({}, analysisViewVersion);
@@ -521,17 +634,18 @@ void MadizerAudioProcessorEditor::updateAnalysisViews()
 
 void MadizerAudioProcessorEditor::openCropWindow()
 {
-    if (!owner.isMaterialLoaded())
+    const int layer = shownLayer();
+    if (!owner.isMaterialLoaded(layer))
         return;
     madizer::gui::CropWindow::Source source;
-    source.name = owner.getMaterialFile().getFileName();
-    source.peaks = owner.getOriginalPeaks(1400);
-    source.length = owner.getOriginalLength();
-    source.sampleRate = owner.getMaterialSampleRate();
-    source.snap = [this](juce::int64 pos) { return owner.snapToZeroCrossing(pos); };
-    source.trim = [this](juce::Range<juce::int64> range) { return owner.trimSilence(range); };
-    source.preview = [this](juce::Range<juce::int64> range) { owner.startPreview(range); };
+    source.name = owner.getMaterialFile(layer).getFileName();
+    source.peaks = owner.getOriginalPeaks(1400, layer);
+    source.length = owner.getOriginalLength(layer);
+    source.sampleRate = owner.getMaterialSampleRate(layer);
+    source.snap = [this, layer](juce::int64 pos) { return owner.snapToZeroCrossing(pos, layer); };
+    source.trim = [this, layer](juce::Range<juce::int64> range) { return owner.trimSilence(range, layer); };
+    source.preview = [this, layer](juce::Range<juce::int64> range) { owner.startPreview(range, layer); };
     source.stopPreview = [this] { owner.stopPreview(); };
     source.isPreviewing = [this] { return owner.isPreviewing(); };
-    cropWindow.open(std::move(source), owner.getMaterialCrop());
+    cropWindow.open(std::move(source), owner.getMaterialCrop(layer));
 }

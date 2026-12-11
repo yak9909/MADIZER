@@ -66,8 +66,27 @@ LayerList::LayerList() : Panel("layers", "LAYERS")
         powerButtons[i]->setClickingTogglesState(true);
         powerButtons[i]->setToggleState(rows[i].used, juce::dontSendNotification);
         powerButtons[i]->addMouseListener(this, false);   // ホバーの印のため（mouseMove の注）
+        powerButtons[i]->onStateChange = [this] { repaint(); };   // オンオフで名前の明るさを変える
         addAndMakeVisible(*powerButtons[i]);
     }
+}
+
+void LayerList::setRow(int index, const juce::String& name, const juce::String& detail)
+{
+    auto& row = rows[(size_t) juce::jlimit(0, 3, index)];
+    if (row.name == name && row.detail == detail)
+        return;
+    row.name = name;
+    row.detail = detail;
+    repaint();
+}
+
+void LayerList::setSelected(int index)
+{
+    if (index == selected)
+        return;
+    selected = juce::jlimit(0, 3, index);
+    repaint();
 }
 
 juce::Rectangle<int> LayerList::rowBounds(int index) const
@@ -91,7 +110,8 @@ void LayerList::paint(juce::Graphics& g)
         g.drawText(juce::String(i + 1), numberBox, juce::Justification::centred);
 
         row.removeFromRight(layout::layerRow); // 電源ボタン
-        g.setColour(info.used ? (isSelected ? palette::line : palette::text) : palette::textDim());
+        const bool on = powerButtons[(size_t) i]->getToggleState();
+        g.setColour(on ? (isSelected ? palette::line : palette::text) : palette::textDim());
         g.setFont(uiFont(12.0f, isSelected));
         g.drawText(info.name, row, juce::Justification::centredLeft);
         g.setColour(palette::textDim());

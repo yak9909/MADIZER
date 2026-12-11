@@ -333,11 +333,15 @@ void Engine::applyMix(SamplerVoice& v, const RegionSpec& r, LayerMix mix) const
     v.setGain(left, right);
 }
 
-// ENV 1 のセット B は全レイヤーで共通（今はレイヤー 1 のリージョンの並びが持つ。M6b で全体の場所へ移す）
+// ENV 1 のセット B は全レイヤーで共通。モジュレーションと一緒に送る（M6b）。M6a までの保存ではレイヤー 1 のリージョンの並びのもの
 const AdsrSettings& Engine::envelopeFor(const RegionSpec& r) const
 {
+    if (r.envSet != 1)
+        return adsr;
+    if (blockModMap != nullptr && blockModMap->hasEnvB)
+        return blockModMap->envB;
     const auto& map = layers[0].blockMap;
-    return r.envSet == 1 && map != nullptr ? map->envB : adsr;
+    return map != nullptr ? map->envB : adsr;
 }
 
 // 高さはボイスが鳴らしている素材のサンプルレートで決まる（途中で素材を差し替えても、鳴っているボイスは古い素材のまま）。

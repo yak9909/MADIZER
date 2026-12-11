@@ -196,6 +196,12 @@ juce::var toVar(const ModMap& map)
     o->setProperty("links", links);
     o->setProperty("lfos", lfos);
     o->setProperty("envs", envs);
+    if (map.hasEnvB)
+    {
+        const auto& e = map.envB;
+        o->setProperty("envB", juce::Array<juce::var> { e.attackSec, e.decaySec, e.sustainLevel, e.releaseSec, e.attackCurve,
+                                                        e.decayCurve, e.releaseCurve });
+    }
     return juce::var(o);
 }
 
@@ -234,6 +240,12 @@ ModMap modMapFromVar(const juce::var& v)
             const auto at = [&e](int k) { return (float) (double) e[k]; };
             map.envs[(size_t) i] = { at(0), at(1), at(2), at(3), at(4), at(5), at(6) };
         }
+    if (const auto& e = v["envB"]; e.size() >= 7)
+    {
+        const auto at = [&e](int k) { return (float) (double) e[k]; };
+        map.hasEnvB = true;
+        map.envB = { at(0), at(1), at(2), at(3), at(4), at(5), at(6) };
+    }
     return map;
 }
 } // namespace madizer

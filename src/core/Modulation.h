@@ -91,6 +91,9 @@ struct ModMap
     // ENV 2〜4（ボイスごと。ノートを押すと最初から、ENV 1 がリリースに入るとリリース）
     std::array<AdsrSettings, 3> envs { AdsrSettings { 0.0f, 0.5f, 0.0f, 0.2f }, AdsrSettings { 0.0f, 0.5f, 0.0f, 0.2f },
                                        AdsrSettings { 0.0f, 0.5f, 0.0f, 0.2f } };
+    // ENV 1 のセット B（全レイヤーで共通。M6b）。M6a までの保存にはないので、そのときはレイヤー 1 のリージョンの並びのものを使う
+    bool hasEnvB = false;
+    AdsrSettings envB;
     bool operator==(const ModMap&) const = default;
 };
 

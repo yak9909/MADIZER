@@ -283,10 +283,8 @@ MainPage::MainPage()
                                 (juce::Component*) &sequence })
         addAndMakeVisible(c);
 
-    layers.onSelect = [this](int index) {
-        layer.showLayer(index, layers.getName(index));
-        waveform.setLayerName(layers.getName(index));
-    };
+    layers.onSelect = [this](int index) { selectLayer(index); };
+    defaultModel = model.toVar();
     waveform.onSliceSelected = [this](int index) { selectSlice(index); };
     // 波形の上で開始位置・ループを動かしたら、SLICE の欄の値（START、LOOP）を合わせる
     waveform.onRegionEdited = [this] {
@@ -330,18 +328,75 @@ void MainPage::showMaterial(std::vector<float> peaks, const juce::String& name)
     waveform.refresh();
 }
 
-juce::var MainPage::saveState() const
+juce::var MainPage::layerModelVar() const
 {
     return model.toVar();
 }
 
+void MainPage::loadLayerModel(const juce::var& v)
+{
+    const auto steps = model.steps;   // ステップ列は全体で 1 本
+    model.fromVar(v.isVoid() ? defaultModel : v);
+    model.steps = steps;
+}
+
+void MainPage::selectLayer(int index)
+{
+    index = juce::jlimit(0, (int) layerModels.size() - 1, index);
+    layers.setSelected(index);
+    if (index == currentLayer)
+        return;
+    const int old = currentLayer;
+    layerModels[(size_t) old] = layerModelVar();
+    loadLayerModel(layerModels[(size_t) index]);
+    layerModels[(size_t) index] = juce::var();
+    currentLayer = index;
+    layer.showLayer(index, layers.getName(index));
+    waveform.setLayerName(layers.getName(index));
+    waveform.clearSelection();
+    waveform.refresh();
+    selectSlice(model.getSelected());
+    sequence.refresh();
+    if (onLayerChanged)
+        onLayerChanged(old, index);
+}
+
+// A/B と保存：今のモデル（ステップ列を含む）・ほかのレイヤーの中身・選んでいるレイヤー（M6b）。
+// M6a までの形（モデルの中身だけ）も読める（レイヤー 1 の中身として）
+juce::var MainPage::saveState() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty("model", model.toVar());
+    juce::Array<juce::var> others;
+    for (size_t i = 0; i < layerModels.size(); ++i)
+        others.add((int) i == currentLayer ? juce::var() : layerModels[i]);
+    o->setProperty("layerModels", others);
+    o->setProperty("currentLayer", currentLayer);
+    return juce::var(o);
+}
+
 void MainPage::loadState(const juce::var& state)
 {
-    model.fromVar(state);
+    const bool layered = state.hasProperty("model");
+    const int old = currentLayer;
+    const int next = layered ? juce::jlimit(0, (int) layerModels.size() - 1, (int) state["currentLayer"]) : 0;
+    for (size_t i = 0; i < layerModels.size(); ++i)
+        layerModels[i] = juce::var();
+    if (const auto* others = state["layerModels"].getArray())
+        for (int i = 0; i < juce::jmin(others->size(), (int) layerModels.size()); ++i)
+            layerModels[(size_t) i] = (*others)[i];
+    model.fromVar(layered ? state["model"] : state);
+    layerModels[(size_t) next] = juce::var();
+    currentLayer = next;
+    layers.setSelected(next);
+    layer.showLayer(next, layers.getName(next));
+    waveform.setLayerName(layers.getName(next));
     waveform.clearSelection();   // A/B：範囲は前の設定のものなので消す
     waveform.refresh();
     selectSlice(model.getSelected());
     sequence.refresh();
+    if (old != next && onLayerChanged)
+        onLayerChanged(old, next);
 }
 
 void MainPage::paint(juce::Graphics& g)

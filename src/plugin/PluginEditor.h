@@ -31,7 +31,9 @@ public:
 
     // A/B（10 §3.9）：画面の設定一式を取り出す・戻す
     juce::var captureState();
-    void applyState(const juce::var& state);
+    // setParameters が true（A/B の切り替え・貼り付け）なら、4 レイヤー分のパラメータも写しの値にする。
+    // 画面を開くとき（写しを戻すとき）はパラメータが正なので false（D-080）
+    void applyState(const juce::var& state, bool setParameters = true);
     void switchAb(int slot);
     void copySettings();
     void pasteSettings();
@@ -58,7 +60,16 @@ private:
     void showMaterial();
     void updateAnalysisViews();   // 解析を SAMPLE のループ候補と PRE の ANALYSIS のピッチに渡す（段階 2）
     int analysisViewVersion = 0;
-    bool resliceOnAnalysis = false;   // 画面から読み込んだ・切り直した素材の、最初の解析で分け直す
+    std::array<bool, 4> resliceOnAnalysis {};   // レイヤーごと：画面から読み込んだ・切り直した素材の、最初の解析で分け直す
+    // レイヤー（M6b）
+    int shownLayer() const { return mainPage.getCurrentLayer(); }
+    void attachLayerParameters();   // 選んでいるレイヤーの LAYER のつまみ・PLAYBACK・WAVE をつなぐ
+    void layerChanged(int oldLayer, int newLayer);
+    void updateLayerRows();         // LAYERS の行の名前（素材のファイル名）と再生方式
+    void resliceIfPending();        // 出しているレイヤーの分け直しが待っていて、解析があれば分け直す
+    std::array<juce::var, 4> preStates;   // 出していないレイヤーの PRE の中身
+    juce::var defaultPreState;            // 中身のないレイヤーを初めて出すときの PRE
+    bool restoringState = false;          // applyState の中（レイヤーを替えても PRE を写さない）
     void timerCallback() override;   // 50 ms ごと：リージョンの並びをプロセッサに渡し、1 秒ごとに写しを預ける
 public:
     void pushRegionMap();            // 画面のスライス（SampleModel）と ENV のセット B を、鳴らすリージョンの並びにして渡す
@@ -84,6 +95,8 @@ private:
     // パラメータとのつなぎ（D-080）。部品より後に作り、先に壊す
     std::vector<std::unique_ptr<juce::SliderParameterAttachment>> sliderAttachments;
     std::unique_ptr<juce::ComboBoxParameterAttachment> voicesAttachment, playbackAttachment, waveAttachment;
+    std::vector<std::unique_ptr<juce::SliderParameterAttachment>> layerAttachments;   // 選んでいるレイヤーのつまみ
+    std::array<std::unique_ptr<juce::ButtonParameterAttachment>, 4> powerAttachments;  // LAYERS の電源ボタン
     std::unique_ptr<ParamBridge> bridge;
 
     std::array<juce::Component*, 4> pages { &mainPage, &prePage, &modPage, &fxPage };

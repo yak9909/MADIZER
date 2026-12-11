@@ -147,6 +147,110 @@ TEST_CASE("MATRIX links and macros reach the engine (M5)", "[binding]")
     REQUIRE(paramValue(processor, params::macroId(2).toRawUTF8()) == Approx(40.0f));
 }
 
+TEST_CASE("selecting a layer rebinds the LAYER knobs and their modulation targets (M6b)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& page = editor.getMainPage();
+    page.selectLayer(1);
+    layerKnob(editor, "oct").setValue(2.0, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::layerId(params::oct, 1).toRawUTF8()) == Approx(2.0f));
+    REQUIRE(paramValue(processor, params::oct) == Approx(0.0f));
+    REQUIRE(page.getLayerPanel().knob("fin").getModTarget() == "layer2.fin");
+    page.getLayerPanel().getPlayback().setSelectedItemIndex(1, juce::sendNotificationSync);
+    REQUIRE(juce::roundToInt(paramValue(processor, params::layerId(params::playback, 1).toRawUTF8())) == 1);
+    page.selectLayer(0);
+    REQUIRE(layerKnob(editor, "oct").getValue() == Approx(0.0));
+    REQUIRE(page.getLayerPanel().knob("fin").getModTarget() == "layer1.fin");
+    // 電源ボタンはオンオフのパラメータ
+    page.getLayerList().getPower(2).setToggleState(true, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::layerOnId(2).toRawUTF8()) == 1.0f);
+}
+
+TEST_CASE("slices and PRE chains belong to each layer, the step list is shared (M6b)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& page = editor.getMainPage();
+    auto& model = page.getModel();
+    model.region(0).settings.tune = 5.0f;
+    model.steps = { { 0 }, { 2, 1 } };
+    auto& source = *editor.getPrePage().allChains()[0];
+    const int sourceSteps = source.size();
+    source.add(madizer::gui::PreOp::reverse, madizer::gui::PreStage::source);
+
+    page.selectLayer(3);
+    REQUIRE(model.region(0).settings.tune == Approx(0.0f));
+    REQUIRE(model.steps == std::vector<std::vector<int>> { { 0 }, { 2, 1 } });
+    REQUIRE(editor.getPrePage().allChains()[0]->size() == sourceSteps);
+
+    page.selectLayer(0);
+    REQUIRE(model.region(0).settings.tune == Approx(5.0f));
+    REQUIRE(editor.getPrePage().allChains()[0]->size() == sourceSteps + 1);
+}
+
+TEST_CASE("the region map goes to the shown layer (M6b)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    auto a = madizer::test::writeTempWav(madizer::test::sine(220.0, 48000.0, 48000), 48000.0);
+    auto b = madizer::test::writeTempWav(madizer::test::sine(330.0, 48000.0, 24000), 48000.0);
+    REQUIRE(processor.loadMaterialFile(a, false, 0));
+    REQUIRE(processor.loadMaterialFile(b, false, 1));
+    MadizerAudioProcessorEditor editor(processor);
+    editor.pushRegionMap();
+    const auto first = processor.getRegionMap(0);
+    editor.getMainPage().selectLayer(1);
+    editor.pushRegionMap();
+    REQUIRE(processor.getRegionMap(0) == first);   // レイヤー 1 の並びは替わらない
+    REQUIRE(processor.getRegionMap(1) != nullptr);
+    REQUIRE(processor.getRegionMap(1)->regions.back().end <= 24000);
+    a.deleteFile();
+    b.deleteFile();
+}
+
+TEST_CASE("A/B keeps the parameters of every layer and the shown layer (M6b)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& page = editor.getMainPage();
+    page.selectLayer(2);
+    layerKnob(editor, "sem").setValue(5.0, juce::sendNotificationSync);
+    editor.switchAb(1);   // B は A の写しから始まる
+    page.selectLayer(0);
+    layerKnob(editor, "sem").setValue(-3.0, juce::sendNotificationSync);
+    page.selectLayer(2);
+    layerKnob(editor, "sem").setValue(7.0, juce::sendNotificationSync);
+    page.selectLayer(1);
+    editor.switchAb(0);
+    REQUIRE(page.getCurrentLayer() == 2);
+    REQUIRE(paramValue(processor, params::layerId(params::sem, 2).toRawUTF8()) == Approx(5.0f));
+    REQUIRE(paramValue(processor, params::sem) == Approx(0.0f));
+    REQUIRE(layerKnob(editor, "sem").getValue() == Approx(5.0));
+    editor.switchAb(1);
+    REQUIRE(page.getCurrentLayer() == 1);
+    REQUIRE(paramValue(processor, params::layerId(params::sem, 2).toRawUTF8()) == Approx(7.0f));
+    REQUIRE(paramValue(processor, params::sem) == Approx(-3.0f));
+}
+
+TEST_CASE("env set B is sent with the modulation for every layer (M6b)", "[binding][layers]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& env = editor.getMainPage().getEnvPanel();
+    auto b = env.getSet(1);
+    b.attack = 432.0;
+    env.setSet(1, b);
+    editor.getMainPage().selectLayer(3);
+    editor.pushModMap();
+    REQUIRE(processor.getModMap()->hasEnvB);
+    REQUIRE(processor.getModMap()->envB.attackSec == Approx(0.432f));
+}
+
 TEST_CASE("env set B reaches the region map, and each slice keeps its own set", "[binding]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;

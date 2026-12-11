@@ -26,6 +26,11 @@ public:
     void mouseExit(const juce::MouseEvent& e) override;
     std::function<void(int)> onSelect;
     juce::String getName(int index) const { return rows[(size_t) index].name; }
+    // 行の中身（M6b）：名前は素材のファイル名、detail は再生方式。オンオフは電源ボタン（パラメータにつなぐ）
+    void setRow(int index, const juce::String& name, const juce::String& detail);
+    void setSelected(int index);
+    int getSelected() const { return selected; }
+    IconButton& getPower(int index) { return *powerButtons[(size_t) juce::jlimit(0, 3, index)]; }
     juce::Rectangle<int> rowBounds(int index) const;
     int getHoveredRow() const { return hovered; }   // カーソルの下の行（なければ -1）
 
