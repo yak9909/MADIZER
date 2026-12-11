@@ -347,6 +347,14 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     refresh();
 }
 
+int WaveformView::boundaryAt(int x) const
+{
+    if (model.isWhole())
+        return -1;
+    const float t = toTime(x);
+    return model.boundaryNear(t, std::abs(toTime(x + 5) - t));
+}
+
 void WaveformView::reslice()
 {
     model.sensitivity = (float) sensitivity->getSlider().getValue() / 100.0f;
@@ -977,6 +985,14 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
         markerMoved = false;
         clearSelection();
     }
+    else if (const int boundary = drag == Drag::none && ! e.mods.isCtrlDown() ? boundaryAt(e.x) : -1; boundary >= 0)
+    {
+        // スライスの区切りの線をつかむ（04 §3.2.4。M1）：前のスライスの終わりとこのスライスの始まりを一緒に動かす
+        drag = Drag::boundary;
+        draggedBoundary = boundary;
+        model.select(boundary);
+        clearSelection();
+    }
     else if (drag == Drag::playStart)
     {
         model.select(model.regionAt(t));
@@ -1029,6 +1045,20 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
     if (drag == Drag::select)
     {
         setSelection(pressTime, t);
+        return;
+    }
+    if (drag == Drag::boundary)
+    {
+        if (std::abs(e.getDistanceFromDragStartX()) < layout::dragStart)
+            return;
+        model.moveBoundary(draggedBoundary, t);
+        // 自動のループは、スライスの範囲が変わったら選び直す（04 §3.2.5）
+        for (const int k : { draggedBoundary - 1, draggedBoundary })
+            if (model.region(k).settings.loop == SliceSettings::loopAuto && model.region(k).settings.hasSearchRange())
+                model.useCandidate(k, 0, SliceSettings::loopAuto);
+        refresh();
+        if (onRegionEdited)
+            onRegionEdited();
         return;
     }
     if (drag == Drag::stretchMarker)
@@ -1120,6 +1150,12 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
         menu.addItem(id(StretchMenuItem::addMarkers), "Add Stretch Markers");
     else   // その位置に 1 つ（素材の端やほかの印に近すぎると付かないので灰色）
         menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", model.canAddStretchMarker(t));
+    // スライスの区切りを手で足す・消す（04 §3.2.1「手で分ける」。M1）
+    menu.addSeparator();
+    if (boundaryAt(x) >= 0)
+        menu.addItem(id(StretchMenuItem::removeSlice), "Remove Slice Boundary");
+    else
+        menu.addItem(id(StretchMenuItem::addSlice), "Add Slice Here", model.size() < SampleModel::maxSlices);
     menu.addSeparator();
     menu.addItem(id(StretchMenuItem::cropSample), "Crop Sample...", cropAvailable);
     return menu;
@@ -1132,6 +1168,20 @@ void WaveformView::runStretchMenu(int x, int result)
     {
         if (onCropRequested)
             onCropRequested();
+        return;
+    }
+    if ((StretchMenuItem) result == StretchMenuItem::addSlice || (StretchMenuItem) result == StretchMenuItem::removeSlice)
+    {
+        const bool changed = (StretchMenuItem) result == StretchMenuItem::addSlice ? model.addSplit(t)
+                                                                                   : model.removeBoundary(boundaryAt(x));
+        if (changed)
+        {
+            sliceMethod.setSelectedItemIndex(model.getMethod(), juce::dontSendNotification);
+            clearSelection();
+            refresh();
+            if (onSliceSelected)
+                onSliceSelected(model.getSelected());
+        }
         return;
     }
     switch ((StretchMenuItem) result)

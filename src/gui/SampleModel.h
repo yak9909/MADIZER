@@ -217,6 +217,72 @@ public:
         s.loop = loopMode;
     }
 
+    // ---- 手で区切る（04 §3.2.1「手で分ける」、§3.2.4。M1） ----
+    static constexpr float minSliceLength = 0.002f;   // これより短いスライスは作らない（素材の長さに対する割合）
+    static constexpr int maxSlices = 64;              // キーの数（SLICE の KEY は C3 から 64 個）
+
+    // t の位置にあるスライスの区切りの番号（1〜size−1：スライス i の始まり）。tolerance より離れていれば −1
+    int boundaryNear(float t, float tolerance) const
+    {
+        int best = -1;
+        for (int i = 1; i < size(); ++i)
+            if (const float d = std::abs(regions[(size_t) i].start - t); d <= tolerance && (best < 0 || d < std::abs(regions[(size_t) best].start - t)))
+                best = i;
+        return best;
+    }
+
+    // t でスライスを 2 つに分ける。分けないとき（None）は手で分ける（Manual）にする。
+    // スライスの番号がずれるので、分け直しと同じく版を進める（PRE のスライスのチェーンを作り直す）
+    bool addSplit(float t)
+    {
+        if (size() >= maxSlices)
+            return false;
+        const int i = regionAt(t);
+        auto& r = regions[(size_t) i];
+        if (t - r.start < minSliceLength || r.end - t < minSliceLength)
+            return false;
+        Region next = r;
+        next.start = next.playStart = t;
+        next.settings = SliceSettings {};
+        r.end = t;
+        clampInside(r);
+        regions.insert(regions.begin() + i + 1, next);
+        if (method == none)
+            method = manual;
+        renumberKeys();
+        ++generation;
+        selected = i + 1;
+        return true;
+    }
+
+    // 区切り i（スライス i の始まり）を消し、スライス i を前のスライスにつなげる
+    bool removeBoundary(int i)
+    {
+        if (i <= 0 || i >= size())
+            return false;
+        regions[(size_t) i - 1].end = regions[(size_t) i].end;
+        regions.erase(regions.begin() + i);
+        renumberKeys();
+        ++generation;
+        selected = juce::jlimit(0, size() - 1, i - 1);
+        return true;
+    }
+
+    // 区切り i を t へ動かす（前のスライスの終わりとスライス i の始まりを一緒に。短くなりすぎない所で止める）
+    void moveBoundary(int i, float t)
+    {
+        if (i <= 0 || i >= size())
+            return;
+        auto& before = regions[(size_t) i - 1];
+        auto& after = regions[(size_t) i];
+        t = juce::jlimit(before.start + minSliceLength, after.end - minSliceLength, t);
+        if (std::abs(before.end - after.start) < 1e-6f)
+            before.end = t;
+        after.start = t;
+        clampInside(before);
+        clampInside(after);
+    }
+
     int size() const { return (int) regions.size(); }
     bool isWhole() const { return method == none; }
     int getMethod() const { return method; }
@@ -432,6 +498,28 @@ public:
     }
 
 private:
+    // スライスの範囲が変わったあと：開始位置・ループ・探す範囲を範囲の中に収める（04 §3.2.5：手で決めたループは収める）
+    static void clampInside(Region& r)
+    {
+        auto& s = r.settings;
+        r.playStart = juce::jlimit(r.start, r.end - 0.001f, r.playStart);
+        s.loopStart = juce::jlimit(r.start, r.end, s.loopStart);
+        s.loopEnd = juce::jlimit(r.start, r.end, s.loopEnd);
+        if (s.hasSearchRange())
+        {
+            s.searchStart = juce::jlimit(r.start, r.end, s.searchStart);
+            s.searchEnd = juce::jlimit(r.start, r.end, s.searchEnd);
+        }
+        if (s.loopEnd <= s.loopStart)
+            s.loop = SliceSettings::loopOff;
+    }
+
+    void renumberKeys()
+    {
+        for (int i = 0; i < size(); ++i)
+            regions[(size_t) i].settings.key = i;
+    }
+
     // 対応の点 j（0 は素材の頭 (0, 0)。それより先は印。最後の印のうしろは速さ 1 で続く）
     StretchMarker anchor(int j) const
     {

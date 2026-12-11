@@ -72,7 +72,7 @@ private:
 };
 
 // SAMPLE の右クリックのメニューの項目（D-076）：範囲の両端に印、その位置に印、印を消す
-enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker, cropSample };
+enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker, cropSample, addSlice, removeSlice };
 
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
 // ふつうのサンプラーとしても使う（10 §3.5.1）：
@@ -102,6 +102,7 @@ public:
     std::function<void()> onCropRequested;
     void setCropAvailable(bool available) { cropAvailable = available; }
     void reslice();   // 今の SLICE BY と SENS で分け直す（D-024：手で直した内容は残さない）
+    int boundaryAt(int x) const;   // x の近く（5 画素）にあるスライスの区切りの番号。なければ −1
     void chooseFile();
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
@@ -148,7 +149,8 @@ public:
     int stretchMarkerX(int index) const;             // 印の x
 
 private:
-    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker };
+    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker, boundary };
+    int draggedBoundary = -1;
     void stretchChanged();                            // 描き直しと onRegionEdited
     float selectionStart = 0.0f, selectionEnd = 0.0f;
     bool pressedOnWave = false;     // 波形を左ボタンで押した（動いたら範囲の選択を始める）

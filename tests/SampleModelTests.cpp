@@ -292,3 +292,35 @@ TEST_CASE("stretch markers survive A/B and re-slicing")
     model.reslice(SampleModel::equal);   // 素材の印なので、分け直しても残る
     REQUIRE(model.getStretchMarkers().size() == 1);
 }
+
+// ---- 手で区切る（M1） ----
+TEST_CASE("slices can be split, joined and their boundaries moved by hand")
+{
+    SampleModel model;
+    model.reslice(SampleModel::none);
+    REQUIRE(model.size() == 1);
+    const int generation = model.getSliceGeneration();
+    REQUIRE(model.addSplit(0.5f));
+    REQUIRE(model.getMethod() == SampleModel::manual);   // 分けないときに足すと、手で分ける
+    REQUIRE(model.size() == 2);
+    REQUIRE(model.getSliceGeneration() == generation + 1);
+    REQUIRE_THAT(model.region(0).end, WithinAbs(0.5, 1e-6));
+    REQUIRE_THAT(model.region(1).start, WithinAbs(0.5, 1e-6));
+    REQUIRE(model.region(1).settings.key == 1);
+    REQUIRE_FALSE(model.addSplit(0.5005f));   // 短すぎるスライスは作らない
+
+    REQUIRE(model.addSplit(0.25f));
+    REQUIRE(model.region(2).settings.key == 2);   // 番号がずれたらキーも振り直す
+    REQUIRE(model.boundaryNear(0.251f, 0.002f) == 1);
+    REQUIRE(model.boundaryNear(0.3f, 0.002f) == -1);
+
+    model.moveBoundary(1, 0.3f);
+    REQUIRE_THAT(model.region(0).end, WithinAbs(0.3, 1e-6));
+    REQUIRE_THAT(model.region(1).start, WithinAbs(0.3, 1e-6));
+    model.moveBoundary(1, 0.9f);   // 次のスライスを越えない
+    REQUIRE(model.region(1).start < model.region(1).end);
+
+    REQUIRE(model.removeBoundary(1));
+    REQUIRE(model.size() == 2);
+    REQUIRE_THAT(model.region(0).end, WithinAbs(0.5, 1e-6));
+}
