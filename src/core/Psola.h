@@ -38,7 +38,7 @@ public:
 
 private:
     // centreOut を中心に、左 leftOut・右 rightOut（出力のサンプル数）の窓で、素材の centreSource のまわりを factor 倍の速さで読んで足す
-    void addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor);
+    void addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor, float gain);
 
     // 先に書くのは長くても粒の右半分（元の周期 ÷ 粒を縮める倍率 ≦ 882 ÷ 0.125。無声は 12 ms）なので、16384 で足りる
     static constexpr int ringSize = 1 << 14;

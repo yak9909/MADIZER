@@ -37,7 +37,8 @@ float readLinear(const juce::AudioBuffer<float>& audio, int channel, double pos)
 }
 } // namespace
 
-void Psola::addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor)
+void Psola::addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor,
+                     float gain)
 {
     const auto& audio = *source.audio;
     const int channels = juce::jmin(2, audio.getNumChannels());
@@ -50,8 +51,8 @@ void Psola::addGrain(const Source& source, double centreOut, double leftOut, dou
             break;
         const double offset = (double) t - centreOut;
         // 左は立ち上がり、右は立ち下がりのハン（Praat の copyRise・copyFall）
-        const float w = offset < 0.0 ? 0.5f * (1.0f - (float) std::cos(pi * (offset + leftOut) / leftOut))
-                                     : 0.5f * (1.0f + (float) std::cos(pi * offset / rightOut));
+        const float w = gain * (offset < 0.0 ? 0.5f * (1.0f - (float) std::cos(pi * (offset + leftOut) / leftOut))
+                                             : 0.5f * (1.0f + (float) std::cos(pi * offset / rightOut)));
         const size_t index = (size_t) (t & (ringSize - 1));
         const double from = centreSource + offset * factor;
         for (int c = 0; c < channels; ++c)
@@ -117,7 +118,9 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
         if (nextSynth - leftOut > (double) outTime)
             break;
         const double rightOut = juce::jlimit(1.0, maxWidth, juce::jmin(spacing, rightLimit));
-        addGrain(source, nextSynth, leftOut, rightOut, centre, factor);
+        // 高くすると狭い窓で山の近くだけを多く並べるので、音量がおよそ √(高さの倍率) で上がる。有声の粒だけ割ってそろえる
+        // （無声の粒は高さで間隔が変わらないので割らない。Praat はこの補正をしない）
+        addGrain(source, nextSynth, leftOut, rightOut, centre, factor, voiced ? (float) (1.0 / std::sqrt(pitchScale)) : 1.0f);
         spacing = juce::jmax(1.0, spacing);
         lastSpacing = spacing;
         nextSynth += spacing;

@@ -417,7 +417,7 @@ TEST_CASE("PSOLA output repeats cleanly at the target period (no roughness, 2026
     const auto x = sawtooth(220.0, 1.0, fs);
     const auto buffer = bufferOf(x);
     const auto a = analyse(buffer, fs, AnalysisSettings {});
-    for (const double semitones : { 7.0, 12.0, -7.0, 3.0 })
+    for (const double semitones : { 0.0, 7.0, 12.0, -7.0, 3.0, -12.0, -24.0 })
     {
         const double scale = std::pow(2.0, semitones / 12.0);
         const auto out = renderPsola(buffer, *a, scale, 1.0, 1.0, (int) (0.7 * fs), 0.1 * fs);
@@ -425,10 +425,23 @@ TEST_CASE("PSOLA output repeats cleanly at the target period (no roughness, 2026
         const double period = fs / (220.0 * scale);
         const double r = periodicity(body, period);
         const double ripple = loudnessRipple(body, period);
-        std::cout << "PSOLA " << semitones << " st: periodicity " << r << ", loudness ripple " << ripple << "\n";
-        INFO(semitones << " semitones: periodicity " << r << ", ripple " << ripple);
-        REQUIRE(r > 0.999);   // 2026-12-12 より前の形（2 周期の窓）は 0.996
-        REQUIRE(ripple < 0.05);
+        double ein = 0.0, eout = 0.0;
+        for (size_t i = 0; i < body.size(); ++i)
+        {
+            ein += (double) x[i + 8820] * x[i + 8820];
+            eout += (double) body[i] * body[i];
+        }
+        const double db = 10.0 * std::log10(eout / ein);
+        std::cout << "PSOLA " << semitones << " st: periodicity " << r << ", loudness ripple " << ripple << ", level " << db << " dB\n";
+        INFO(semitones << " semitones: periodicity " << r << ", ripple " << ripple << ", level " << db << " dB");
+        if (semitones >= -7.0)
+        {
+            REQUIRE(r > 0.999);   // 2026-12-12 より前の形（2 周期の窓）は 0.996
+            REQUIRE(ripple < 0.05);
+        }
+        // 基本波が一番強いのこぎり波は、フォルマントを保って高くすると倍音が減るぶん下がる（+12 半音で約 −4 dB）。
+        // 声に近い音（フォルマントの山が強い）でそろえる補正にしたため（下のテスト）
+        REQUIRE(std::abs(db) < 5.0);
     }
 }
 
@@ -957,7 +970,7 @@ TEST_CASE("PSOLA on a vowel-like sound with a weak fundamental", "[psola]")
               << inputPeriodicity << "\n";
     REQUIRE(a->pitchMarks.size() > 150);
     REQUIRE(jitter < 0.005);
-    for (const double semitones : { 7.0, 12.0, -7.0, -12.0, -24.0 })
+    for (const double semitones : { 0.0, 7.0, 12.0, -7.0, -12.0, -24.0 })
     {
         const double scale = std::pow(2.0, semitones / 12.0);
         const auto out = renderPsola(buffer, *a, scale, 1.0, 1.0, (int) (0.7 * fs), 0.1 * fs);
@@ -971,6 +984,7 @@ TEST_CASE("PSOLA on a vowel-like sound with a weak fundamental", "[psola]")
         }
         const double loudness = std::sqrt(eout / ein);
         std::cout << "vowel-like PSOLA " << semitones << " st: periodicity " << r << ", RMS ratio " << loudness << "\n";
+        REQUIRE(std::abs(20.0 * std::log10(loudness)) < 1.5);   // 高さで音量がそろう（補正の前は +12 半音で約 +2 dB、−12 半音で約 −3 dB）
         // 低くする側は粒の間がすき間になり、−12 半音で 0.94（2026-12-12 より前の形も同じ。Praat の TD-PSOLA も同じ作り）
         if (semitones >= -7.0)
             REQUIRE(r > 0.98);
