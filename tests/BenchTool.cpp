@@ -303,11 +303,49 @@ TEST_CASE("measure playback methods", "[.][bench]")
             for (int k = 0; k < notes; ++k)
                 midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
             juce::AudioBuffer<float> block(2, 512);
+            // 平均のほかに、最初のブロック（鳴らし始め）と一番重いブロックの時間。512 サンプルは 11.6 ms
+            double firstMs = 0.0, worstMs = 0.0;
             const auto ms = averageMs(1, [&] {
                 for (int b = 0; b < (int) (fs / 512); ++b)
+                {
+                    const auto t0 = juce::Time::getHighResolutionTicks();
                     engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+                    const double blockMs = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - t0) * 1000.0;
+                    if (b == 0)
+                        firstMs = blockMs;
+                    worstMs = std::max(worstMs, blockMs);
+                }
             });
             std::cout << (withLinks ? "[4 links] " : "") << (method == 4 ? juce::String ("Resample+STRETCH") : madizer::params::playbackNames[method]) << " " << notes << " notes x UNI " << unison << ": " << ms
-                      << " ms per second (" << ms / 10.0 << " % of real time)\n";
+                      << " ms per second (" << ms / 10.0 << " % of real time), first block " << firstMs << " ms, worst block " << worstMs << " ms\n";
         }
+}
+
+// タイムストレッチ 1 つの重さ：鳴らし始め（outputSeek）と、鳴っている間の 512 サンプル
+#include "core/Stretcher.h"
+TEST_CASE("measure one stretcher", "[.][bench]")
+{
+    const double fs = 44100.0;
+    const auto x = testsignals::sawtooth(110.0, 3.0, fs, 30.0, 5.0);
+    madizer::Stretcher s;
+    s.prepare(fs);
+    s.setTranspose(1.5);
+    for (const bool formant : { false, true })
+    {
+        s.setFormant(1.0, formant, 0.0);
+        const int n = s.startLength(1.0);
+        auto fill = [&](int count, int from) {
+            for (int c = 0; c < 2; ++c)
+                std::copy(x.begin() + from, x.begin() + from + count, s.input(c));
+        };
+        const double startMs = averageMs(20, [&] { fill(n, 0); s.start(n); });
+        int at = n;
+        const double blockMs = averageMs(200, [&] {
+            fill(512, at);
+            s.process(512, 512);
+            at = (at + 512) % (int) (x.size() - 1024);
+        });
+        std::cout << "one stretcher (formant compensation " << (formant ? "on" : "off") << "): start " << startMs << " ms (" << n
+                  << " inputs, latency " << s.outputLatency() << "), steady 512 samples " << blockMs << " ms\n";
+    }
 }

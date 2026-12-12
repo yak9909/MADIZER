@@ -20,9 +20,10 @@ Stretcher& Stretcher::operator=(Stretcher&&) noexcept = default;
 
 void Stretcher::prepare(double hostRate)
 {
-    // ブロック 80 ms、間隔 20 ms（presetCheaper の 100 ms・40 ms より短くし、鳴らし始めの計算と遅れを減らす）。
+    // ブロック 100 ms、間隔 40 ms（presetCheaper と同じ）。80/20・120/30 と比べて定常も鳴らし始めも一番軽かった
+    // （measure playback methods、2026-12-12：8 音で実時間の 24%、80/20 は 31%、120/30 は 33%）。
     // splitComputation で計算を均す（サンプラーのボイスで一度に計算すると CPU が跳ねる：research/time-stretch-oss の HISE の実測）
-    impl->stretch.configure(2, (int) (hostRate * 0.08), (int) (hostRate * 0.02), true);
+    impl->stretch.configure(2, (int) (hostRate * 0.1), (int) (hostRate * 0.04), true);
     for (auto& v : impl->in)
         v.assign((size_t) maxInput, 0.0f);
     for (auto& v : impl->out)
