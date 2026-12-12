@@ -371,7 +371,7 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
             nextOnset -= 1.0;
             while (nextOnset <= 0.0)
             {
-                spawnGrain(grainCap);
+                spawnGrain(juce::jmin(grainCap, grainShare));
                 // SYNC：一定の間隔。オフ：平均 interval の指数分布の乱数（Bencina：-log(random) / D）
                 nextOnset += s.sync ? interval : -std::log(juce::jmax(1e-6, 1.0 - grainRandom.nextDouble())) * interval;
                 if (nextOnset < 1.0 && ! s.sync && interval >= 1.0)

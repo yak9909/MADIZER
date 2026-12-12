@@ -107,6 +107,14 @@ public:
     void startStretchWorkers(int threads) { stretchPool.startWorkers(threads); }
     void setRealtime(bool realtime) { stretchPool.setAsync(realtime); }
     int stretchSlotsInUse() const { return stretchPool.inUse(); }
+    int fewestGrainsPerGrainVoice() const   // GRAIN で鳴っているボイスのうち、一番少ない粒の数（テスト用。なければ -1）
+    {
+        int fewest = -1;
+        for (auto& v : voices)
+            if (v.isActive() && v.isGranular())
+                fewest = fewest < 0 ? v.activeGrainCount() : juce::jmin(fewest, v.activeGrainCount());
+        return fewest;
+    }
     int activeGrainCount() const   // 鳴っている粒の数（テスト・計測用）
     {
         int n = 0;

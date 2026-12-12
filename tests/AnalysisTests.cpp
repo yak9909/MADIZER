@@ -1117,6 +1117,17 @@ TEST_CASE("turning GRAIN on keeps about the same loudness as plain Resample", "[
     const double diff = 20.0 * std::log10(rmsOf(grains.left, 4410, 35000) / rmsOf(plain, 4410, 35000));
     std::cout << "GRAIN on vs off: " << diff << " dB\n";
     REQUIRE(std::abs(diff) < 2.0);
+    // SPRAY 0 で C3（高さを変えない）：粒の読む位置が再生位置とそろい、粒どうしが同じ位相で重なるので大きくなる（記録だけ）
+    for (const auto [size, density] : { std::pair { 80.0f, 25.0f }, std::pair { 200.0f, 50.0f } })
+    {
+        GrainSettings aligned;
+        aligned.sprayMs = 0.0f;
+        aligned.sizeMs = size;
+        aligned.density = density;
+        const auto run = runGrain(aligned, 60, 1.0f, 1.0);
+        std::cout << "GRAIN SPRAY 0, " << size << " ms x " << density << " /s vs off: "
+                  << 20.0 * std::log10(rmsOf(run.left, 4410, 35000) / rmsOf(plain, 4410, 35000)) << " dB\n";
+    }
 }
 
 TEST_CASE("all voices together play at most Engine::maxGrainsTotal grains", "[grain]")
@@ -1145,4 +1156,29 @@ TEST_CASE("all voices together play at most Engine::maxGrainsTotal grains", "[gr
     }
     REQUIRE(most <= Engine::maxGrainsTotal);
     REQUIRE(most >= Engine::maxGrainsTotal - 16);
+}
+
+TEST_CASE("the overall grain cap is shared fairly between notes over time", "[grain]")
+{
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 4.0, fs)));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaxVoices(64);
+    engine.setMaterial(pool.get(id));
+    PlaybackSettings p;
+    p.grain.on = true;
+    p.grain.sizeMs = 500.0f;
+    p.grain.density = 200.0f;
+    engine.setPlayback(p);
+    juce::MidiBuffer midi;
+    for (int k = 0; k < 16; ++k)
+        midi.addEvent(juce::MidiMessage::noteOn(1, 40 + k, 1.0f), 0);
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (3.0 * fs / 512); ++b)   // 粒の長さ（0.5 秒）の 6 倍
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+    INFO("fewest grains in a voice: " << engine.fewestGrainsPerGrainVoice() << ", total " << engine.activeGrainCount());
+    REQUIRE(engine.activeVoiceCount() == 16);
+    REQUIRE(engine.fewestGrainsPerGrainVoice() >= Engine::maxGrainsTotal / 16 - 4);   // どのノートも約 16 粒（無音のノートがない）
 }

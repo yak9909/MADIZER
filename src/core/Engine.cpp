@@ -190,8 +190,15 @@ void Engine::render(juce::AudioBuffer<float>& out, int start, int count)
     {
         const int n = modulated ? juce::jmin(count, modulationStep) : count;
         modulateVoices(n);
-        // 粒の全体の上限（Serum 2 の Max Grains と同じ）：区切りの頭で残りを数え、ボイスが粒を作るたびに減らす
+        // 粒の全体の上限（Serum 2 の Max Grains と同じ）：区切りの頭で残りを数え、ボイスが粒を作るたびに減らす。
+        // 配列の前のボイスが残りを先に取り続けないよう、ボイスごとの取り分（256 ÷ GRAIN で鳴っているボイスの数）も決める
         grainBudget = juce::jmax(0, maxGrainsTotal - activeGrainCount());
+        int granular = 0;
+        for (auto& v : voices)
+            granular += v.isActive() && v.isGranular() ? 1 : 0;
+        const int share = juce::jmax(1, maxGrainsTotal / juce::jmax(1, granular));
+        for (auto& v : voices)
+            v.setGrainShare(share);
         for (auto& v : voices)
             v.renderAdd(out, start, n);
         start += n;

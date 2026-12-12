@@ -2882,6 +2882,20 @@ TEST_CASE("the SAMPLE view shows what the playback method uses (2026-12-12)")
     REQUIRE(wave.getPlaybackOverlay().mode == Overlay::wavetable);
     REQUIRE(wave.getPlaybackOverlay().frames.size() == 64);
 
+    // Wavetable のまま別の素材（高さが違う）を読み直すと、フレームの位置も替わる（数が同じでも古い線を残さない）
+    const auto before = wave.getPlaybackOverlay().frames;
+    const auto other = testsignals::sawtooth(330.0, 1.0, 48000.0);
+    juce::AudioBuffer<float> otherBuffer(1, (int) other.size());
+    otherBuffer.copyFrom(0, 0, other.data(), (int) other.size());
+    auto otherFile = madizer::test::writeTempWav(otherBuffer, 48000.0);
+    REQUIRE(processor.loadMaterialFile(otherFile));
+    REQUIRE(processor.getAnalysisWorker().waitUntilIdle(60000));
+    madizer::test::pumpMessages();
+    editor.updatePlaybackOverlay();
+    REQUIRE(wave.getPlaybackOverlay().mode == Overlay::wavetable);
+    REQUIRE(wave.getPlaybackOverlay().frames != before);
+    otherFile.deleteFile();
+
     panel.getPlayback().setSelectedItemIndex(0, juce::sendNotificationSync);
     panel.getGrain().setToggleState(true, juce::sendNotificationSync);
     editor.updatePlaybackOverlay();

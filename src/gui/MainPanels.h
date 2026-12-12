@@ -158,8 +158,9 @@ public:
         float spray = 0.0f;                 // GRAIN：SPRAY の片側の幅（0〜1）
         bool operator==(const PlaybackOverlay& o) const
         {
-            return mode == o.mode && marks.size() == o.marks.size() && pitchHz.size() == o.pitchHz.size() && frames.size() == o.frames.size()
-                   && spray == o.spray && frameStep == o.frameStep;
+            // 中身まで比べる（素材を読み直しても数は同じことが多い：声の波形テーブルはほぼいつも 64 フレーム）
+            return mode == o.mode && marks == o.marks && pitchHz == o.pitchHz && frames == o.frames && spray == o.spray
+                   && frameStep == o.frameStep;
         }
     };
     void setPlaybackOverlay(PlaybackOverlay o);

@@ -579,3 +579,28 @@ TEST_CASE("a snapshot saved before widgets were added does not shift values into
     editor.applyState(state, false);
     REQUIRE(lfoRate.getValue() == Approx(-6.0));
 }
+
+// 手で走らせる道具：exe が残した状態（MADIZER.settings の写し）の画面の写しの数と、今の画面の数を比べる（2026-12-12）。
+// 使い方：MADIZER_SETTINGS_COPY に写しのパスを入れて madizer_tests "[settings-check]"
+TEST_CASE("compare a saved standalone state with the current editor", "[.][settings-check]")
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable("MADIZER_SETTINGS_COPY", {});
+    REQUIRE(path.isNotEmpty());
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    juce::PropertiesFile::Options options;
+    juce::PropertiesFile file(juce::File(path), options);
+    juce::MemoryBlock data;
+    REQUIRE(data.fromBase64Encoding(file.getValue("filterState")));
+    MadizerAudioProcessor processor;
+    processor.setStateInformation(data.getData(), (int) data.getSize());
+    const auto saved = processor.getEditorSnapshot();
+    MadizerAudioProcessorEditor editor(processor);
+    const auto now = editor.captureState();
+    const auto count = [](const juce::var& v, const char* key) { return v[key].getArray() != nullptr ? v[key].getArray()->size() : -1; };
+    std::cout << "current editor: holders " << count(now, "holders") << ", values " << count(now, "values") << "\n";
+    if (const auto* slots = saved["slots"].getArray())
+        for (int i = 0; i < slots->size(); ++i)
+            std::cout << "saved slot " << i << ": holders " << count((*slots)[i], "holders") << ", values " << count((*slots)[i], "values") << "\n";
+    else
+        std::cout << "no editor snapshot in the saved state\n";
+}

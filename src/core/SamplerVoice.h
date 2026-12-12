@@ -176,12 +176,15 @@ private:
 public:
     static constexpr int maxGrains = 32;     // ボイス 1 つの粒の上限（ユニゾンでは数で割る）
     int activeGrainCount() const;
+    bool isGranular() const { return usesGrain(); }
     void setGrainCap(int cap) { grainCap = juce::jlimit(1, maxGrains, cap); }
     void setGrainBudget(int* budget) { grainBudget = budget; }   // 全体の上限の残り（エンジンが持つ。なければ全体の上限なし）
+    void setGrainShare(int share) { grainShare = share; }        // 全体の上限のうち、このボイスの取り分（区切りごとにエンジンが決める）
 private:
     std::array<Grain, maxGrains> grains;
     int grainCap = maxGrains;
     int* grainBudget = nullptr;
+    int grainShare = maxGrains;
     double nextOnset = 0.0;           // 次の粒までの出力のサンプル数
     bool playheadEnded = false;       // 再生位置が範囲の終わりを過ぎた（新しい粒を作らない）
     juce::Random grainRandom;
