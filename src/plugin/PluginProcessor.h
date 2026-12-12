@@ -73,6 +73,7 @@ public:
     bool isPreviewing() const { return engine.isPreviewing(); }
     // 素材（と範囲）の解析。まだ来ていなければ nullptr。先に YIN の結果が来て、あとで Harvest の結果に入れ替わる
     madizer::AnalysisPtr getAnalysis(int layer = 0) const;
+    madizer::WavetablePtr getMaterialWavetable(int layer = 0) const { return slot(layer).materialWavetable; }   // メッセージスレッド
     bool isAnalysing(int layer = 0) const { return slot(layer).analysing; }   // 頼んだ解析（Harvest まで）が終わっていない
     std::function<void(int layer)> onAnalysisChanged;   // 解析が入れ替わったあと（メッセージスレッドで呼ぶ）
     madizer::AnalysisWorker& getAnalysisWorker() { return analysisWorker; }   // テスト用

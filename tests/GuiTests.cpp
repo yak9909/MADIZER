@@ -2854,3 +2854,39 @@ TEST_CASE("the MODE panel edits the step list and sends the mode")
     REQUIRE(processor.getSequencePosition() == 0);
     file.deleteFile();
 }
+
+TEST_CASE("the SAMPLE view shows what the playback method uses (2026-12-12)")
+{
+    using Overlay = madizer::gui::WaveformView::PlaybackOverlay;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = editor.getMainPage().getWaveform();
+    auto file = sawtoothWav();
+    REQUIRE(processor.loadMaterialFile(file));
+    REQUIRE(processor.getAnalysisWorker().waitUntilIdle(60000));
+    madizer::test::pumpMessages();
+    auto& panel = editor.getMainPage().getLayerPanel();
+
+    editor.updatePlaybackOverlay();
+    REQUIRE(wave.getPlaybackOverlay().mode == Overlay::none);   // Resample
+
+    panel.getPlayback().setSelectedItemIndex(1, juce::sendNotificationSync);   // PSOLA
+    editor.updatePlaybackOverlay();
+    REQUIRE(wave.getPlaybackOverlay().mode == Overlay::psola);
+    REQUIRE(wave.getPlaybackOverlay().marks.size() > 150);   // 1 秒の 220 Hz
+    REQUIRE(! wave.getPlaybackOverlay().pitchHz.empty());
+
+    panel.getPlayback().setSelectedItemIndex(3, juce::sendNotificationSync);   // Wavetable（素材から）
+    editor.updatePlaybackOverlay();
+    REQUIRE(wave.getPlaybackOverlay().mode == Overlay::wavetable);
+    REQUIRE(wave.getPlaybackOverlay().frames.size() == 64);
+
+    panel.getPlayback().setSelectedItemIndex(0, juce::sendNotificationSync);
+    panel.getGrain().setToggleState(true, juce::sendNotificationSync);
+    editor.updatePlaybackOverlay();
+    REQUIRE(wave.getPlaybackOverlay().mode == Overlay::grain);
+    REQUIRE(wave.getPlaybackOverlay().spray == Catch::Approx(0.01).margin(0.002));   // SPRAY 10 ms ÷ 1 秒
+    REQUIRE(editor.createComponentSnapshot(editor.getLocalBounds()).isValid());
+    file.deleteFile();
+}

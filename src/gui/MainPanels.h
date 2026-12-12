@@ -116,6 +116,7 @@ public:
 
 class WaveformView : public Panel, public juce::FileDragAndDropTarget
 {
+    void paintOverlay(juce::Graphics& g, juce::Rectangle<int> area, float waveTop, float midY, float half);
 public:
     explicit WaveformView(SampleModel& model);
     // 素材の読み込み（D-080）：見出しのファイル名を押す、または波形の欄にファイルを落とす
@@ -145,6 +146,24 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void setLayerName(const juce::String& name);
     void setView(float start, float length);   // 表示する範囲（0〜1 の中の位置と長さ）
+    // 再生方式に合わせて波形に重ねるもの（⑦、設計書 2026-12-12-playback-rework-design.md §1-7）。位置はすべて素材の長さに対する 0〜1
+    struct PlaybackOverlay
+    {
+        enum Mode { none, psola, wavetable, grain };
+        Mode mode = none;
+        std::vector<float> marks;           // PSOLA：周期の位置
+        std::vector<float> pitchHz;         // PSOLA：刻みごとのピッチ（無声は 0）
+        float frameStep = 0.0f;             // pitchHz の 1 刻みの長さ（0〜1）
+        std::vector<float> frames;          // Wavetable：素材から作ったフレームの位置
+        float spray = 0.0f;                 // GRAIN：SPRAY の片側の幅（0〜1）
+        bool operator==(const PlaybackOverlay& o) const
+        {
+            return mode == o.mode && marks.size() == o.marks.size() && pitchHz.size() == o.pitchHz.size() && frames.size() == o.frames.size()
+                   && spray == o.spray && frameStep == o.frameStep;
+        }
+    };
+    void setPlaybackOverlay(PlaybackOverlay o);
+    const PlaybackOverlay& getPlaybackOverlay() const { return overlay; }
     float getViewStart() const { return viewStart; }
     float getViewLength() const { return viewLength; }
     int xOf(float t) const;                     // 素材の位置 t（0〜1）の x
@@ -175,6 +194,7 @@ public:
     int stretchMarkerX(int index) const;             // 印の x
 
 private:
+    PlaybackOverlay overlay;
     enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker, boundary };
     int draggedBoundary = -1;
     void stretchChanged();                            // 描き直しと onRegionEdited

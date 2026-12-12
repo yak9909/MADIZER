@@ -135,8 +135,48 @@ void MadizerAudioProcessorEditor::timerCallback()
     pushModMap();
     updateLayerRows();
     mainPage.getSequencePanel().setPosition(owner.getSequencePosition());
+    updatePlaybackOverlay();
     if (++timerTicks % 20 == 0)
         storeSnapshot();
+}
+
+// 再生方式に合わせて SAMPLE の波形に重ねるもの（⑦）：PSOLA は周期の位置とピッチ、Wavetable はフレームの区切り、GRAIN は SPRAY の範囲
+void MadizerAudioProcessorEditor::updatePlaybackOverlay()
+{
+    namespace params = madizer::params;
+    using Overlay = madizer::gui::WaveformView::PlaybackOverlay;
+    const int layer = shownLayer();
+    auto& state = owner.getState();
+    const auto value = [&](const char* id) { return state.getRawParameterValue(params::layerId(id, layer))->load(); };
+    const int method = juce::roundToInt(value(params::playback));
+    Overlay o;
+    const auto analysis = owner.getAnalysis(layer);
+    const double n = (double) owner.getMaterialLength(layer);
+    if (method == 0 && value(params::grain) >= 0.5f && n > 0.0)
+    {
+        o.mode = Overlay::grain;
+        const double rate = analysis != nullptr ? analysis->sampleRate : 44100.0;
+        o.spray = (float) ((double) value(params::grainSpray) * 0.001 * rate / n);
+    }
+    else if (method == 1 && analysis != nullptr && analysis->numSamples > 0)
+    {
+        o.mode = Overlay::psola;
+        const double total = (double) analysis->numSamples;
+        const auto& times = analysis->pitchMarkTimes;
+        o.marks.reserve(times.size());
+        for (double t : times)
+            o.marks.push_back((float) (t / total));
+        o.pitchHz = analysis->f0;
+        o.frameStep = (float) (analysis->framePeriodSec * analysis->sampleRate / total);
+    }
+    else if (method == 3 && value(params::wave) < 0.5f)
+    {
+        o.mode = Overlay::wavetable;
+        if (const auto table = owner.getMaterialWavetable(layer); table != nullptr && analysis != nullptr && analysis->numSamples > 0)
+            for (double source : table->frameSources)
+                o.frames.push_back((float) (source / (double) analysis->numSamples));
+    }
+    mainPage.getWaveform().setPlaybackOverlay(std::move(o));
 }
 
 void MadizerAudioProcessorEditor::pushRegionMap()

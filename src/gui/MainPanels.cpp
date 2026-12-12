@@ -930,6 +930,7 @@ void WaveformView::paint(juce::Graphics& g)
     g.fillRectList(inside);
     g.setColour(palette::line.withAlpha(0.55f));
     g.fillRectList(outside);
+    paintOverlay(g, area, waveTop, midY, half);
 
     // 伸び縮みの印（D-076）：印の間の区間を、伸ばしたらうっすら青、縮めたらうっすら灰色で塗り、倍率の文字を上の方に。
     // 印は縦の線と、上の端の下向きの三角。つかんでいる印は光る
@@ -1280,6 +1281,107 @@ void WaveformView::mouseUp(const juce::MouseEvent&)
     if (wasMarker)
     {
         stretchChanged();   // 新しい長さで収め直し、つかんでいる間の光を消す
+    }
+}
+
+// ---- 再生方式に合わせて重ねるもの（⑦、設計書 2026-12-12-playback-rework-design.md §1-7） ----
+void WaveformView::setPlaybackOverlay(PlaybackOverlay o)
+{
+    if (o == overlay)
+        return;
+    overlay = std::move(o);
+    repaint();
+}
+
+void WaveformView::paintOverlay(juce::Graphics& g, juce::Rectangle<int> area, float waveTop, float midY, float half)
+{
+    const float bottom = (float) area.getBottom();
+    g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.08f));
+    const auto caption = [&](const juce::String& text, juce::Colour c) {
+        g.setColour(c);
+        g.drawText(text, juce::Rectangle<float>((float) area.getRight() - 160.0f, waveTop + 4.0f, 152.0f, 14.0f),
+                   juce::Justification::centredRight, false);
+    };
+    switch (overlay.mode)
+    {
+        case PlaybackOverlay::psola:
+        {
+            // 周期の位置：波形の上下に細い線（間が 3 px より狭いときは描かない。拡大すると出る）
+            const auto& m = overlay.marks;
+            if (m.size() >= 2)
+            {
+                float lastX = -1e9f;
+                g.setColour(palette::modulation.withAlpha(0.22f));
+                for (float t : m)
+                {
+                    const float x = toX(t);
+                    if (x < (float) area.getX() || x > (float) area.getRight() || x - lastX < 3.0f)
+                        continue;
+                    g.drawVerticalLine(juce::roundToInt(x), midY - half, midY + half);
+                    lastX = x;
+                }
+            }
+            // ピッチの線：50〜1000 Hz を対数で、波形の欄の下から上へ
+            const auto yOf = [&](float hz) {
+                const float k = (float) (std::log(hz / 50.0) / std::log(20.0));
+                return bottom - 6.0f - juce::jlimit(0.0f, 1.0f, k) * (bottom - waveTop - 12.0f);
+            };
+            juce::Path line;
+            bool drawing = false;
+            for (size_t i = 0; i < overlay.pitchHz.size(); ++i)
+            {
+                const float hz = overlay.pitchHz[i];
+                if (hz <= 0.0f)
+                {
+                    drawing = false;
+                    continue;
+                }
+                const float x = toX((float) i * overlay.frameStep), y = yOf(hz);
+                if (drawing)
+                    line.lineTo(x, y);
+                else
+                    line.startNewSubPath(x, y);
+                drawing = true;
+            }
+            skin::strokeGlow(g, line, palette::accent.withAlpha(0.9f), 1.2f);
+            caption("PSOLA  PITCH MARKS", palette::modulation.withAlpha(0.8f));
+            break;
+        }
+        case PlaybackOverlay::wavetable:
+        {
+            // フレームの区切り（点線）
+            const float dashes[] = { 2.0f, 3.0f };
+            g.setColour(palette::textDim().withAlpha(0.35f));
+            float lastX = -1e9f;
+            for (float t : overlay.frames)
+            {
+                const float x = toX(t);
+                if (x - lastX < 4.0f || x < (float) area.getX() || x > (float) area.getRight())
+                    continue;
+                juce::Path edge, dashed;
+                edge.startNewSubPath(x, waveTop);
+                edge.lineTo(x, bottom);
+                juce::PathStrokeType(1.0f).createDashedStroke(dashed, edge, dashes, 2);
+                g.fillPath(dashed);
+                lastX = x;
+            }
+            caption(overlay.frames.empty() ? "WAVETABLE  NO FRAMES" : "WAVETABLE  " + juce::String((int) overlay.frames.size()) + " FRAMES",
+                    palette::textDim());
+            break;
+        }
+        case PlaybackOverlay::grain:
+        {
+            // SPRAY の範囲：START のカーソルのまわりの帯（粒は再生位置のまわりのこの幅から読む）
+            const auto& r = model.region(model.getSelected());
+            const float x = toX(r.playStart);
+            const float w = juce::jmax(1.0f, toX(r.playStart + overlay.spray) - x);
+            g.setColour(palette::modulation.withAlpha(0.12f));
+            g.fillRect(juce::Rectangle<float>(x - w, waveTop, 2.0f * w, bottom - waveTop));
+            caption("GRAIN  SPRAY", palette::modulation.withAlpha(0.8f));
+            break;
+        }
+        case PlaybackOverlay::none:
+            break;
     }
 }
 

@@ -36,6 +36,30 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         layer.showPage(1);
         layer.getGrain().setToggleState(true, juce::sendNotificationSync);
         write("page-0-grain");
+        // 再生方式ごとに SAMPLE に重ねるもの（⑦）。見本には解析がないので、作った値で描く
+        using Overlay = madizer::gui::WaveformView::PlaybackOverlay;
+        auto& wave = editor.getMainPage().getWaveform();
+        Overlay grain;
+        grain.mode = Overlay::grain;
+        grain.spray = 0.03f;
+        wave.setPlaybackOverlay(grain);
+        write("page-0-overlay-grain");
+        Overlay psola;
+        psola.mode = Overlay::psola;
+        for (int i = 0; i < 400; ++i)
+            psola.marks.push_back((float) i / 400.0f);
+        psola.frameStep = 1.0f / 300.0f;
+        for (int i = 0; i < 300; ++i)
+            psola.pitchHz.push_back((i / 50) % 2 == 0 ? (float) (200.0 + 30.0 * std::sin(i * 0.1)) : 0.0f);
+        wave.setPlaybackOverlay(psola);
+        write("page-0-overlay-psola");
+        Overlay table;
+        table.mode = Overlay::wavetable;
+        for (int i = 0; i < 64; ++i)
+            table.frames.push_back((float) i / 64.0f);
+        wave.setPlaybackOverlay(table);
+        write("page-0-overlay-wavetable");
+        wave.setPlaybackOverlay({});
         layer.getGrain().setToggleState(false, juce::sendNotificationSync);
         layer.showPage(0);
     }
