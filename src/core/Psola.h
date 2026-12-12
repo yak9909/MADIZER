@@ -10,9 +10,13 @@
 
 namespace madizer
 {
-// PSOLA（05 §3.6。M4）。読む位置（素材のサンプル）の近くの周期の位置から、2 周期ぶんの粒（ハン窓）を取り出し、
-// 「周期 ÷ 高さの倍率」の間隔で重ねて足す。高さを変えても長さは変わらない（長さは読む位置の進み方で決まる）。
-// 無声の所（ピッチがない）は 5 ms の粒を、高さを変えずに重ねる。フォルマントは粒を formantFactor 倍に縮めて動かす。
+// PSOLA（05 §3.6。M4、2026-12-12 に Praat の TD-PSOLA の形へ作り直した：設計書 2026-12-12-playback-rework-design.md §1-4、
+// psola/sources/praat-sound-to-pitch-ppd.md 247-271・372-441）。
+// 有声：目標の周期（元の周期 ÷ 高さの倍率）ごとに、読む位置に一番近い元のマーク（周期の位置）を中心に粒を取り出して置く。
+// 粒の窓は左右非対称のハン（立ち上がりと立ち下がり）で、左右の幅は目標の周期。ただし元のマークの隣との間隔を超えない
+// （Praat の copyBell2）。隣どうしの立ち下がりと立ち上がりが補い合うので、割り算をしなくても大きさがそろう。
+// 無声（ピッチがない・近くにマークがない）：8〜12 ms の乱数の間隔の粒を、高さを変えずに置く（Praat と同じ）。
+// 高さを変えても長さは変わらない（長さは読む位置の進み方で決まる）。フォルマントは粒を formantFactor 倍に縮めて動かす。
 // 出力の 1 サンプルごとに next を呼ぶ。確保は prepare だけ（オーディオスレッドで確保しない）
 class Psola
 {
@@ -33,12 +37,15 @@ public:
               float& left, float& right);
 
 private:
-    void addGrain(const Source& source, double centreOut, double centreSource, double halfSource, double factor, float gain);
+    // centreOut を中心に、左 leftOut・右 rightOut（出力のサンプル数）の窓で、素材の centreSource のまわりを factor 倍の速さで読んで足す
+    void addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor);
 
-    // 先に書くのは長くても粒 1 つ（2 × 周期 ÷ 粒を縮める倍率 ≦ 2 × 882 ÷ 0.125）なので、16384 で足りる
+    // 先に書くのは長くても粒の右半分（元の周期 ÷ 粒を縮める倍率 ≦ 882 ÷ 0.125。無声は 12 ms）なので、16384 で足りる
     static constexpr int ringSize = 1 << 14;
     std::array<std::vector<float>, 2> ring;
     std::int64_t outTime = 0, writtenEnd = -1;
     double nextSynth = 0.0;
+    double lastSpacing = 0.0;   // 前の粒との間隔（出力のサンプル数。0 なら鳴らし始め）
+    juce::Random random { 0x5053 };   // 無声の粒の間隔（種を決めて結果をそろえる）
 };
 } // namespace madizer

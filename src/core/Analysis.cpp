@@ -148,33 +148,20 @@ std::vector<Onset> detectOnsets(const std::vector<float>& x)
     return out;
 }
 
-// 周期の位置：有声の区間ごとに、低域を通した波形の山を 1 周期ずつたどる
-std::vector<int> findPitchMarks(const std::vector<float>& x, const std::vector<float>& f0, double fs, double hop)
+// 周期の位置：有声の区間ごとに、低域を通した波形の山を 1 周期ずつたどる。
+// 低域の境目は区間の高さの中央値の 1.5 倍（100〜1000 Hz）にして、基本波の山だけが残るようにする（倍音の山へ飛ばない）。
+// 次の山は 1 周期先の ±25% から探し、山の頂点を放物線で小数のサンプル位置まで求める（times）。
+// マークの揺れが周期の 0.5〜1% を超えると PSOLA の音が粗くなる（psola/sources/longster-2003-thesis.txt 2338-2425）
+std::vector<int> findPitchMarks(const std::vector<float>& x, const std::vector<float>& f0, double fs, double hop,
+                                std::vector<double>& times)
 {
     const int n = (int) x.size(), frames = (int) f0.size();
-    // 前後から 1 次の低域フィルタをかけて（位相がずれない）、倍音の山を均す
-    std::vector<float> low(x);
-    const float a = (float) std::exp(-2.0 * juce::MathConstants<double>::pi * 1000.0 / fs);
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        float state = 0.0f;
-        if (pass == 0)
-            for (int i = 0; i < n; ++i)
-                low[(size_t) i] = state = (1.0f - a) * low[(size_t) i] + a * state;
-        else
-            for (int i = n - 1; i >= 0; --i)
-                low[(size_t) i] = state = (1.0f - a) * low[(size_t) i] + a * state;
-    }
+    times.clear();
     const auto f0At = [&](int sample) {
         return f0[(size_t) juce::jlimit(0, frames - 1, (int) std::lround(sample / hop))];
     };
-    const auto argmax = [&](int from, int to) {
-        int best = from;
-        for (int i = from; i < to; ++i)
-            if (low[(size_t) i] > low[(size_t) best])
-                best = i;
-        return best;
-    };
+    std::vector<float> low;
+    std::vector<float> voiced;
 
     std::vector<int> marks;
     for (int f = 0; f < frames;)
@@ -190,24 +177,58 @@ std::vector<int> findPitchMarks(const std::vector<float>& x, const std::vector<f
         const int start = juce::jlimit(0, n - 1, (int) std::lround(f * hop));
         const int end = juce::jlimit(0, n, (int) std::lround(last * hop) + 1);
         const int firstPeriod = (int) std::lround(fs / f0[(size_t) f]);
+        voiced.assign(f0.begin() + f, f0.begin() + last + 1);
         f = last + 1;
         if (end - start < 2)
             continue;
+        std::nth_element(voiced.begin(), voiced.begin() + (long) voiced.size() / 2, voiced.end());
+        const double cutoff = juce::jlimit(100.0, 1000.0, 1.5 * (double) voiced[voiced.size() / 2]);
+        // 区間（と前後 1 周期の余り）に、前後から 1 次の低域フィルタを 2 回ずつかける（位相がずれない）
+        const int margin = juce::jmax(1, firstPeriod);
+        const int from0 = juce::jmax(0, start - margin), to0 = juce::jmin(n, end + margin);
+        low.assign(x.begin() + from0, x.begin() + to0);
+        const float a = (float) std::exp(-2.0 * juce::MathConstants<double>::pi * cutoff / fs);
+        for (int pass = 0; pass < 4; ++pass)
+        {
+            float state = 0.0f;
+            if (pass % 2 == 0)
+                for (auto& v : low)
+                    v = state = (1.0f - a) * v + a * state;
+            else
+                for (auto it = low.rbegin(); it != low.rend(); ++it)
+                    *it = state = (1.0f - a) * *it + a * state;
+        }
+        const auto lowAt = [&](int i) { return low[(size_t) juce::jlimit(0, (int) low.size() - 1, i - from0)]; };
+        const auto argmax = [&](int from, int to) {
+            int best = from;
+            for (int i = from; i < to; ++i)
+                if (lowAt(i) > lowAt(best))
+                    best = i;
+            return best;
+        };
+        const auto push = [&](int mark) {
+            marks.push_back(mark);
+            // 放物線の頂点（両隣との 3 点）
+            const double y0 = lowAt(mark - 1), y1 = lowAt(mark), y2 = lowAt(mark + 1);
+            const double d = y0 - 2.0 * y1 + y2;
+            const double offset = d < 0.0 ? juce::jlimit(-0.5, 0.5, 0.5 * (y0 - y2) / d) : 0.0;
+            times.push_back((double) mark + offset);
+        };
         int mark = argmax(start, juce::jmin(end, start + juce::jmax(1, firstPeriod)));
-        marks.push_back(mark);
+        push(mark);
         while (true)
         {
             const float hz = f0At(mark);
             if (hz <= 0.0f)
                 break;
             const double period = fs / hz;
-            const int expected = mark + (int) std::lround(period);
-            const int width = juce::jmax(1, (int) std::lround(0.3 * period));
-            const int from = expected - width, to = juce::jmin(end, expected + width + 1);
+            const double expected = times.back() + period;
+            const int width = juce::jmax(1, (int) std::lround(0.25 * period));
+            const int from = (int) std::lround(expected) - width, to = juce::jmin(end, (int) std::lround(expected) + width + 1);
             if (from >= end || to <= from || from <= mark)
                 break;
             mark = argmax(from, to);
-            marks.push_back(mark);
+            push(mark);
         }
     }
     return marks;
@@ -260,7 +281,7 @@ bool pitchParts(Analysis& a, PitchMethod method, const AnalysisSettings& setting
         return false;
     a.f0 = std::move(f0);
     a.pitchMethod = method;
-    a.pitchMarks = findPitchMarks(a.mono, a.f0, a.sampleRate, a.sampleRate * settings.framePeriodSec);
+    a.pitchMarks = findPitchMarks(a.mono, a.f0, a.sampleRate, a.sampleRate * settings.framePeriodSec, a.pitchMarkTimes);
     if (shouldStop && shouldStop())
         return false;
     a.envelopeBins = 0;

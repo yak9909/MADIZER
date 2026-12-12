@@ -6,6 +6,8 @@
 #include "TestSignals.h"
 #include "core/PitchTracking.h"
 
+#include <iostream>
+
 using namespace madizer;
 using namespace testsignals;
 
@@ -347,6 +349,87 @@ TEST_CASE("PSOLA changes the pitch without changing the length, and the length w
     // フォルマントを動かしても高さは変わらない
     const auto shifted = renderPsola(buffer, *a, 1.0, 1.0, std::pow(2.0, 4.0 / 12.0), (int) (0.8 * fs), 0.1 * fs);
     REQUIRE(voicedMedian(track(PitchMethod::yin, shifted, fs)) == Catch::Approx(220.0).epsilon(0.02));
+}
+
+namespace
+{
+// 出力が目標の周期でどれだけきれいにくり返すか（その周期だけずらした正規化自己相関。1 で完全にくり返す）
+double periodicity(const std::vector<float>& x, double period)
+{
+    double xy = 0.0, xx = 0.0, yy = 0.0;
+    for (size_t i = 0; i + (size_t) period + 2 < x.size(); ++i)
+    {
+        const double pos = (double) i + period;
+        const size_t k = (size_t) pos;
+        const double t = pos - (double) k;
+        const double y = x[k] + (x[k + 1] - x[k]) * t;
+        xy += x[i] * y;
+        xx += (double) x[i] * x[i];
+        yy += y * y;
+    }
+    return xy / std::sqrt(xx * yy + 1e-30);
+}
+
+// 音量の揺れ：4 周期ごとの RMS のばらつき（標準偏差 ÷ 平均）
+double loudnessRipple(const std::vector<float>& x, double period)
+{
+    const int w = (int) (4.0 * period);
+    std::vector<double> rms;
+    for (size_t i = 0; i + (size_t) w <= x.size(); i += (size_t) w)
+    {
+        double e = 0.0;
+        for (int k = 0; k < w; ++k)
+            e += (double) x[i + (size_t) k] * x[i + (size_t) k];
+        rms.push_back(std::sqrt(e / w));
+    }
+    double mean = 0.0, var = 0.0;
+    for (auto r : rms)
+        mean += r;
+    mean /= (double) rms.size();
+    for (auto r : rms)
+        var += (r - mean) * (r - mean);
+    return std::sqrt(var / (double) rms.size()) / mean;
+}
+} // namespace
+
+TEST_CASE("pitch marks follow the waveform smoothly, to a fraction of a sample (2026-12-12)")
+{
+    const double fs = 44100.0;
+    const auto a = analyseSignal(sawtooth(220.0, 1.0, fs, 30.0, 5.0), fs);   // ±30 セントのビブラート
+    REQUIRE(a->pitchMarkTimes.size() == a->pitchMarks.size());
+    REQUIRE(a->pitchMarkTimes.size() > 150);
+    // 隣どうしの間隔の変わり方（2 階差）は、ビブラートでは周期の 0.1% にも満たない。揺れはそれより大きく出る
+    std::vector<double> jitter;
+    for (size_t i = 2; i < a->pitchMarkTimes.size(); ++i)
+    {
+        const double g1 = a->pitchMarkTimes[i] - a->pitchMarkTimes[i - 1], g0 = a->pitchMarkTimes[i - 1] - a->pitchMarkTimes[i - 2];
+        jitter.push_back(std::abs(g1 - g0) / g1);
+    }
+    std::nth_element(jitter.begin(), jitter.begin() + (long) jitter.size() / 2, jitter.end());
+    const double median = jitter[jitter.size() / 2];
+    std::cout << "pitch mark jitter (median): " << median * 100.0 << " % of the period\n";
+    REQUIRE(median < 0.003);   // 0.3%（粗さが出始める 0.5〜1% より小さい）
+}
+
+TEST_CASE("PSOLA output repeats cleanly at the target period (no roughness, 2026-12-12)")
+{
+    const double fs = 44100.0;
+    const auto x = sawtooth(220.0, 1.0, fs);
+    const auto buffer = bufferOf(x);
+    const auto a = analyse(buffer, fs, AnalysisSettings {});
+    for (const double semitones : { 7.0, 12.0, -7.0, 3.0 })
+    {
+        const double scale = std::pow(2.0, semitones / 12.0);
+        const auto out = renderPsola(buffer, *a, scale, 1.0, 1.0, (int) (0.7 * fs), 0.1 * fs);
+        const std::vector<float> body(out.begin() + 4410, out.end());
+        const double period = fs / (220.0 * scale);
+        const double r = periodicity(body, period);
+        const double ripple = loudnessRipple(body, period);
+        std::cout << "PSOLA " << semitones << " st: periodicity " << r << ", loudness ripple " << ripple << "\n";
+        INFO(semitones << " semitones: periodicity " << r << ", ripple " << ripple);
+        REQUIRE(r > 0.999);   // 2026-12-12 より前の形（2 周期の窓）は 0.996
+        REQUIRE(ripple < 0.05);
+    }
 }
 
 #include "core/Engine.h"

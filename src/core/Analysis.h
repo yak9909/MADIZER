@@ -36,6 +36,7 @@ struct Analysis
     std::vector<float> loudnessDb;    // 刻みごとの RMS（dB。下限 −120）
     std::vector<Onset> onsets;        // 位置の順
     std::vector<int> pitchMarks;      // 周期の位置（サンプル位置の順）。有声の所だけ
+    std::vector<double> pitchMarkTimes;   // 同じ周期の位置を小数のサンプル位置で（山の放物線の頂点。PSOLA が使う。2026-12-12）
     int envelopeBins = 0;             // スペクトル包絡の点の数（0 なら包絡なし。素材が短すぎるとき）
     std::vector<float> envelopeDb;    // 刻み × envelopeBins（dB）
 

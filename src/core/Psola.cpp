@@ -20,6 +20,7 @@ void Psola::reset()
             r[(size_t) (t & (ringSize - 1))] = 0.0f;
     writtenEnd = outTime - 1;
     nextSynth = (double) outTime;
+    lastSpacing = 0.0;
 }
 
 namespace
@@ -36,21 +37,23 @@ float readLinear(const juce::AudioBuffer<float>& audio, int channel, double pos)
 }
 } // namespace
 
-void Psola::addGrain(const Source& source, double centreOut, double centreSource, double halfSource, double factor, float gain)
+void Psola::addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor)
 {
     const auto& audio = *source.audio;
     const int channels = juce::jmin(2, audio.getNumChannels());
-    const double halfOut = halfSource / factor;
-    const auto first = (std::int64_t) std::ceil(centreOut - halfOut);
-    const auto last = (std::int64_t) std::floor(centreOut + halfOut);
+    const auto first = (std::int64_t) std::ceil(centreOut - leftOut);
+    const auto last = (std::int64_t) std::floor(centreOut + rightOut);
+    const double pi = juce::MathConstants<double>::pi;
     for (auto t = juce::jmax(first, outTime); t <= last; ++t)
     {
         if (t - outTime >= ringSize)
             break;
-        const double offsetSource = ((double) t - centreOut) * factor;
-        const float w = gain * 0.5f * (1.0f + (float) std::cos(juce::MathConstants<double>::pi * offsetSource / halfSource));
+        const double offset = (double) t - centreOut;
+        // 左は立ち上がり、右は立ち下がりのハン（Praat の copyRise・copyFall）
+        const float w = offset < 0.0 ? 0.5f * (1.0f - (float) std::cos(pi * (offset + leftOut) / leftOut))
+                                     : 0.5f * (1.0f + (float) std::cos(pi * offset / rightOut));
         const size_t index = (size_t) (t & (ringSize - 1));
-        const double from = centreSource + offsetSource;
+        const double from = centreSource + offset * factor;
         for (int c = 0; c < channels; ++c)
             ring[(size_t) c][index] += w * readLinear(audio, c, from);
         if (channels == 1)
@@ -67,34 +70,57 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
     const double sourcePerOut = 1.0 / source.hostPerSource;
     const double factor = juce::jlimit(0.125, 8.0, sourcePerOut * formantFactor);   // 粒の中で、出力 1 サンプルあたりの素材の進み
     pitchScale = juce::jlimit(0.03, 32.0, pitchScale);
+    const bool fine = a.pitchMarkTimes.size() == a.pitchMarks.size();
+    const auto markAt = [&](size_t i) { return fine ? a.pitchMarkTimes[i] : (double) a.pitchMarks[i]; };
+    const double maxWidth = 0.45 * ringSize;
 
-    // 出力の時刻 nextSynth の粒は、粒の頭に来たときに作る（読む位置は今の進み方で先を読む）
+    // 出力の時刻 nextSynth の粒は、粒の左の端に来たときに作る（読む位置は今の進み方で先を読む）
     for (int guard = 0; guard < 64; ++guard)
     {
         const double predicted = sourcePosition + (nextSynth - (double) outTime) * advance;
         const float hz = a.f0At((int) predicted);
-        double centre = predicted, half = 0.005 * fs, hopOut = half * source.hostPerSource;
-        if (hz > 0.0f)
+        double centre = predicted, spacing = 0.0, leftLimit = maxWidth, rightLimit = maxWidth;
+        bool voiced = false;
+        if (hz > 0.0f && ! a.pitchMarks.empty())
         {
             const double period = fs / hz;
-            // 一番近い周期の位置。離れすぎていれば（周期の位置がない所）読む位置をそのまま使う
-            const auto it = std::lower_bound(a.pitchMarks.begin(), a.pitchMarks.end(), (int) predicted);
-            double best = -1.0;
-            for (auto candidate : { it, it == a.pitchMarks.begin() ? it : std::prev(it) })
-                if (candidate != a.pitchMarks.end()
-                    && (best < 0.0 || std::abs(*candidate - predicted) < std::abs(best - predicted)))
-                    best = (double) *candidate;
-            if (best >= 0.0 && std::abs(best - predicted) <= period)
-                centre = best;
-            half = period;
-            hopOut = period / pitchScale * source.hostPerSource;
+            // 読む位置に一番近い元のマーク（Praat の PointProcess_getNearestIndex）。1 周期より離れていれば無声として扱う
+            const auto it = std::lower_bound(a.pitchMarks.begin(), a.pitchMarks.end(), (int) std::floor(predicted));
+            size_t index = (size_t) (it - a.pitchMarks.begin());
+            if (index >= a.pitchMarks.size() || (index > 0 && std::abs(markAt(index - 1) - predicted) < std::abs(markAt(index) - predicted)))
+                index = index > 0 ? index - 1 : 0;
+            if (std::abs(markAt(index) - predicted) <= period)
+            {
+                voiced = true;
+                centre = markAt(index);
+                spacing = period / pitchScale * source.hostPerSource;   // 目標の周期（出力のサンプル数）
+                // 幅は元のマークの隣との間隔を超えない（同じ有声の続きのときだけ。Praat の copyBell2）
+                const double reach = 1.5 * period;
+                if (index > 0 && centre - markAt(index - 1) <= reach)
+                    leftLimit = (centre - markAt(index - 1)) / factor;
+                if (index + 1 < a.pitchMarks.size() && markAt(index + 1) - centre <= reach)
+                    rightLimit = (markAt(index + 1) - centre) / factor;
+                // 片側に隣がないときは、もう片側と同じ幅（左右対称）
+                if (leftLimit >= maxWidth && rightLimit < maxWidth)
+                    leftLimit = rightLimit;
+                if (rightLimit >= maxWidth && leftLimit < maxWidth)
+                    rightLimit = leftLimit;
+                leftLimit = juce::jmin(leftLimit, 2.0 * period / factor);
+                rightLimit = juce::jmin(rightLimit, 2.0 * period / factor);
+            }
         }
-        const double halfOut = half / factor;
-        if (nextSynth - halfOut > (double) outTime)
+        if (! voiced)
+            spacing = (0.008 + 0.004 * (double) random.nextFloat()) * fs * source.hostPerSource;   // 8〜12 ms
+        // 左の幅は前の粒との間隔、右の幅は次の粒との間隔（隣どうしの窓が補い合う）
+        const double previous = lastSpacing > 0.0 ? lastSpacing : spacing;
+        const double leftOut = juce::jlimit(1.0, maxWidth, juce::jmin(previous, leftLimit));
+        if (nextSynth - leftOut > (double) outTime)
             break;
-        // ハン窓（半分の長さ halfOut）を hopOut ごとに重ねると約 halfOut ÷ hopOut 倍になるので、その分を割る
-        addGrain(source, nextSynth, centre, half, factor, (float) juce::jmin(1.0, hopOut / halfOut));
-        nextSynth += juce::jmax(1.0, hopOut);
+        const double rightOut = juce::jlimit(1.0, maxWidth, juce::jmin(spacing, rightLimit));
+        addGrain(source, nextSynth, leftOut, rightOut, centre, factor);
+        spacing = juce::jmax(1.0, spacing);
+        lastSpacing = spacing;
+        nextSynth += spacing;
     }
 
     const size_t index = (size_t) (outTime & (ringSize - 1));
