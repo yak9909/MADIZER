@@ -653,18 +653,28 @@ TEST_CASE("time stretch keeps the formant by KEEP when the pitch changes")
     REQUIRE(movedCentroid > 1700.0);   // 高さと一緒に 2000 Hz の方へ
 }
 
+#include <iostream>
+
 namespace
 {
-// 実時間の速さでブロックを描き（ブロックごとに眠る）、ノートを押してから最初に音が出たサンプルを返す
+// 実時間の速さでブロックを描き（高分解能の時刻でブロックの長さちょうどまで待つ）、ノートを押してから最初に音が出たサンプルを返す
 struct LiveStretch
 {
     MaterialPool pool;
     Engine engine;
-    explicit LiveStretch(int unison = 1)
+    int blockSize = 512;
+    double averagePeriodMs = 0.0;   // 実際に 1 ブロックにかかった時間の平均（本番の速さで回ったかの確かめ）
+    explicit LiveStretch(int unison = 1, int block = 512, bool stereo = false) : blockSize(block)
     {
         const double fs = 44100.0;
-        const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
-        engine.prepare(fs, 512);
+        juce::AudioBuffer<float> audio = bufferOf(sawtooth(220.0, 1.0, fs), stereo ? 2 : 1);
+        if (stereo)   // 右は 330 Hz
+        {
+            const auto right = sawtooth(330.0, 1.0, fs);
+            audio.copyFrom(1, 0, right.data(), (int) right.size());
+        }
+        const auto id = pool.add("saw", {}, fs, std::move(audio));
+        engine.prepare(fs, blockSize);
         engine.setMaxVoices(64);
         engine.setMaterial(pool.get(id));
         PlaybackSettings p;
@@ -674,21 +684,31 @@ struct LiveStretch
         engine.startStretchWorkers(3);
         engine.setRealtime(true);
     }
-    // 返すのは最初に音が出たサンプル（出なければ -1）。out に左を足していく
-    int play(const juce::MidiBuffer& midi, int blocks, std::vector<float>* out = nullptr)
+    // 返すのは最初に音が出たサンプル（出なければ -1）。left・right に出力を足していく
+    int play(const juce::MidiBuffer& midi, int blocks, std::vector<float>* left = nullptr, std::vector<float>* right = nullptr)
     {
-        juce::AudioBuffer<float> block(2, 512);
+        juce::AudioBuffer<float> block(2, blockSize);
+        const double periodMs = 1000.0 * blockSize / 44100.0;
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
         int first = -1;
         for (int b = 0; b < blocks; ++b)
         {
             engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
-            for (int i = 0; i < 512 && first < 0; ++i)
+            for (int i = 0; i < blockSize && first < 0; ++i)
                 if (std::abs(block.getSample(0, i)) > 1e-6f)
-                    first = b * 512 + i;
-            if (out != nullptr)
-                out->insert(out->end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
-            juce::Thread::sleep(11);   // 512 サンプル ≒ 11.6 ms
+                    first = b * blockSize + i;
+            if (left != nullptr)
+                left->insert(left->end(), block.getReadPointer(0), block.getReadPointer(0) + blockSize);
+            if (right != nullptr)
+                right->insert(right->end(), block.getReadPointer(1), block.getReadPointer(1) + blockSize);
+            const double until = t0 + (b + 1) * periodMs;
+            while (juce::Time::getMillisecondCounterHiRes() < until)
+                if (until - juce::Time::getMillisecondCounterHiRes() > 2.0)
+                    juce::Thread::sleep(1);
+                else
+                    juce::Thread::yield();
         }
+        averagePeriodMs = (juce::Time::getMillisecondCounterHiRes() - t0) / blocks;
         return first;
     }
 };
@@ -696,19 +716,36 @@ struct LiveStretch
 
 TEST_CASE("time stretch starts on worker threads within a few blocks", "[stretch][threads]")
 {
-    for (const auto [notes, unison] : { std::pair { 1, 1 }, std::pair { 8, 1 }, std::pair { 1, 4 } })
-    {
-        LiveStretch live(unison);
-        juce::MidiBuffer midi;
-        for (int k = 0; k < notes; ++k)
-            midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
-        const int first = live.play(midi, 12);
-        INFO(notes << " notes x UNI " << unison << ": first sound at sample " << first);
-        REQUIRE(first >= 512);          // 最初のブロックは計算を待って無音
-        REQUIRE(first < 4 * 512);       // 1〜3 ブロックで鳴り出す
-        UNSCOPED_INFO("stretch start latency " << notes << "x" << unison << ": " << first);
-        REQUIRE(live.engine.stretchSlotsInUse() == notes * unison);
-    }
+    for (const int blockSize : { 512, 128 })
+        for (const auto [notes, unison] : { std::pair { 1, 1 }, std::pair { 8, 1 }, std::pair { 1, 4 } })
+        {
+            LiveStretch live(unison, blockSize);
+            juce::MidiBuffer midi;
+            for (int k = 0; k < notes; ++k)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
+            const int first = live.play(midi, 6 * 512 / blockSize);
+            const double ms = 1000.0 * first / 44100.0;
+            INFO("block " << blockSize << ", " << notes << " notes x UNI " << unison << ": first sound at sample " << first << " (" << ms
+                          << " ms), block period " << live.averagePeriodMs << " ms");
+            REQUIRE(live.averagePeriodMs == Catch::Approx(1000.0 * blockSize / 44100.0).epsilon(0.1));   // 本番の速さで回った
+            REQUIRE(first >= blockSize);   // 最初のブロックは計算を待って無音
+            REQUIRE(ms < 25.0);
+            REQUIRE(live.engine.stretchSlotsInUse() == notes * unison);
+            std::cout << "stretch start latency, block " << blockSize << ", " << notes << "x" << unison << ": " << first << " samples (" << ms
+                      << " ms), period " << live.averagePeriodMs << " ms\n";
+        }
+}
+
+TEST_CASE("time stretch keeps the left and right of a stereo material", "[stretch][threads]")
+{
+    LiveStretch live(1, 512, true);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+    std::vector<float> left, right;
+    live.play(midi, 40, &left, &right);
+    const double fs = 44100.0;
+    REQUIRE(voicedMedian(track(PitchMethod::yin, slice(left, 0.05, 0.4, fs), fs)) == Catch::Approx(220.0).epsilon(0.02));
+    REQUIRE(voicedMedian(track(PitchMethod::yin, slice(right, 0.05, 0.4, fs), fs)) == Catch::Approx(330.0).epsilon(0.02));
 }
 
 TEST_CASE("stealing a voice while its stretch is being computed plays only the new note", "[stretch][threads]")
