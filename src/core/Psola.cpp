@@ -21,19 +21,24 @@ void Psola::reset()
     writtenEnd = outTime - 1;
     nextSynth = (double) outTime;
     lastSpacing = 0.0;
+    lastVoiced = false;
 }
 
 namespace
 {
-float readLinear(const juce::AudioBuffer<float>& audio, int channel, double pos)
+// 4 点のエルミート補間（Resample と同じ。直線の補間は高域を削っていた：8〜16 kHz で −1.5 dB、16 kHz より上で −3.5 dB）
+float readHermite(const juce::AudioBuffer<float>& audio, int channel, double pos)
 {
     const int n = audio.getNumSamples();
-    const int i = (int) std::floor(pos);
-    if (i < 0 || i + 1 >= n)
-        return (i >= 0 && i < n) ? audio.getSample(channel, i) : 0.0f;
-    const float t = (float) (pos - (double) i);
     const float* data = audio.getReadPointer(channel);
-    return data[i] + (data[i + 1] - data[i]) * t;
+    const int i = (int) std::floor(pos);
+    const float t = (float) (pos - (double) i);
+    const auto at = [data, n](int k) { return k >= 0 && k < n ? data[k] : 0.0f; };
+    const float y0 = at(i - 1), y1 = at(i), y2 = at(i + 1), y3 = at(i + 2);
+    const float c1 = 0.5f * (y2 - y0);
+    const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * t + c2) * t + c1) * t + y1;
 }
 } // namespace
 
@@ -56,7 +61,7 @@ void Psola::addGrain(const Source& source, double centreOut, double leftOut, dou
         const size_t index = (size_t) (t & (ringSize - 1));
         const double from = centreSource + offset * factor;
         for (int c = 0; c < channels; ++c)
-            ring[(size_t) c][index] += w * readLinear(audio, c, from);
+            ring[(size_t) c][index] += w * readHermite(audio, c, from);
         if (channels == 1)
             ring[1][index] = ring[0][index];
         writtenEnd = juce::jmax(writtenEnd, t);
@@ -93,10 +98,35 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
             if (std::abs(markAt(index) - predicted) <= period)
             {
                 voiced = true;
-                centre = markAt(index);
-                spacing = period / pitchScale * source.hostPerSource;   // 目標の周期（出力のサンプル数）
-                // 幅は元のマークの隣との間隔を超えない（同じ有声の続きのときだけ。Praat の copyBell2）
                 const double reach = 1.5 * period;
+                // 有声の始まり（鳴らし始め・無声のあと）は、進む向きの次の印にちょうど粒を置く。こうすると ±0・SPEED 100% では
+                // 出力の印が元の印と重なり、窓が補い合って元の音に戻る（2026-12-12 夜の指摘「±0 なのに Resample と音が違う」）
+                if (! lastVoiced && std::abs(advance) > 1.0e-3)
+                {
+                    if (advance > 0.0 && markAt(index) < predicted && index + 1 < a.pitchMarks.size() && markAt(index + 1) - predicted <= period)
+                        ++index;
+                    else if (advance < 0.0 && markAt(index) > predicted && index > 0 && predicted - markAt(index - 1) <= period)
+                        --index;
+                    const double shift = (markAt(index) - predicted) / advance;   // 出力のサンプル数（0 以上）
+                    if (shift > 0.0 && shift <= period / pitchScale * source.hostPerSource)   // 遅い SPEED で長く空けない
+                    {
+                        nextSynth += shift;
+                        if (lastSpacing > 0.0)
+                            lastSpacing += shift;   // 前の粒から離れたぶん、左の窓を広げる
+                    }
+                }
+                centre = markAt(index);
+                // 置く間隔は、進む向きの隣の印までの間隔 ÷ 高さの倍率。高さの曲線の周期（fs ÷ F0）を使っていたときは、
+                // 印の間隔と少しずつ合わず、±0 でも出力が元から最大 8 ms さまよい、周期が抜けたり重なったりしていた
+                double interval = period;
+                const bool hasNext = index + 1 < a.pitchMarks.size() && markAt(index + 1) - centre <= reach;
+                const bool hasPrevious = index > 0 && centre - markAt(index - 1) <= reach;
+                if (advance >= 0.0 ? hasNext : ! hasPrevious && hasNext)
+                    interval = markAt(index + 1) - centre;
+                else if (hasPrevious)
+                    interval = centre - markAt(index - 1);
+                spacing = interval / pitchScale * source.hostPerSource;   // 目標の周期（出力のサンプル数）
+                // 幅は元のマークの隣との間隔を超えない（同じ有声の続きのときだけ。Praat の copyBell2）
                 if (index > 0 && centre - markAt(index - 1) <= reach)
                     leftLimit = (centre - markAt(index - 1)) / factor;
                 if (index + 1 < a.pitchMarks.size() && markAt(index + 1) - centre <= reach)
@@ -123,6 +153,7 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
         addGrain(source, nextSynth, leftOut, rightOut, centre, factor, voiced ? (float) (1.0 / std::sqrt(pitchScale)) : 1.0f);
         spacing = juce::jmax(1.0, spacing);
         lastSpacing = spacing;
+        lastVoiced = voiced;
         nextSynth += spacing;
     }
 

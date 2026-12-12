@@ -300,6 +300,8 @@ TEST_CASE("pitch slicing cuts where the note changes")
 // ---- PSOLA（M4） ----
 #include "core/Psola.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 namespace
 {
 std::vector<float> renderPsola(const juce::AudioBuffer<float>& audio, const Analysis& a, double pitchScale, double advance,
@@ -1105,6 +1107,49 @@ TEST_CASE("PSOLA on a vowel-like sound with a weak fundamental", "[psola]")
         if (semitones >= -7.0)
             REQUIRE(r > 0.98);
     }
+}
+
+TEST_CASE("PSOLA at the original pitch and speed gives back a real voice", "[psola]")
+{
+    // 2026-12-12 夜の指摘「PSOLA は Resample から変えると ±0 なのに音がすごく変わる」。合成の音では F0 と印の間隔が一致して
+    // 見逃していたので、本物の声（World の試験用の音。リポジトリには写さず、そのまま参照する）で確かめる
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    REQUIRE(reader != nullptr);
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    REQUIRE(a != nullptr);
+    const int n = audio.getNumSamples();
+    const auto out = renderPsola(audio, *a, 1.0, 1.0, 1.0, n, 0.0);
+    const float* x = audio.getReadPointer(0);
+    // 100 ms ごとの差（遅れは合わせない：元と同じ時刻に戻るはず）
+    const int block = (int) (0.1 * fs);
+    double worst = -200.0, sumErr = 0.0, sumSig = 0.0;
+    for (int at = block; at + block < n; at += block)
+    {
+        double e = 0.0, s = 0.0;
+        for (int i = at; i < at + block; ++i)
+        {
+            e += (double) (out[(size_t) i] - x[i]) * (out[(size_t) i] - x[i]);
+            s += (double) x[i] * x[i];
+        }
+        sumErr += e;
+        sumSig += s;
+        if (s > 1e-6 * block)
+            worst = std::max(worst, 10.0 * std::log10(e / s));
+    }
+    const double total = 10.0 * std::log10(sumErr / sumSig);
+    std::cout << "PSOLA 0 st on a real voice: difference " << total << " dB, worst 100 ms " << worst << " dB\n";
+    REQUIRE(total < -30.0);
+    REQUIRE(worst < -20.0);
 }
 
 // ---- グラニュラー（2026-12-12、設計書 2026-12-12-granular-design.md） ----
