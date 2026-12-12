@@ -60,6 +60,8 @@ struct RegionMap
     // 最後の印のうしろは 1 倍。PSOLA と再合成は、今いる区間の倍率で読む速さを割る（高さを変えずに長さを変える）
     std::vector<std::pair<double, double>> stretch;
     double stretchRate(double source) const;   // source のある区間の倍率（鳴らす長さ ÷ 素材の長さ）
+    // GRAIN の PERIOD のゾーン（GRAIN IN〜OUT。素材のサンプル。end ≦ start なら決めていない：一番長い有声の区間。2026-12-12 夜）
+    double grainZoneStart = 0.0, grainZoneEnd = 0.0;
 
     const RegionSpec* find(int note) const;   // キー割り当てで鳴らすリージョン。なければ nullptr
     // 近い音高：代表ピッチ（TUNE を含む）が note に一番近い有声のリージョン（同じなら番号の小さいほう。04 §3.3.2）。なければ nullptr

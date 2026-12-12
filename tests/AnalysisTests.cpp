@@ -299,6 +299,7 @@ TEST_CASE("pitch slicing cuts where the note changes")
 
 // ---- PSOLA（M4） ----
 #include "core/Psola.h"
+#include "core/PeriodGrain.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -1185,6 +1186,130 @@ TEST_CASE("resynth tables of neighbouring frames do not cancel when crossfaded",
     REQUIRE(loss > -0.5);
 }
 
+// ---- GRAIN の PERIOD（1 周期の粒。2026-12-12 夜） ----
+namespace
+{
+std::vector<float> renderPeriod(const juce::AudioBuffer<float>& audio, const Analysis& a, const PeriodGrain::Settings& s, double pitchScale,
+                                int samples, double zoneStart = 0.0, double zoneEnd = 0.0, double startAt = 0.0, std::uint32_t seed = 7)
+{
+    PeriodGrain g;
+    g.prepare();
+    PeriodGrain::Source source { &audio, &a, a.sampleRate, zoneStart, zoneEnd };
+    REQUIRE(g.start(source, startAt, seed));
+    std::vector<float> out((size_t) samples);
+    for (auto& v : out)
+    {
+        float l = 0.0f, r = 0.0f;
+        g.next(source, s, pitchScale, 1.0, l, r);
+        v = l;
+    }
+    return out;
+}
+
+double rmsOf(const std::vector<float>& x, size_t from, size_t to)
+{
+    double p = 0.0;
+    to = std::min(to, x.size());
+    for (size_t i = from; i < to; ++i)
+        p += (double) x[i] * x[i];
+    return std::sqrt(p / (double) juce::jmax((size_t) 1, to - from));
+}
+} // namespace
+
+TEST_CASE("PERIOD grain plays the zone at the key pitch and holds as long as the note", "[grain][period]")
+{
+    const double fs = 44100.0;
+    // 前半 220 Hz、後半 330 Hz の声に近い音。ゾーンで選んだ側の高さが元の高さ（±0）になる
+    auto x = vowelLike(1.0, fs);
+    const auto high = sawtooth(330.0, 1.0, fs);
+    x.insert(x.end(), high.begin(), high.end());
+    const auto buffer = bufferOf(x);
+    const auto a = analyse(buffer, fs, AnalysisSettings {});
+    PeriodGrain::Settings s;
+    s.breath = 1.0f;
+    const auto low = renderPeriod(buffer, *a, s, 1.0, (int) (2.0 * fs), 0.1 * fs, 0.9 * fs);   // 元の素材より長く（2 秒）
+    REQUIRE(voicedMedian(track(PitchMethod::yin, low, fs)) == Catch::Approx(220.0).epsilon(0.02));
+    const auto upper = renderPeriod(buffer, *a, s, 1.0, (int) fs, 1.1 * fs, 1.9 * fs);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, upper, fs)) == Catch::Approx(330.0).epsilon(0.02));
+    const auto fifth = renderPeriod(buffer, *a, s, 1.5, (int) fs, 0.1 * fs, 0.9 * fs);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, fifth, fs)) == Catch::Approx(330.0).epsilon(0.02));
+    // 途切れない：50 ms ごとの大きさが、全体の半分を下回らない
+    const double whole = rmsOf(low, 0, low.size());
+    for (size_t at = 0; at + 2205 <= low.size(); at += 2205)
+        REQUIRE(rmsOf(low, at, at + 2205) > 0.5 * whole);
+}
+
+TEST_CASE("PERIOD grain: SEAM joins periods without jumps, MELT smooths the change between grains", "[grain][period]")
+{
+    const double fs = 44100.0;
+    const auto x = vowelLike(1.0, fs);
+    const auto buffer = bufferOf(x);
+    const auto a = analyse(buffer, fs, AnalysisSettings {});
+    double sourceStep = 0.0;
+    for (size_t i = 1; i < x.size(); ++i)
+        sourceStep = std::max(sourceStep, (double) std::abs(x[i] - x[i - 1]));
+    const auto maxStep = [](const std::vector<float>& y) {
+        double m = 0.0;
+        for (size_t i = 1; i < y.size(); ++i)
+            m = std::max(m, (double) std::abs(y[i] - y[i - 1]));
+        return m;
+    };
+    PeriodGrain::Settings s;
+    s.random = 1.0f;   // 周期ごとに違う粒（いちばん継ぎ目が出やすい）
+    std::vector<double> steps;
+    for (const bool seam : { true, false })
+        for (const double semis : { -5.0, 0.0, 5.0 })
+        {
+            s.seam = seam;
+            const auto y = renderPeriod(buffer, *a, s, std::pow(2.0, semis / 12.0), (int) fs);
+            // 高さを変えると波形の傾きも倍率で変わるので、元の段差に倍率をかけたものと比べる
+            const double allowed = 1.5 * sourceStep * std::max(1.0, std::pow(2.0, semis / 12.0));
+            std::cout << "PERIOD SEAM " << seam << ", " << semis << " st: max step " << maxStep(y) << " (allowed " << allowed << ")\n";            steps.push_back(maxStep(y) / allowed);
+        }
+    for (const double r : steps)
+        REQUIRE(r < 1.0);
+    // MELT：周期ごとの波形の変わり方（隣の周期との差の大きさ）が小さくなる
+    const auto change = [&](float meltMs) {
+        PeriodGrain::Settings m;
+        m.random = 1.0f;
+        m.meltMs = meltMs;
+        const auto y = renderPeriod(buffer, *a, m, 1.0, (int) fs);
+        const int period = (int) std::lround(fs / 220.0);
+        double d = 0.0, e = 0.0;
+        for (size_t i = 4410; i + (size_t) period < y.size(); ++i)
+        {
+            d += std::pow((double) y[i + (size_t) period] - y[i], 2.0);
+            e += (double) y[i] * y[i];
+        }
+        return 10.0 * std::log10(d / e);
+    };
+    const double plain = change(0.0), melted = change(200.0);
+    std::cout << "PERIOD MELT 0 ms: change " << plain << " dB, 200 ms: " << melted << " dB\n";
+    REQUIRE(melted < plain - 6.0);
+}
+
+TEST_CASE("PERIOD grain keeps its level with LAYERS and MELT", "[grain][period]")
+{
+    const double fs = 44100.0;
+    const auto x = vowelLike(1.0, fs);
+    const auto buffer = bufferOf(x);
+    const auto a = analyse(buffer, fs, AnalysisSettings {});
+    const auto level = [&](int layers, float meltMs) {
+        PeriodGrain::Settings s;
+        s.random = 1.0f;
+        s.layers = layers;
+        s.meltMs = meltMs;
+        const auto y = renderPeriod(buffer, *a, s, 1.0, (int) fs);
+        return 20.0 * std::log10(rmsOf(y, 4410, y.size()) / rmsOf(x, 4410, 40000));
+    };
+    for (const auto [layers, melt] : { std::pair { 1, 0.0f }, std::pair { 4, 0.0f }, std::pair { 1, 300.0f }, std::pair { 4, 300.0f } })
+    {
+        const double db = level(layers, melt);
+        std::cout << "PERIOD LAYERS " << layers << ", MELT " << melt << " ms: level " << db << " dB\n";
+        REQUIRE(std::abs(db) < 3.0);
+    }
+}
+
 // ---- グラニュラー（2026-12-12、設計書 2026-12-12-granular-design.md） ----
 namespace
 {
@@ -1227,14 +1352,6 @@ GrainRun runGrain(const GrainSettings& g, int note, float speed, double seconds,
         }
     }
     return run;
-}
-
-double rmsOf(const std::vector<float>& x, size_t from, size_t to)
-{
-    double e = 0.0;
-    for (size_t i = from; i < to && i < x.size(); ++i)
-        e += (double) x[i] * x[i];
-    return std::sqrt(e / (double) (std::min(to, x.size()) - from));
 }
 } // namespace
 

@@ -3,6 +3,7 @@
 #include "core/Adsr.h"
 #include "core/Analysis.h"
 #include "core/Material.h"
+#include "core/PeriodGrain.h"
 #include "core/Psola.h"
 #include "core/Resynth.h"
 #include "core/Wavetable.h"
@@ -31,6 +32,9 @@ struct GrainSettings
     bool on = false;
     float sizeMs = 80.0f, density = 25.0f, sprayMs = 0.0f, pitchCents = 0.0f, pan = 0.0f;
     bool sync = false;
+    // PERIOD（1 周期の粒。2026-12-12 夜。core/PeriodGrain）。false なら CLOUD（上の SIZE・DENSITY の粒。D-095）
+    bool period = true;
+    PeriodGrain::Settings periodSettings;
 };
 
 // レイヤーの再生のしかた（LAYER の欄）。speed は PSOLA の長さの速さ（1 で元の長さ）。
@@ -60,6 +64,7 @@ public:
     SamplerVoice()
     {
         psola.prepare();
+        periodGrain.prepare();
         resynth.prepare(44100.0);
     }
     void setSampleRate(double hostSampleRate);
@@ -179,6 +184,11 @@ private:
     // グラニュラー（Resample で GRAIN がオン）。粒はボイスの中の固定の配列に持つ（確保しない）
     bool usesGrain() const { return playback.method == PlaybackMethod::resample && playback.grain.on && material != nullptr; }
     void renderGrain(juce::AudioBuffer<float>& out, int startSample, int numSamples);
+    // PERIOD（1 周期の粒）：解析（周期の位置）があり素材と合うときだけ。なければ CLOUD で鳴らす
+    bool usesPeriodGrain() const { return usesGrain() && playback.grain.period && matchingAnalysis() != nullptr; }
+    void renderPeriodGrain(juce::AudioBuffer<float>& out, int startSample, int numSamples);
+    PeriodGrain periodGrain;
+    bool periodStarted = false;
     void spawnGrain(int cap);
     struct Grain
     {

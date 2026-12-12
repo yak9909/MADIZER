@@ -38,6 +38,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     psola.reset();
     resynth.reset();
     resynthStarted = false;
+    periodStarted = false;
     stretchStarted = sourceEnded = stretchWaiting = false;
     for (auto& g : grains)
         g.active = false;
@@ -437,10 +438,56 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
     }
 }
 
+void SamplerVoice::renderPeriodGrain(juce::AudioBuffer<float>& out, int startSample, int numSamples)
+{
+    // GRAIN の PERIOD：ゾーンの中の 1 周期の粒を、キーを押している間ずっと並べる（SPEED・ループ・範囲の終わりは関係しない）
+    PeriodGrain::Source source;
+    source.audio = &material->audio;
+    source.analysis = analysis.get();
+    source.hostRate = hostRate;
+    if (stretchMap != nullptr)
+    {
+        source.zoneStart = stretchMap->grainZoneStart;
+        source.zoneEnd = stretchMap->grainZoneEnd;
+    }
+    if (! periodStarted)
+    {
+        // 種はボイスごとに変える（ユニゾンのボイスが違う粒を選ぶ）
+        periodGrain.start(source, position, (std::uint32_t) (startOrder * 2654435761u) ^ (std::uint32_t) (mod.random * 1.0e6f) ^ 0x5bd1e995u);
+        periodStarted = true;
+    }
+    const double sourcePerHost = material->sampleRate / hostRate;
+    const double pitchScale = ratio / sourcePerHost;
+    const double formant = std::pow(2.0, ((double) playback.formantShift
+                                          + (1.0 - (double) playback.formantKeep) * 12.0 * std::log2(juce::jmax(1e-6, pitchScale))) / 12.0);
+    const int outChannels = out.getNumChannels();
+    for (int t = startSample; t < startSample + numSamples; ++t)
+    {
+        float left = 0.0f, right = 0.0f;
+        periodGrain.next(source, playback.grain.periodSettings, pitchScale, formant, left, right);
+        const float level = velocity * adsr.next();
+        const float gl = gainLeft.getNextValue(), gr = gainRight.getNextValue();
+        if (outChannels > 0)
+            out.addSample(0, t, left * level * gl);
+        if (outChannels > 1)
+            out.addSample(1, t, right * level * gr);
+        if (! adsr.isActive())
+        {
+            kill();
+            return;
+        }
+    }
+}
+
 void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int numSamples)
 {
     if (!active)
         return;
+    if (usesPeriodGrain())
+    {
+        renderPeriodGrain(out, startSample, numSamples);
+        return;
+    }
     if (usesGrain())
     {
         renderGrain(out, startSample, numSamples);

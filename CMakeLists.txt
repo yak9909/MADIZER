@@ -50,6 +50,7 @@ target_sources(MADIZER PRIVATE
     src/core/RegionMap.cpp
     src/core/Slicing.cpp
     src/core/Psola.cpp
+    src/core/PeriodGrain.cpp
     src/core/Wavetable.cpp
     src/core/Resynth.cpp
     src/core/HarmonicModel.cpp

@@ -98,6 +98,8 @@ juce::var toVar(const RegionMap& map)
     for (const auto& [s, p] : map.stretch)
         marks.addArray(juce::Array<juce::var> { s, p });
     o->setProperty("stretch", marks);
+    if (map.grainZoneEnd > map.grainZoneStart)
+        o->setProperty("grainZone", juce::Array<juce::var> { map.grainZoneStart, map.grainZoneEnd });
     o->setProperty("regions", list);
     o->setProperty("envB", adsrToVar(map.envB));
     return juce::var(o);
@@ -144,6 +146,11 @@ RegionMap regionMapFromVar(const juce::var& v)
     if (const auto* marks = v["stretch"].getArray())
         for (int k = 0; k + 1 < marks->size(); k += 2)
             map.stretch.push_back({ (double) (*marks)[k], (double) (*marks)[k + 1] });
+    if (const auto* zone = v["grainZone"].getArray(); zone != nullptr && zone->size() == 2)   // 前の保存データにはない
+    {
+        map.grainZoneStart = (double) (*zone)[0];
+        map.grainZoneEnd = (double) (*zone)[1];
+    }
     return map;
 }
 } // namespace madizer
