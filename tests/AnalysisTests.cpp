@@ -868,3 +868,111 @@ TEST_CASE("at most StretchPool::size voices time-stretch at once; the oldest is 
     REQUIRE(engine.stretchSlotsInUse() == StretchPool::size);
     REQUIRE(engine.activeVoiceCount() == StretchPool::size);
 }
+
+// ---- 基本波の弱い、声に近い音での PSOLA（2026-12-12。advisor の指摘：のこぎり波はマークを探すのが一番易しい） ----
+namespace
+{
+// 220 Hz・±30 セントのビブラートの倍音を、1000 Hz を山にした包絡で足し、弱いノイズを混ぜた音（1 倍音は 4〜5 倍音の約 1/10）
+std::vector<float> vowelLike(double seconds, double fs)
+{
+    std::vector<float> out((size_t) (seconds * fs));
+    std::mt19937 rng(7);
+    std::normal_distribution<float> noiseDist(0.0f, 1.0f);
+    double phase = 0.0;
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        const double t = (double) i / fs;
+        const double f = 220.0 * std::pow(2.0, 30.0 / 1200.0 * std::sin(6.283185307179586 * 5.0 * t));
+        phase += f / fs;
+        double v = 0.0;
+        for (int k = 1; k * f < 8000.0; ++k)
+            v += std::exp(-std::pow((k * f - 1000.0) / 500.0, 2.0)) * std::sin(6.283185307179586 * k * phase);
+        out[i] = (float) (0.3 * v) + 0.005f * noiseDist(rng);
+    }
+    return out;
+}
+
+// 短い区間ごとに、近い周期（±10%）の中で一番大きい正規化自己相関の平均（ビブラートがあっても測れる）
+double localPeriodicity(const std::vector<float>& x, double period)
+{
+    const int w = (int) (6.0 * period);
+    double sum = 0.0;
+    int count = 0;
+    for (size_t at = 0; at + (size_t) (w + 1.2 * period) + 2 < x.size(); at += (size_t) w)
+    {
+        double best = -1.0;
+        for (double lag = 0.9 * period; lag <= 1.1 * period; lag += 0.25)
+        {
+            double xy = 0.0, xx = 0.0, yy = 0.0;
+            for (int i = 0; i < w; ++i)
+            {
+                const double pos = (double) (at + (size_t) i) + lag;
+                const size_t k = (size_t) pos;
+                const double y = x[k] + (x[k + 1] - x[k]) * (pos - (double) k);
+                const double v = x[at + (size_t) i];
+                xy += v * y;
+                xx += v * v;
+                yy += y * y;
+            }
+            best = std::max(best, xy / std::sqrt(xx * yy + 1e-30));
+        }
+        sum += best;
+        ++count;
+    }
+    return sum / count;
+}
+
+template <class T, class = void>
+struct HasFineMarks : std::false_type {};
+template <class T>
+struct HasFineMarks<T, std::void_t<decltype(std::declval<T>().pitchMarkTimes)>> : std::true_type {};
+
+template <class A>
+double markJitter(const A& a)
+{
+    std::vector<double> times(a.pitchMarks.begin(), a.pitchMarks.end());
+    if constexpr (HasFineMarks<A>::value)
+        if (a.pitchMarkTimes.size() == a.pitchMarks.size())
+            times = a.pitchMarkTimes;
+    std::vector<double> jitter;
+    for (size_t i = 2; i < times.size(); ++i)
+    {
+        const double g1 = times[i] - times[i - 1], g0 = times[i - 1] - times[i - 2];
+        jitter.push_back(std::abs(g1 - g0) / g1);
+    }
+    std::nth_element(jitter.begin(), jitter.begin() + (long) jitter.size() / 2, jitter.end());
+    return jitter[jitter.size() / 2];
+}
+} // namespace
+
+TEST_CASE("PSOLA on a vowel-like sound with a weak fundamental", "[psola]")
+{
+    const double fs = 44100.0;
+    const auto x = vowelLike(1.0, fs);
+    const auto buffer = bufferOf(x);
+    const auto a = analyse(buffer, fs, AnalysisSettings {});
+    const double jitter = markJitter(*a);
+    const double inputPeriodicity = localPeriodicity(std::vector<float>(x.begin() + 4410, x.begin() + (long) (0.8 * fs)), fs / 220.0);
+    std::cout << "vowel-like: marks " << a->pitchMarks.size() << ", mark jitter " << jitter * 100.0 << " %, input periodicity "
+              << inputPeriodicity << "\n";
+    REQUIRE(a->pitchMarks.size() > 150);
+    REQUIRE(jitter < 0.005);
+    for (const double semitones : { 7.0, 12.0, -7.0, -12.0, -24.0 })
+    {
+        const double scale = std::pow(2.0, semitones / 12.0);
+        const auto out = renderPsola(buffer, *a, scale, 1.0, 1.0, (int) (0.7 * fs), 0.1 * fs);
+        const std::vector<float> body(out.begin() + 4410, out.end());
+        const double r = localPeriodicity(body, fs / (220.0 * scale));
+        double ein = 0.0, eout = 0.0;
+        for (size_t i = 0; i < body.size(); ++i)
+        {
+            ein += (double) x[i + 8820] * x[i + 8820];
+            eout += (double) body[i] * body[i];
+        }
+        const double loudness = std::sqrt(eout / ein);
+        std::cout << "vowel-like PSOLA " << semitones << " st: periodicity " << r << ", RMS ratio " << loudness << "\n";
+        // 低くする側は粒の間がすき間になり、−12 半音で 0.94（2026-12-12 より前の形も同じ。Praat の TD-PSOLA も同じ作り）
+        if (semitones >= -7.0)
+            REQUIRE(r > 0.98);
+    }
+}
