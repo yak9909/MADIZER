@@ -125,7 +125,7 @@ bool PeriodGrain::start(const Source& source, double startPosition, std::uint32_
         gaps[(size_t) k] = markTime(a, i + 1) - markTime(a, i);
     }
     std::nth_element(gaps.begin(), gaps.begin() + take / 2, gaps.begin() + take);
-    const double medianGap = gaps[(size_t) (take / 2)];
+    medianGap = gaps[(size_t) (take / 2)];
     if (medianGap <= 1.0)
         return false;
     baseHz = a.sampleRate / medianGap;
@@ -197,9 +197,9 @@ int PeriodGrain::walk(int index, float random)
 
 float PeriodGrain::readTable(const std::vector<float>& t, double phase) const
 {
-    // phase -1〜1 を点 0〜2 × tableHalf に
-    const double pos = juce::jlimit(0.0, (double) (2 * tableHalf), (phase + 1.0) * tableHalf);
-    return hermiteAt(t.data(), 2 * tableHalf + 1, pos);
+    // phase -1〜1 を点 0〜2 × half に
+    const double pos = juce::jlimit(0.0, (double) (2 * half), (phase + 1.0) * half);
+    return hermiteAt(t.data(), 2 * half + 1, pos);
 }
 
 void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitchScale, double formant)
@@ -232,6 +232,12 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
         shimmer = (float) (1.0 + (randomUniform() * 2.0 - 1.0) * shimmerMax * human);
     }
     length = juce::jlimit(hostRate / 2000.0, hostRate / 25.0, length);
+    // 表の点の数（1 周期ぶん）：最初の周期の長さの 2 倍（32〜512）。出力の 1 サンプルより細かければ足りるので、高いキーほど少なくて済む
+    // （ずっと 512 点だと、2 オクターブ上の 8 音で実時間を超えた。2026-12-12 夜の計測）。1 オクターブより下げると少し粗くなる
+    if (first)
+        half = juce::jlimit(32, tableHalf, (int) std::ceil(2.0 * length));
+    // SEAM オンは表の後半（印から次の印まで）しか使わないので、前半は作らない（補間の分だけ少し前から）
+    const int from = s.seam ? half - 3 : 0, to = 2 * half;
 
     // 粒を読む幅（素材のサンプル。表の 1 周期ぶん）：出力の周期 × 読む速さ。formant 1 で元の速さ（フォルマントを保つ）
     const double span = length * sourcePerHost * juce::jlimit(0.125, 8.0, formant);
@@ -239,10 +245,11 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
     const int length0 = audio.getNumSamples();
     const int channels = juce::jmin(2, audio.getNumChannels());
     const HarmonicModel* model = a.harmonic.get();
-    const bool split = s.breath < 1.0f && model != nullptr && model->residual.getNumSamples() == length0;
+    // 声と息を分けるのは、BREATH の値によらずモデルがあるときいつも（100% だけ分けないと、元の音の息と残りの粒の息が二重になった）
+    const bool split = model != nullptr && model->residual.getNumSamples() == length0;
     const int streams = juce::jlimit(1, maxLayers, s.layers);
     for (auto& c : fresh)
-        std::fill(c.begin(), c.end(), 0.0f);
+        std::fill(c.begin() + from, c.begin() + to + 1, 0.0f);
 
     double singlePower = 0.0;
     for (int st = 0; st < streams; ++st)
@@ -251,6 +258,14 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
         if (! first)
             index = walk(index, s.random);
         const double centre = markTime(a, (size_t) index);
+        // この粒の元の周期（次の印までの間隔。飛んでいれば中央値）
+        double own = index + 1 < (int) a.pitchMarks.size() ? markTime(a, (size_t) index + 1) - centre : medianGap;
+        if (own < 0.5 * medianGap || own > 2.0 * medianGap)
+            own = medianGap;
+        // 下げて、1 出力周期で元の 1 周期より長く読むとき（span > own）は、印から元の 1 周期を越えた所に次の声門のパルスがあり、
+        // そのままだとパルスの間隔が元のまま並んで高さが下がって聞こえない。PSOLA と同じく、印のまわり ±1 周期をハンの窓で切り、
+        // その外は 0 にする（粒の間はすき間）。±0 で変えないよう、越えた量（25% まで）に応じてなめらかに効かせる
+        const double excess = juce::jlimit(0.0, 1.0, (span / own - 1.0) / 0.25);
         // 左右：流れを WIDTH で広げる（真ん中で 1 の等パワー）
         double gl = 1.0, gr = 1.0;
         if (streams > 1 && s.width > 0.0f)
@@ -263,9 +278,9 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
         double power = 0.0;
         int measured = 0;
         const float* d0 = audio.getReadPointer(0);
-        for (int i = 0; i < tableHalf; i += 4, ++measured)
+        for (int i = 0; i < half; i += 4, ++measured)
         {
-            const float v = hermiteAt(d0, length0, centre + (double) i / tableHalf * span);
+            const float v = hermiteAt(d0, length0, centre + (double) i / half * span);
             power += (double) v * v;
         }
         const double rms = std::sqrt(power / juce::jmax(1, measured));
@@ -273,30 +288,48 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
         if (human < 0.0 && rms > 1e-9 && medianRms > 1e-9)
             weight *= juce::jlimit(0.25, 4.0, std::pow(medianRms / rms, -human));
         singlePower += weight * weight * streams * rms * rms;   // Σ (weight × 本数 × rms)² ÷ 本数＝1 本だけのときの大きさの平均
-        for (int c = 0; c < 2; ++c)
+        // 素材がモノラルなら 1 点を 1 回だけ読み、左右に振り分ける
+        const int readChannels = channels == 1 ? 1 : 2;
+        for (int c = 0; c < readChannels; ++c)
         {
-            const int sc = juce::jmin(c, channels - 1);
-            const float* data = audio.getReadPointer(sc);
-            const float* residual = split ? model->residual.getReadPointer(juce::jmin(sc, model->residual.getNumChannels() - 1)) : nullptr;
-            const float g = (float) (weight * (c == 0 ? gl : gr));
-            auto& t = fresh[(size_t) c];
-            for (int i = 0; i <= 2 * tableHalf; ++i)
+            const float* data = audio.getReadPointer(c);
+            const float* residual = split ? model->residual.getReadPointer(juce::jmin(c, model->residual.getNumChannels() - 1)) : nullptr;
+            const float gLeft = (float) (weight * gl), gRight = (float) (weight * gr);
+            float* left = fresh[0].data();
+            float* right = fresh[1].data();
+            for (int i = from; i <= to; ++i)
             {
-                const double x = centre + (double) (i - tableHalf) / tableHalf * span;
+                const double d = (double) (i - half) / half * span;   // 印からの距離（素材のサンプル）
+                const double x = centre + d;
                 float v = hermiteAt(data, length0, x);
                 if (residual != nullptr)
                     v -= hermiteAt(residual, length0, x);   // 声だけ（息は BREATH で別に足す）
-                t[(size_t) i] += g * v;
+                if (excess > 0.0)
+                {
+                    const double ad = std::abs(d);
+                    const double window = ad < own ? 0.5 * (1.0 + std::cos(pi * ad / own)) : 0.0;
+                    v *= (float) ((1.0 - excess) + excess * window);
+                }
+                if (readChannels == 1)
+                {
+                    left[i] += gLeft * v;
+                    right[i] += gRight * v;
+                }
+                else if (c == 0)
+                    left[i] += gLeft * v;
+                else
+                    right[i] += gRight * v;
             }
         }
     }
     // LAYERS：違う粒を混ぜると打ち消し合って小さくなるので、1 本ぶんの大きさに戻す（上げすぎない：√本数まで）
-    const auto meanPower = [](const Table& t) {
+    const int points = half;
+    const auto meanPower = [points](const Table& t) {
         double p = 0.0;
         for (const auto& c : t)
-            for (int i = tableHalf; i < 2 * tableHalf; ++i)
+            for (int i = points; i < 2 * points; ++i)
                 p += (double) c[(size_t) i] * c[(size_t) i];
-        return p / (2.0 * tableHalf);
+        return p / (2.0 * points);
     };
     double freshNow = meanPower(fresh);
     if (streams > 1 && freshNow > 1e-18)
@@ -304,8 +337,8 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
         const double target = singlePower;
         const float lift = (float) juce::jlimit(1.0, std::sqrt((double) streams), std::sqrt(target / freshNow));
         for (auto& c : fresh)
-            for (auto& v : c)
-                v *= lift;
+            for (int i = from; i <= to; ++i)
+                c[(size_t) i] *= lift;
         freshNow *= (double) lift * lift;
     }
 
@@ -323,8 +356,8 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
         {
             auto& h = held[(size_t) c];
             const auto& f = fresh[(size_t) c];
-            for (size_t i = 0; i < h.size(); ++i)
-                h[i] += (float) alpha * (f[i] - h[i]);
+            for (int i = from; i <= to; ++i)
+                h[(size_t) i] += (float) alpha * (f[(size_t) i] - h[(size_t) i]);
         }
         const double smooth = juce::jmax(alpha, 1.0 - std::exp(-length / (0.05 * hostRate)));
         freshPower += (freshNow - freshPower) * smooth;
@@ -342,7 +375,7 @@ void PeriodGrain::next(const Source& source, const Settings& s, double pitchScal
     const auto startPeriod = [&] {
         // 周期の変わり目：次の表を今の表にし、その次の表を作る。SEAM の曲げは周期の頭で決める
         for (int c = 0; c < 2; ++c)
-            std::copy(held[(size_t) c].begin(), held[(size_t) c].end(), current[(size_t) c].begin());
+            std::copy(held[(size_t) c].begin(), held[(size_t) c].begin() + 2 * half + 1, current[(size_t) c].begin());
         periodNow = periodNext;
         meltGain = pendingGain;
         currentShimmer = shimmer;
@@ -359,7 +392,7 @@ void PeriodGrain::next(const Source& source, const Settings& s, double pitchScal
             double slopeTerm = (startSlope - endSlope) * width;
             // 傾きの補正が大きすぎると、曲げた所が波形より大きく膨らむ。表の山の半分までに抑える（4/27 は t³ − t² の大きさの最大）
             double peak = 0.0;
-            for (int i = tableHalf; i <= 2 * tableHalf; i += 8)
+            for (int i = half; i <= 2 * half; i += 4)
                 peak = juce::jmax(peak, (double) std::abs(cur[(size_t) i]));
             const double limit = 0.5 * peak / (4.0 / 27.0);
             slopeTerm = juce::jlimit(-limit, limit, slopeTerm);

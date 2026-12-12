@@ -147,7 +147,13 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
     // 大きさは窓の 2 乗の和（1.5）の平方根で割るのが合う（割らないと残りが約 4 dB 小さくなる）。切り替えは 50 ms でなめらかに
     const float target = std::abs(std::abs(advance) - readStep) > 0.01 * readStep ? 0.8164966f : 0.5f;
     residualGain += (target - residualGain) * gainCoef;
-    const float noise = residualGain * s.noise;
+    // 高さを変えるときは、有声の所の残りを弱める：有声の所の残りには、倍音で表しきれなかった元の高さの成分が入っていて、
+    // 高さを変えると元の高さの影として聞こえる（2026-12-12 夜。そろわない倍音を残りに回したので、残りが −17 → −11.7 dB に増えた）。
+    // ±0 では弱めない（元に戻る性質を保つ）。2 半音で最大に効かせる
+    const double semis = std::abs(12.0 * std::log2(juce::jmax(1e-6, s.pitchScale)));
+    const float voicedNow = (1.0f - (float) alpha) * (voiced[0] ? 1.0f : 0.0f) + (float) alpha * (voiced[1] ? 1.0f : 0.0f);
+    const float shadowCut = 1.0f - voicedResidualCut * (float) juce::jmin(1.0, semis / 2.0) * voicedNow;
+    const float noise = residualGain * s.noise * shadowCut;
     left = h + noise * rl;
     right = h + noise * (stereo ? rr : rl);
 }

@@ -1274,6 +1274,67 @@ TEST_CASE("PERIOD grain plays the zone at the key pitch and holds as long as the
         REQUIRE(rmsOf(low, at, at + 2205) > 0.5 * whole);
 }
 
+TEST_CASE("PERIOD grain on a real voice: lower keys lower the pitch with the formant kept, BREATH is continuous", "[grain][period]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    REQUIRE(reader != nullptr);
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    REQUIRE(a != nullptr);
+    PeriodGrain probe;
+    probe.prepare();
+    PeriodGrain::Source src { &audio, a.get(), fs, 0.0, 0.0 };
+    REQUIRE(probe.start(src, 0.0, 1));
+    const double base = probe.zoneHz();
+    // 高さ：KEEP 100%（formant 1）のまま、上げても下げてもキーの高さになる（下げると 1 周期に元の 2 周期を読んでいた疑い）
+    for (const double semis : { 0.0, -7.0, -12.0, 7.0 })
+    {
+        PeriodGrain::Settings s;
+        s.random = 0.2f;
+        const double scale = std::pow(2.0, semis / 12.0);
+        const auto y = renderPeriod(audio, *a, s, scale, (int) fs);
+        const double hz = voicedMedian(track(PitchMethod::yin, y, fs));
+        // 元の周期のずれでの自己相関：下げたとき、元の間隔でパルスが並んでいれば高い（YIN は出力の周期を拾うので見分けられない）
+        const auto correlationAt = [&](double lag) {
+            const int k = (int) std::lround(lag);
+            double xy = 0.0, xx = 0.0, yy = 0.0;
+            for (size_t i = 2000; i + (size_t) k < y.size(); ++i)
+            {
+                xy += (double) y[i] * y[i + (size_t) k];
+                xx += (double) y[i] * y[i];
+                yy += (double) y[i + (size_t) k] * y[i + (size_t) k];
+            }
+            return xy / std::sqrt(xx * yy + 1e-30);
+        };
+        const double atOriginal = correlationAt(fs / base);
+        std::cout << "PERIOD real voice " << semis << " st: " << hz << " Hz (zone " << base << " Hz), correlation at the original period "
+                  << atOriginal << "\n";
+        REQUIRE(hz == Catch::Approx(base * scale).epsilon(0.03));
+        if (semis <= -7.0)
+            REQUIRE(atOriginal < 0.1);   // 窓で切る前は −7 半音で 0.25、−12 半音で 0.20（元の間隔のパルスが残っていた）
+    }
+    // BREATH：99% と 100% でほぼ同じ大きさ（100% だけ息が二重になっていた）。0% では小さくなる
+    const auto level = [&](float breath) {
+        PeriodGrain::Settings s;
+        s.breath = breath;
+        const auto y = renderPeriod(audio, *a, s, 1.0, (int) fs);
+        return 20.0 * std::log10(rmsOf(y, 2000, y.size()));
+    };
+    const double b0 = level(0.0f), b99 = level(0.99f), b100 = level(1.0f);
+    std::cout << "PERIOD BREATH 0/99/100 %: " << b0 << " / " << b99 << " / " << b100 << " dB\n";
+    REQUIRE(std::abs(b100 - b99) < 0.3);
+    REQUIRE(b0 < b100);
+}
+
 TEST_CASE("PERIOD grain: SEAM joins periods without jumps, MELT smooths the change between grains", "[grain][period]")
 {
     const double fs = 44100.0;

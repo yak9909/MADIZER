@@ -57,6 +57,8 @@ private:
     std::vector<float> window;
     int untilGrain = 0;
     float residualGain = 0.5f, gainCoef = 0.0005f;
+    // 高さを変えたときに有声の所の残りを弱める割合（05 §3.5。0・0.5・0.7・0.9 を測り、息を残せる 0.7 にした）
+    static constexpr float voicedResidualCut = 0.7f;
     juce::uint32 seed = 0x1234567;
 };
 } // namespace madizer

@@ -73,6 +73,8 @@ private:
     bool ready = false, first = true;
     int markFrom = 0, markTo = 0;    // ゾーンの印の番号 [markFrom, markTo)
     double baseHz = 0.0;             // ゾーンの元の高さ
+    double medianGap = 100.0;        // ゾーンの周期の間隔の中央値（素材のサンプル）
+    int half = tableHalf;            // このノートの表の 1 周期の点の数（最初の周期の長さで決める）
     std::array<int, maxLayers> streamIndex {};
     double periodNow = 100.0, periodNext = 100.0;   // 出力のサンプル数
     double phaseSamples = 0.0;       // 今の周期の頭からのサンプル数

@@ -271,7 +271,9 @@ TEST_CASE("measure playback methods", "[.][bench]")
     juce::AudioBuffer<float> buffer(1, (int) x.size());
     buffer.copyFrom(0, 0, x.data(), (int) x.size());
     const auto id = pool.add("saw", {}, fs, buffer);
-    const auto analysis = madizer::analyse(pool.get(id)->audio, fs, madizer::AnalysisSettings {});
+    auto analysis = madizer::analyse(pool.get(id)->audio, fs, madizer::AnalysisSettings {});
+    // 再合成のモデル（残り）も作る：GRAIN の PERIOD の BREATH が声と息を分ける道を通るように（2026-12-12 夜）
+    analysis = madizer::refinePitch(*analysis, madizer::PitchMethod::harvest, madizer::AnalysisSettings {}, {}, &pool.get(id)->audio);
     const auto table = madizer::makeWavetableFromAnalysis(*analysis);
     // つなぎあり（M5）：LFO 1 → FIN、LFO 2 → SHIFT、ENV 2 → CRS、MACRO 1 → LFO 1 の RATE
     auto links = std::make_shared<madizer::ModMap>();
@@ -280,7 +282,9 @@ TEST_CASE("measure playback methods", "[.][bench]")
                      { (madizer::ModSource) ((int) madizer::ModSource::env1 + 1), madizer::ModTarget::crs, 0.1f, false },
                      { madizer::ModSource::macro1, madizer::lfoTarget(0, 0), 0.3f, false } };
     for (const bool withLinks : { false, true })
-    for (const int method : { 0, 1, 2, 3, 4, 5, 6 })   // 4 はリサンプル再生 ＋ STRETCH、5 は ＋ GRAIN（80 ms・50 粒/秒＝重なり 4）、6 は GRAIN の上限（500 ms・200 粒/秒）
+    // 4 はリサンプル再生 ＋ STRETCH、5 は ＋ GRAIN の CLOUD（80 ms・50 粒/秒＝重なり 4）、6 は CLOUD の上限（500 ms・200 粒/秒）、
+    // 7 は GRAIN の PERIOD（LAYERS 4・BREATH 50%・MELT 100 ms、2 オクターブ上のキー：周期が短いほど表を作る回数が多い）
+    for (const int method : { 0, 1, 2, 3, 4, 5, 6, 7 })
         for (const auto [notes, unison] : { std::pair { 8, 1 }, std::pair { 16, 1 }, std::pair { 1, 16 }, std::pair { 8, 16 } })
         {
             madizer::Engine engine;
@@ -296,6 +300,10 @@ TEST_CASE("measure playback methods", "[.][bench]")
             p.grain.density = method == 6 ? 200.0f : 50.0f;
             p.grain.sizeMs = method == 6 ? 500.0f : 80.0f;
             p.grain.sprayMs = 10.0f;
+            p.grain.period = method == 7;
+            p.grain.periodSettings.layers = 4;
+            p.grain.periodSettings.breath = 0.5f;
+            p.grain.periodSettings.meltMs = 100.0f;
             engine.setPlayback(p);
             engine.setUnison({ unison, 0.3f, 0.5f, 0.0f });
             if (withLinks)
@@ -305,7 +313,7 @@ TEST_CASE("measure playback methods", "[.][bench]")
             }
             juce::MidiBuffer midi;
             for (int k = 0; k < notes; ++k)
-                midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
+                midi.addEvent(juce::MidiMessage::noteOn(1, (method == 7 ? 72 : 48) + k * 3, 1.0f), 0);
             juce::AudioBuffer<float> block(2, 512);
             // 平均のほかに、最初のブロック（鳴らし始め）と一番重いブロックの時間。512 サンプルは 11.6 ms
             double firstMs = 0.0, worstMs = 0.0;   // worstMs は最初のブロックを除く
@@ -321,7 +329,7 @@ TEST_CASE("measure playback methods", "[.][bench]")
                         worstMs = std::max(worstMs, blockMs);
                 }
             });
-            std::cout << (withLinks ? "[4 links] " : "") << (method == 4 ? juce::String ("Resample+STRETCH") : method == 5 ? juce::String ("Resample+GRAIN") : method == 6 ? juce::String ("Resample+GRAIN max") : madizer::params::playbackNames[method]) << " " << notes << " notes x UNI " << unison << ": " << ms
+            std::cout << (withLinks ? "[4 links] " : "") << (method == 4 ? juce::String ("Resample+STRETCH") : method == 5 ? juce::String ("Resample+GRAIN") : method == 6 ? juce::String ("Resample+GRAIN max") : method == 7 ? juce::String ("GRAIN PERIOD") : madizer::params::playbackNames[method]) << " " << notes << " notes x UNI " << unison << ": " << ms
                       << " ms per second (" << ms / 10.0 << " % of real time), first block " << firstMs << " ms, worst later block " << worstMs << " ms\n";
         }
 }
