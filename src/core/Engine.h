@@ -102,6 +102,13 @@ public:
     void startStretchWorkers(int threads) { stretchPool.startWorkers(threads); }
     void setRealtime(bool realtime) { stretchPool.setAsync(realtime); }
     int stretchSlotsInUse() const { return stretchPool.inUse(); }
+    int activeGrainCount() const   // 鳴っている粒の数（テスト・計測用）
+    {
+        int n = 0;
+        for (auto& v : voices)
+            n += v.isActive() ? v.activeGrainCount() : 0;
+        return n;
+    }
 
 private:
     void handle(const juce::MidiMessage& m);

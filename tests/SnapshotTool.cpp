@@ -29,6 +29,17 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         write("page-" + juce::String(page));
     }
 
+    // LAYER の GRAIN のページ（2026-12-12）
+    editor.showPage(0);
+    {
+        auto& layer = editor.getMainPage().getLayerPanel();
+        layer.showPage(1);
+        layer.getGrain().setToggleState(true, juce::sendNotificationSync);
+        write("page-0-grain");
+        layer.getGrain().setToggleState(false, juce::sendNotificationSync);
+        layer.showPage(0);
+    }
+
     // モジュレーションをつないだ状態と、ドラッグ中の状態（10 §3.10）
     editor.showPage(0);
     auto& hub = editor.getModulationHub();

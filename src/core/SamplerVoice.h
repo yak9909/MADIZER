@@ -23,6 +23,16 @@ enum class PlaybackMethod
     wavetable
 };
 
+// グラニュラー（2026-12-12。設計書 2026-12-12-granular-design.md）。Resample で GRAIN がオンのとき。
+// 再生位置は SPEED で進み（高さと別）、そこから SIZE の長さの粒を DENSITY（粒/秒）で作る。SPRAY は粒の読み始めのばらつき（±ms）、
+// PITCH は粒ごとの高さのばらつき（±セント）、PAN は粒ごとの左右のばらつき（0〜1）。SYNC なら一定の間隔、オフなら乱数の間隔
+struct GrainSettings
+{
+    bool on = false;
+    float sizeMs = 80.0f, density = 25.0f, sprayMs = 0.0f, pitchCents = 0.0f, pan = 0.0f;
+    bool sync = false;
+};
+
 // レイヤーの再生のしかた（LAYER の欄）。speed は PSOLA の長さの速さ（1 で元の長さ）。
 // formantKeep（0〜1）は高さを変えたときにフォルマントを保つ割合、formantShift はフォルマントを動かす半音
 // wave は波形テーブルの元（0：素材、1〜5：内蔵波形）、frame は波形テーブルの位置（0〜1）
@@ -34,6 +44,7 @@ struct PlaybackSettings
     float frame = 0.0f;
     float scan = 0.0f;   // 再合成で読み始める位置（リージョンの長さに対する 0〜1）
     bool stretch = false;   // リサンプル再生でタイムストレッチ（高さと長さを別に。SPEED・フォルマントが効く。2026-12-12）
+    GrainSettings grain;    // リサンプル再生のグラニュラー（オンなら STRETCH より先。2026-12-12）
 };
 // リサンプル再生のボイス 1 つ（05）。リージョンの開始位置から鳴らし、ループがあればくり返し、範囲の終わりで止まる。
 // ノートを離したときの動きは 04 §3.4.2 の表（Gate / Trigger とループの抜け方。D-028）、
@@ -146,8 +157,30 @@ private:
     // タイムストレッチ（リサンプル再生で STRETCH がオンで、置き場から借りられたとき）。入力は素材を 1 サンプルずつ詰める
     bool usesStretch() const
     {
-        return playback.method == PlaybackMethod::resample && playback.stretch && material != nullptr && stretchSlot >= 0;
+        return playback.method == PlaybackMethod::resample && playback.stretch && ! playback.grain.on && material != nullptr
+               && stretchSlot >= 0;
     }
+    // グラニュラー（Resample で GRAIN がオン）。粒はボイスの中の固定の配列に持つ（確保しない）
+    bool usesGrain() const { return playback.method == PlaybackMethod::resample && playback.grain.on && material != nullptr; }
+    void renderGrain(juce::AudioBuffer<float>& out, int startSample, int numSamples);
+    void spawnGrain(int cap);
+    struct Grain
+    {
+        bool active = false;
+        double position = 0.0, rate = 1.0;   // 素材の読む位置と、出力 1 サンプルでの進み
+        int age = 0, length = 1;             // 出力のサンプル数
+        float left = 1.0f, right = 1.0f;     // 左右の倍率（PAN のばらつき）
+    };
+public:
+    static constexpr int maxGrains = 32;     // ボイス 1 つの粒の上限（ユニゾンでは数で割る）
+    int activeGrainCount() const;
+    void setGrainCap(int cap) { grainCap = juce::jlimit(1, maxGrains, cap); }
+private:
+    std::array<Grain, maxGrains> grains;
+    int grainCap = maxGrains;
+    double nextOnset = 0.0;           // 次の粒までの出力のサンプル数
+    bool playheadEnded = false;       // 再生位置が範囲の終わりを過ぎた（新しい粒を作らない）
+    juce::Random grainRandom;
     int gatherStretchInput(Stretcher& st, int count);   // 素材から count 個を詰める（ループ・抜け方・Trigger の決まりは advanceLoop）。終わりのあとは 0
     void renderStretch(juce::AudioBuffer<float>& out, int startSample, int numSamples);
     StretchPool* stretchPool = nullptr;

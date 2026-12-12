@@ -42,6 +42,14 @@ inline constexpr const char* wave = "wave";     // 波形テーブルの元：�
 inline constexpr const char* frame = "frame";   // 波形テーブルの位置（%）
 inline constexpr const char* scan = "scan";     // 再合成で読み始める位置（%）
 inline const juce::StringArray waveNames { "Sample", "Sine", "Saw", "Square", "Triangle", "Pulse" };
+// グラニュラー（リサンプル再生。2026-12-12、設計書 2026-12-12-granular-design.md）
+inline constexpr const char* grain = "grain";                 // オン・オフ
+inline constexpr const char* grainSize = "grainsize";         // 粒の長さ（ms）
+inline constexpr const char* grainDensity = "graindensity";   // 粒の数（粒/秒）
+inline constexpr const char* grainSpray = "grainspray";       // 読み始めのばらつき（±ms）
+inline constexpr const char* grainPitch = "grainpitch";       // 高さのばらつき（±セント）
+inline constexpr const char* grainPan = "grainpan";           // 左右のばらつき（%）
+inline constexpr const char* grainSync = "grainsync";         // 一定の間隔（オン）か乱数の間隔（オフ）
 
 // MACRO 1〜8（D-045、M5。0〜100 %）。ID は "macro1"〜"macro8"
 inline juce::String macroId(int index) { return "macro" + juce::String(index + 1); }
@@ -51,9 +59,10 @@ inline constexpr int numLayers = 4;
 inline juce::String layerId(const char* base, int layer) { return layer == 0 ? juce::String(base) : juce::String(base) + "_" + juce::String(layer + 1); }
 inline juce::String layerOnId(int layer) { return "layeron" + juce::String(layer + 1); }   // オンオフ。レイヤー 1 だけ初期でオン
 // レイヤーごとに持つパラメータ（この順に ID を作る）
-inline const std::array<const char*, 19> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
+inline const std::array<const char*, 26> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
                                                         playback, speed, formantKeep, formantShift, wave, frame, scan, blend,
-                                                        stretch };
+                                                        stretch, grain, grainSize, grainDensity, grainSpray, grainPitch, grainPan,
+                                                        grainSync };
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V

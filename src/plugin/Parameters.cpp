@@ -21,6 +21,27 @@ std::unique_ptr<juce::AudioParameterFloat> time(const char* id, const char* name
                                                        juce::AudioParameterFloatAttributes().withLabel("ms"));
 }
 
+std::unique_ptr<juce::AudioParameterFloat> ranged(const juce::String& id, const juce::String& name, juce::NormalisableRange<float> range,
+                                                  float initial, const char* unit)
+{
+    return std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { id, 1 }, name, range, initial,
+                                                       juce::AudioParameterFloatAttributes().withLabel(unit));
+}
+
+// グラニュラー（2026-12-12）。レイヤー 1 は名前に L を付けない
+void addGrainParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int layer)
+{
+    const auto id = [layer](const char* base) { return layerId(base, layer); };
+    const auto name = [layer](const char* n) { return layer == 0 ? juce::String(n) : "L" + juce::String(layer + 1) + " " + n; };
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(grain), 1 }, name("GRAIN"), false));
+    layout.add(ranged(id(grainSize), name("GRAIN SIZE"), madizer::ranges::grainSize<float>(), 80.0f, "ms"));
+    layout.add(ranged(id(grainDensity), name("GRAIN DENSITY"), madizer::ranges::grainDensity<float>(), 25.0f, "/s"));
+    layout.add(ranged(id(grainSpray), name("GRAIN SPRAY"), madizer::ranges::grainSpray<float>(), 10.0f, "ms"));
+    layout.add(ranged(id(grainPitch), name("GRAIN PITCH"), madizer::ranges::grainPitch<float>(), 0.0f, "ct"));
+    layout.add(number(id(grainPan), name("GRAIN PAN"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(grainSync), 1 }, name("GRAIN SYNC"), false));
+}
+
 // レイヤー 2〜4 のパラメータ（M6）。範囲と初期値はレイヤー 1 と同じ。名前は "L2 OCT" など
 void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int layer)
 {
@@ -45,6 +66,7 @@ void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     layout.add(number(id(scan), name("SCAN"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     layout.add(number(id(blend), name("BLEND"), 0.0f, 100.0f, 0.0f, 75.0f, "%"));
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(stretch), 1 }, name("STRETCH"), false));
+    addGrainParams(layout, layer);
 }
 } // namespace
 
@@ -88,6 +110,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                                juce::AudioParameterFloatAttributes().withLabel("%")));
     layout.add(number(blend, "BLEND", 0.0f, 100.0f, 0.0f, 75.0f, "%"));   // レイヤー 1（2026-12-12 に足した）
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { stretch, 1 }, "STRETCH", false));
+    addGrainParams(layout, 0);   // レイヤー 1（2026-12-12 に足した）
     for (int l = 1; l < numLayers; ++l)
         addLayerParams(layout, l);
     for (int l = 0; l < numLayers; ++l)   // オンオフ：レイヤー 1 だけ初期でオン

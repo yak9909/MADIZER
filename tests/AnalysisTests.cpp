@@ -990,3 +990,106 @@ TEST_CASE("PSOLA on a vowel-like sound with a weak fundamental", "[psola]")
             REQUIRE(r > 0.98);
     }
 }
+
+// ---- グラニュラー（2026-12-12、設計書 2026-12-12-granular-design.md） ----
+namespace
+{
+struct GrainRun
+{
+    std::vector<float> left, right;
+    double stoppedAt = -1.0;
+    int maxGrains = 0;
+};
+
+GrainRun runGrain(const GrainSettings& g, int note, float speed, double seconds, int unison = 1)
+{
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaxVoices(64);
+    engine.setMaterial(pool.get(id));
+    PlaybackSettings p;
+    p.speed = speed;
+    p.grain = g;
+    p.grain.on = true;
+    engine.setPlayback(p);
+    engine.setUnison({ unison, 0.0f, 0.0f, 0.0f });
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
+    GrainRun run;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (seconds * fs / 512); ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        run.left.insert(run.left.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+        run.right.insert(run.right.end(), block.getReadPointer(1), block.getReadPointer(1) + 512);
+        run.maxGrains = std::max(run.maxGrains, engine.activeGrainCount());
+        if (engine.activeVoiceCount() == 0)
+        {
+            run.stoppedAt = (double) (b + 1) * 512.0 / fs;
+            break;
+        }
+    }
+    return run;
+}
+
+double rmsOf(const std::vector<float>& x, size_t from, size_t to)
+{
+    double e = 0.0;
+    for (size_t i = from; i < to && i < x.size(); ++i)
+        e += (double) x[i] * x[i];
+    return std::sqrt(e / (double) (std::min(to, x.size()) - from));
+}
+} // namespace
+
+TEST_CASE("grains play at the key's pitch and the length follows SPEED", "[grain]")
+{
+    GrainSettings g;
+    g.sizeMs = 60.0f;
+    g.density = 40.0f;
+    const auto up = runGrain(g, 72, 1.0f, 2.0);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, slice(up.left, 0.1, 0.8, 44100.0), 44100.0)) == Catch::Approx(440.0).epsilon(0.02));
+    REQUIRE(up.stoppedAt > 0.95);   // 1 秒の素材（リサンプル再生なら 0.5 秒）
+    REQUIRE(up.stoppedAt < 1.2);
+    const auto slow = runGrain(g, 60, 0.5f, 3.0);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, slice(slow.left, 0.1, 1.5, 44100.0), 44100.0)) == Catch::Approx(220.0).epsilon(0.02));
+    REQUIRE(slow.stoppedAt > 1.9);
+    REQUIRE(slow.stoppedAt < 2.2);
+}
+
+TEST_CASE("grain loudness stays about the same when DENSITY and SIZE change", "[grain]")
+{
+    std::vector<double> levels;
+    for (const auto [size, density] : { std::pair { 80.0f, 10.0f }, std::pair { 80.0f, 50.0f }, std::pair { 30.0f, 100.0f },
+                                        std::pair { 200.0f, 30.0f } })
+    {
+        GrainSettings g;
+        g.sizeMs = size;
+        g.density = density;
+        g.sprayMs = 20.0f;
+        const auto run = runGrain(g, 60, 1.0f, 1.0);
+        const double db = 20.0 * std::log10(rmsOf(run.left, 4410, 35000));
+        std::cout << "grain size " << size << " ms, density " << density << ": " << db << " dB\n";
+        levels.push_back(db);
+    }
+    const auto [lo, hi] = std::minmax_element(levels.begin(), levels.end());
+    REQUIRE(*hi - *lo < 4.0);
+}
+
+TEST_CASE("grains respect the cap and PAN spreads them", "[grain]")
+{
+    GrainSettings g;
+    g.sizeMs = 500.0f;
+    g.density = 200.0f;   // 重なり 100：上限で止まる
+    g.pan = 1.0f;
+    const auto run = runGrain(g, 60, 1.0f, 0.5);
+    REQUIRE(run.maxGrains == SamplerVoice::maxGrains);
+    double diff = 0.0;
+    for (size_t i = 0; i < run.left.size(); ++i)
+        diff += std::abs(run.left[i] - run.right[i]);
+    REQUIRE(diff > 1.0);   // 左右がそろわない
+    const auto unison = runGrain(g, 60, 1.0f, 0.5, 4);
+    REQUIRE(unison.maxGrains <= SamplerVoice::maxGrains);   // ユニゾンでもノート 1 つで上限まで
+}

@@ -59,7 +59,9 @@ inline std::vector<TargetGroup> targetGroups()
         const auto prefix = "layer" + juce::String(l) + ".";
         for (auto [id, label] : { std::pair { "speed", "SPEED" }, { "scan", "SCAN" }, { "frame", "WT POS" }, { "fin", "FIN" },
                                   { "crs", "CRS" }, { "keep", "KEEP" }, { "shift", "SHIFT" }, { "vol", "VOL" }, { "pan", "PAN" },
-                                  { "detune", "DET" }, { "spread", "WIDTH" }, { "rand", "RAND" }, { "blend", "BLEND" } })
+                                  { "detune", "DET" }, { "spread", "WIDTH" }, { "rand", "RAND" }, { "blend", "BLEND" },
+                                  { "grainsize", "GRAIN SIZE" }, { "graindensity", "GRAIN DENSITY" }, { "grainspray", "GRAIN SPRAY" },
+                                  { "grainpitch", "GRAIN PITCH" }, { "grainpan", "GRAIN PAN" } })
             g.items.push_back({ prefix + id, label });
         out.push_back(std::move(g));
     }

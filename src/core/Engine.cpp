@@ -358,6 +358,13 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     s.formantShift = modulatedValue(ModTarget::shift, l.playback.formantShift, knob(ModTarget::shift));
     // 波形テーブルの位置：素材から作ったテーブルは START（開始位置）の時刻で決め、WT POS（frame）のつまみと変調を足す（2026-12-12）
     s.frame = modulatedValue(ModTarget::frame, l.playback.frame * 100.0f, knob(ModTarget::frame)) / 100.0f;
+    // グラニュラーのつまみ（ボイスごとに変調できる）
+    const auto& g = l.playback.grain;
+    s.grain.sizeMs = modulatedValue(ModTarget::grainSize, g.sizeMs, knob(ModTarget::grainSize));
+    s.grain.density = modulatedValue(ModTarget::grainDensity, g.density, knob(ModTarget::grainDensity));
+    s.grain.sprayMs = modulatedValue(ModTarget::grainSpray, g.sprayMs, knob(ModTarget::grainSpray));
+    s.grain.pitchCents = modulatedValue(ModTarget::grainPitch, g.pitchCents, knob(ModTarget::grainPitch));
+    s.grain.pan = modulatedValue(ModTarget::grainPan, g.pan * 100.0f, knob(ModTarget::grainPan)) / 100.0f;
     if (const auto* table = v.getWavetable(); table != nullptr && ! table->frameSources.empty())
         s.frame = (float) juce::jlimit(0.0, 1.0, table->positionForSample(v.playPosition()) + (double) s.frame);
     v.setPlayback(s);
@@ -556,7 +563,7 @@ void Engine::startOneVoice(int layer, int note, float velocity, MaterialPtr mate
         target->kill();
     }
     const auto& l = at(layer);
-    if (l.playback.method == PlaybackMethod::resample && l.playback.stretch)
+    if (l.playback.method == PlaybackMethod::resample && l.playback.stretch && ! l.playback.grain.on)
     {
         // タイムストレッチの置き場を借りる。空きがなければ、計算を待っていない STRETCH のボイスのうち一番古いものを奪う
         int slot = stretchPool.acquire();
@@ -581,6 +588,8 @@ void Engine::startOneVoice(int layer, int note, float velocity, MaterialPtr mate
     const double ratio = playbackRatio(computeSemitoneOffset(p, pitchNote, pitchBend) + region.tuneSemitones,
                                        material->sampleRate, hostRate);
     target->setLayer(layer);
+    // 粒の上限：ノート 1 つで maxGrains（ユニゾンでは数で割る。UNI 16 なら 1 ボイス 2 粒）
+    target->setGrainCap(SamplerVoice::maxGrains / juce::jlimit(1, 16, l.unison.voices));
     applyMix(*target, region, l.mix);   // 鳴らし始めから、このリージョンの VOL・PAN で（noteOn が今の値を目標の値にそろえる）
     target->setPlayback(l.playback);
     target->setAnalysis(l.blockAnalysis);   // 古い解析の参照はプロセッサも持っているので、ここで解放は起きない

@@ -37,6 +37,11 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     psola.reset();
     resynth.reset();
     stretchStarted = sourceEnded = stretchWaiting = false;
+    for (auto& g : grains)
+        g.active = false;
+    nextOnset = 0.0;   // 最初の粒は鳴らし始めにすぐ作る
+    playheadEnded = false;
+    grainRandom.setSeed((juce::int64) order * 7919 + note);   // ボイスごとに種を決める（テストの結果をそろえる）
     stretchDebt = 0.0;
     tailLeft = 0;
     wavePhase = 0.0;
@@ -158,7 +163,7 @@ double SamplerVoice::stepPerSample() const
     // PSOLA・再合成は長さを SPEED で決め、高さとは別に進む。リサンプル再生は高さの倍率で進む。波形テーブルは進まない
     if (usesWavetable())
         return 0.0;
-    if (usesAnalysis() || usesStretch())
+    if (usesAnalysis() || usesStretch() || usesGrain())
         return juce::jmax(0.0, (double) playback.speed) * material->sampleRate / hostRate;
     return ratio;
 }
@@ -303,10 +308,121 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     }
 }
 
+int SamplerVoice::activeGrainCount() const
+{
+    int n = 0;
+    for (auto& g : grains)
+        n += g.active ? 1 : 0;
+    return n;
+}
+
+void SamplerVoice::spawnGrain(int cap)
+{
+    if (activeGrainCount() >= cap)
+        return;   // 上限なら作らない（鳴っている粒は止めない。Bencina 2006 の Limiting Grain Polyphony）
+    for (auto& g : grains)
+    {
+        if (g.active)
+            continue;
+        const auto& s = playback.grain;
+        const double sourceRate = material->sampleRate;
+        const double spray = (double) s.sprayMs * 0.001 * sourceRate * (2.0 * grainRandom.nextDouble() - 1.0);
+        g.position = juce::jlimit(startPosition, juce::jmax(startPosition, endPosition - 1.0), position + spray);
+        const double cents = (double) s.pitchCents * (2.0 * grainRandom.nextDouble() - 1.0);
+        g.rate = ratio * std::pow(2.0, cents / 1200.0);
+        g.length = juce::jmax(2, (int) std::lround((double) s.sizeMs * 0.001 * hostRate));
+        g.age = 0;
+        // 左右のばらつき（等パワー。0 で中央）
+        const double side = (double) s.pan * (2.0 * grainRandom.nextDouble() - 1.0);
+        const double angle = (side + 1.0) * juce::MathConstants<double>::pi * 0.25;
+        g.left = (float) (std::cos(angle) * juce::MathConstants<double>::sqrt2);
+        g.right = (float) (std::sin(angle) * juce::MathConstants<double>::sqrt2);
+        g.active = true;
+        return;
+    }
+}
+
+// グラニュラー（設計書 2026-12-12-granular-design.md）：再生位置は SPEED で進み、粒は再生位置（＋SPRAY）から高さの倍率で読む
+void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, int numSamples)
+{
+    const auto& s = playback.grain;
+    const int sourceChannels = material->audio.getNumChannels();
+    const int outChannels = out.getNumChannels();
+    const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
+    const double step = stepPerSample();
+    const double density = juce::jmax(0.1, (double) s.density);
+    const double interval = hostRate / density;   // 粒の間隔の平均（出力のサンプル数）
+    // 粒の重なりの数（平均）で割る：粒どうしは位相がそろわないので、大きさは √(重なり) で増える（Beads と同じ考え方）
+    const float norm = (float) (1.0 / std::sqrt(juce::jmax(1.0, density * (double) s.sizeMs * 0.001)));
+    const double pi = juce::MathConstants<double>::pi;
+    for (int t = startSample; t < startSample + numSamples; ++t)
+    {
+        if (! playheadEnded && (position > last || position < 0.0))
+            playheadEnded = true;
+        if (! playheadEnded)
+        {
+            nextOnset -= 1.0;
+            while (nextOnset <= 0.0)
+            {
+                spawnGrain(grainCap);
+                // SYNC：一定の間隔。オフ：平均 interval の指数分布の乱数（Bencina：-log(random) / D）
+                nextOnset += s.sync ? interval : -std::log(juce::jmax(1e-6, 1.0 - grainRandom.nextDouble())) * interval;
+                if (nextOnset < 1.0 && ! s.sync && interval >= 1.0)
+                    nextOnset = juce::jmax(nextOnset, 0.5);   // 同じサンプルにいくつも作りすぎない
+            }
+        }
+        float left = 0.0f, right = 0.0f;
+        int alive = 0;
+        for (auto& g : grains)
+        {
+            if (! g.active)
+                continue;
+            const float w = 0.5f * (1.0f - (float) std::cos(2.0 * pi * ((double) g.age + 0.5) / (double) g.length));
+            if (g.position >= startPosition && g.position < endPosition)
+            {
+                const float l = readChannel(0, g.position);
+                const float r = sourceChannels > 1 ? readChannel(1, g.position) : l;
+                left += w * g.left * l;
+                right += w * g.right * r;
+            }
+            g.position += g.rate;
+            if (++g.age >= g.length)
+                g.active = false;
+            else
+                ++alive;
+        }
+        const float level = velocity * adsr.next() * norm;
+        const float gl = gainLeft.getNextValue(), gr = gainRight.getNextValue();
+        if (outChannels > 0)
+            out.addSample(0, t, left * level * gl);
+        if (outChannels > 1)
+            out.addSample(1, t, right * level * gr);
+        // 再生位置：伸び縮みの印は今いる区間の倍率で割る（長さが伸びる。D-076）
+        if (! playheadEnded)
+        {
+            double advance = step;
+            if (stretchMap != nullptr && ! stretchMap->stretch.empty())
+                advance = step / juce::jmax(1e-3, stretchMap->stretchRate(position));
+            position += advance * direction;
+            advanceLoop();
+        }
+        if (! adsr.isActive() || (playheadEnded && alive == 0))
+        {
+            kill();
+            return;
+        }
+    }
+}
+
 void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int numSamples)
 {
     if (!active)
         return;
+    if (usesGrain())
+    {
+        renderGrain(out, startSample, numSamples);
+        return;
+    }
     if (usesStretch())
     {
         renderStretch(out, startSample, numSamples);

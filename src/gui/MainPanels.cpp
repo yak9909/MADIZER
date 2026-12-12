@@ -222,6 +222,35 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     };
     addChildComponent(stretchButton);
 
+    // グラニュラー（2026-12-12）：見出しの右の SOUND / GRAIN で、ピッチ〜ユニゾンの段と入れ替えて出す（ENV・LFO の番号の切り替えと同じ形）。
+    // 並びは Serum 2 の Granular と同じく、上の段に粒の作り方（SIZE・DENSITY）、下の段に粒ごとのばらつき（SPRAY・PITCH・PAN）
+    pageTabs.fontHeight = 10.5f;
+    pageTabs.onChange = [this](int index) { showPage(index); };
+    addAndMakeVisible(pageTabs);
+    grainSize = std::make_unique<Knob>("SIZE", 5.0, 1000.0, 80.0, " ms");
+    grainDensity = std::make_unique<Knob>("DENSITY", 1.0, 200.0, 25.0, " /s", 1);
+    grainSpray = std::make_unique<Knob>("SPRAY", 0.0, 500.0, 10.0, " ms");
+    grainPitch = std::make_unique<Knob>("PITCH", 0.0, 1200.0, 0.0, " ct");
+    grainPan = std::make_unique<Knob>("PAN", 0.0, 100.0, 0.0, " %");
+    for (auto* b : { &grainButton, &grainSyncButton })
+    {
+        b->setClickingTogglesState(true);
+        addChildComponent(b);
+    }
+    grainButton.setTooltip("Granular: play grains from the playhead (SPEED sets the length, the key sets the pitch)");
+    grainSyncButton.setTooltip("SYNC: grains at a steady rate. Off: random intervals around the rate");
+    grainButton.onStateChange = [this] {
+        if (grainShown != grainButton.getToggleState())
+            showMethodKnobs();
+    };
+    for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get() })
+        addChildComponent(k);
+    grainNote.setText("GRAIN works with Resample", juce::dontSendNotification);
+    grainNote.setFont(uiFont(10.5f));
+    grainNote.setColour(juce::Label::textColourId, palette::textDim());
+    grainNote.setJustificationType(juce::Justification::centred);
+    addChildComponent(grainNote);
+
     for (juce::Component* c : { (juce::Component*) &playback, (juce::Component*) &formantStage, (juce::Component*) &methodNote })
         addAndMakeVisible(c);
     for (auto* k : { speed.get(), scan.get(), frame.get(), oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(),
@@ -235,10 +264,13 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
 void LayerPanel::showMethodKnobs()
 {
     const int method = playback.getSelectedItemIndex();   // 0 Resample, 1 PSOLA, 2 Resynth, 3 Wavetable
-    const bool stretching = method == 0 && stretchButton.getToggleState();
+    const bool granular = method == 0 && grainButton.getToggleState();
+    const bool stretching = method == 0 && stretchButton.getToggleState() && ! granular;
     stretchShown = stretchButton.getToggleState();
+    grainShown = grainButton.getToggleState();
     stretchButton.setVisible(method == 0);
-    speed->setVisible(method == 1 || method == 2 || stretching);
+    stretchButton.setEnabled(! granular);   // GRAIN がオンなら STRETCH は効かない（D-095）
+    speed->setVisible(method == 1 || method == 2 || stretching || granular);
     // フォルマントが効くのは PSOLA・再合成・タイムストレッチだけ（リサンプル再生は高さと一緒に動く。2026-12-12 の指摘「フォルマントが機能しない」）
     keep->setEnabled(method == 1 || method == 2 || stretching);
     shift->setEnabled(method == 1 || method == 2 || stretching);
@@ -246,7 +278,30 @@ void LayerPanel::showMethodKnobs()
     frame->setVisible(false);   // 波形テーブルの位置は START で決める（2026-12-12）。FRAME はモジュレーションの先（WT POS）だけ
     wave.setVisible(method == 3);
     methodNote.setVisible(false);
+    // GRAIN のページ：Resample のときだけ使える
+    for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get() })
+        k->setEnabled(method == 0);
+    grainButton.setEnabled(method == 0);
+    grainSyncButton.setEnabled(method == 0);
+    grainNote.setVisible(page == 1 && method != 0);
     resized();
+}
+
+void LayerPanel::showPage(int index)
+{
+    page = juce::jlimit(0, 1, index);
+    if (pageTabs.getSelected() != page)
+        pageTabs.setSelected(page);
+    const bool voicePage = page == 0;
+    for (auto* k : { oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(), vol.get(), pan.get(), unison.get(),
+                     detune.get(), spread.get(), blend.get() })
+        k->setVisible(voicePage);
+    for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get() })
+        k->setVisible(! voicePage);
+    grainButton.setVisible(! voicePage);
+    grainSyncButton.setVisible(! voicePage);
+    showMethodKnobs();
+    repaint();
 }
 
 void LayerPanel::showLayer(int index, const juce::String& name)
@@ -259,7 +314,9 @@ void LayerPanel::showLayer(int index, const juce::String& name)
     for (auto [knob, id] : { std::pair { fin.get(), "fin" }, { crs.get(), "crs" }, { keep.get(), "keep" },
                              { shift.get(), "shift" }, { vol.get(), "vol" }, { pan.get(), "pan" }, { detune.get(), "detune" },
                              { spread.get(), "spread" }, { randomStart.get(), "rand" }, { blend.get(), "blend" }, { speed.get(), "speed" },
-                             { scan.get(), "scan" }, { frame.get(), "frame" } })
+                             { scan.get(), "scan" }, { frame.get(), "frame" }, { grainSize.get(), "grainsize" },
+                             { grainDensity.get(), "graindensity" }, { grainSpray.get(), "grainspray" }, { grainPitch.get(), "grainpitch" },
+                             { grainPan.get(), "grainpan" } })
         knob->setModTarget(prefix + id);
 }
 
@@ -280,6 +337,11 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "shift") return *shift;
     if (id == "frame") return *frame;
     if (id == "scan") return *scan;
+    if (id == "grainsize") return *grainSize;
+    if (id == "graindensity") return *grainDensity;
+    if (id == "grainspray") return *grainSpray;
+    if (id == "grainpitch") return *grainPitch;
+    if (id == "grainpan") return *grainPan;
     jassert(id == "pan");
     return *pan;
 }
@@ -289,6 +351,8 @@ void LayerPanel::resized()
     using namespace layout;
     headings.clear();
     auto area = getContentBounds();
+    // 見出しの行の右に SOUND / GRAIN
+    pageTabs.setBounds(getTitleRow().removeFromRight(2 * layerColumn).withSizeKeepingCentre(2 * layerColumn - 8, row - 4));
     const int sectionGap = 2 * space;   // 段と段の間（見出しの横線があるので、部品どうしの間より広く）
 
     // つまみを 56 px の列に置く（列の番号で指定する。空いた列は空けたまま）
@@ -316,6 +380,25 @@ void LayerPanel::resized()
     placeInColumns(playRow, { { randomStart.get(), 3 } });
     formantStageName = {};
     area.removeFromTop(sectionGap);
+
+    if (page == 1)
+    {
+        // GRAIN：上の段にオン・オフ、SIZE、DENSITY、SYNC。下の段に粒ごとのばらつき（Serum 2 の Granular と同じ並び）
+        const auto centred = [](juce::Rectangle<int> r) { return r.withSizeKeepingCentre(layerColumn - 4, row); };
+        headings.push_back({ "GRAIN", area.removeFromTop(label) });
+        area.removeFromTop(space);
+        auto grainRow = area.removeFromTop(knobH);
+        grainButton.setBounds(centred(grainRow.withWidth(layerColumn)));
+        placeInColumns(grainRow, { { grainSize.get(), 1 }, { grainDensity.get(), 2 } });
+        grainSyncButton.setBounds(centred(grainRow.withTrimmedLeft(3 * layerColumn).withWidth(layerColumn)));
+        area.removeFromTop(sectionGap);
+        headings.push_back({ "RANDOM", area.removeFromTop(label) });
+        area.removeFromTop(space);
+        placeInColumns(area.removeFromTop(knobH), { { grainSpray.get(), 0 }, { grainPitch.get(), 1 }, { grainPan.get(), 2 } });
+        area.removeFromTop(sectionGap);
+        grainNote.setBounds(area.removeFromTop(row));
+        return;
+    }
 
     // PITCH
     headings.push_back({ "PITCH", area.removeFromTop(label) });

@@ -107,6 +107,8 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         voicesAttachment.reset();
         playbackAttachment.reset();
         stretchAttachment.reset();
+        grainAttachment.reset();
+        grainSyncAttachment.reset();
         waveAttachment.reset();
         restoreSnapshot();
         attachParameters();
@@ -270,7 +272,12 @@ void MadizerAudioProcessorEditor::attachLayerParameters()
     layerAttachments.clear();
     playbackAttachment.reset();
     stretchAttachment.reset();
+    grainAttachment.reset();
+    grainSyncAttachment.reset();
     waveAttachment.reset();
+    for (auto id : { params::grainSize, params::grainDensity, params::grainSpray, params::grainPitch, params::grainPan })
+        layerAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(params::layerId(id, layer)),
+                                                                                     panel.knob(id).getSlider()));
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
                      params::detune, params::spread, params::randomStart, params::blend, params::speed, params::formantKeep,
                      params::formantShift, params::frame, params::scan })
@@ -282,6 +289,10 @@ void MadizerAudioProcessorEditor::attachLayerParameters()
                                                                          panel.getWave());
     stretchAttachment = std::make_unique<juce::ButtonParameterAttachment>(*state.getParameter(params::layerId(params::stretch, layer)),
                                                                           panel.getStretch());
+    grainAttachment = std::make_unique<juce::ButtonParameterAttachment>(*state.getParameter(params::layerId(params::grain, layer)),
+                                                                        panel.getGrain());
+    grainSyncAttachment = std::make_unique<juce::ButtonParameterAttachment>(*state.getParameter(params::layerId(params::grainSync, layer)),
+                                                                            panel.getGrainSync());
 }
 
 void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
@@ -302,6 +313,8 @@ void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
         layerAttachments.clear();
         playbackAttachment.reset();
         stretchAttachment.reset();
+        grainAttachment.reset();
+        grainSyncAttachment.reset();
         waveAttachment.reset();
     }
     showMaterial();

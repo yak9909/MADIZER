@@ -517,3 +517,42 @@ TEST_CASE("the STRETCH button sets the layer's parameter and shows SPEED and the
     panel.getPlayback().setSelectedItemIndex(1, juce::sendNotificationSync);
     REQUIRE_FALSE(panel.getStretch().isVisible());
 }
+
+TEST_CASE("the GRAIN page sets the layer's grain parameters and disables STRETCH (2026-12-12)", "[binding]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& panel = editor.getMainPage().getLayerPanel();
+    REQUIRE(panel.getPage() == 0);
+    REQUIRE(panel.knob("oct").isVisible());
+    REQUIRE_FALSE(panel.knob("grainsize").isVisible());
+
+    panel.showPage(1);
+    REQUIRE_FALSE(panel.knob("oct").isVisible());
+    REQUIRE(panel.knob("grainsize").isVisible());
+    REQUIRE(panel.getGrain().isVisible());
+    REQUIRE(panel.knob("grainsize").getModTarget() == "layer1.grainsize");
+
+    panel.getGrain().setToggleState(true, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::grain) == 1.0f);
+    REQUIRE(panel.knob("speed").isVisible());           // 長さは SPEED
+    REQUIRE_FALSE(panel.getStretch().isEnabled());     // GRAIN がオンなら STRETCH は効かない
+    panel.knob("graindensity").getSlider().setValue(60.0, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::grainDensity) == Approx(60.0f).margin(0.5f));
+    panel.getGrainSync().setToggleState(true, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::grainSync) == 1.0f);
+
+    // レイヤー 2 は別のパラメータ
+    editor.getMainPage().selectLayer(1);
+    REQUIRE_FALSE(panel.getGrain().getToggleState());
+    REQUIRE(panel.knob("grainsize").getModTarget() == "layer2.grainsize");
+    panel.knob("grainsize").getSlider().setValue(200.0, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::layerId(params::grainSize, 1).toRawUTF8()) == Approx(200.0f).margin(1.0f));
+    REQUIRE(paramValue(processor, params::grainSize) == Approx(80.0f).margin(0.5f));
+
+    // PSOLA では使えない
+    panel.getPlayback().setSelectedItemIndex(1, juce::sendNotificationSync);
+    REQUIRE_FALSE(panel.knob("grainsize").isEnabled());
+    REQUIRE_FALSE(panel.getGrain().isEnabled());
+}

@@ -20,7 +20,8 @@ const juce::StringArray& targetIds()
     static const juce::StringArray ids = [] {
         juce::StringArray out;
         for (int l = 1; l <= 4; ++l)
-            for (auto* knob : { "fin", "crs", "vol", "pan", "keep", "shift", "speed", "frame", "scan", "detune", "spread", "rand", "blend" })
+            for (auto* knob : { "fin", "crs", "vol", "pan", "keep", "shift", "speed", "frame", "scan", "detune", "spread", "rand", "blend",
+                                "grainsize", "graindensity", "grainspray", "grainpitch", "grainpan" })
                 out.add("layer" + juce::String(l) + "." + knob);
         out.add("master.volume");
         for (int e = 1; e <= 4; ++e)
@@ -102,6 +103,11 @@ juce::NormalisableRange<float> modTargetRange(ModTarget t)
         case ModTarget::spread:
         case ModTarget::rand:
         case ModTarget::blend:  return { 0.0f, 100.0f };
+        case ModTarget::grainSize:    return ranges::grainSize<float>();
+        case ModTarget::grainDensity: return ranges::grainDensity<float>();
+        case ModTarget::grainSpray:   return ranges::grainSpray<float>();
+        case ModTarget::grainPitch:   return ranges::grainPitch<float>();
+        case ModTarget::grainPan:     return { 0.0f, 100.0f };
         default: break;
     }
     // ENV の時間（ms。画面のつまみと同じく真ん中が 500 ms）とサステイン、LFO の RATE（Hz。真ん中 2 Hz）・FADE IN・DELAY（ms）

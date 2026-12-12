@@ -33,13 +33,14 @@ enum class ModSource : int
 enum class ModTarget : int
 {
     fin = 0, crs, vol, pan, keep, shift, speed, frame, scan, detune, spread, rand, blend,
-    layerLast = 4 * 13 - 1,
+    grainSize, grainDensity, grainSpray, grainPitch, grainPan,   // グラニュラー（2026-12-12）
+    layerLast = 4 * 18 - 1,
     master,
     envFirst, envLast = envFirst + 15,
     lfoFirst, lfoLast = lfoFirst + 17,
     count
 };
-inline constexpr int layerKnobCount = 13;
+inline constexpr int layerKnobCount = 18;
 inline ModTarget layerTarget(int layer, ModTarget knob) { return (ModTarget) ((int) knob + layer * layerKnobCount); }
 inline ModTarget envTarget(int env, int stage) { return (ModTarget) ((int) ModTarget::envFirst + env * 4 + stage); }   // env 0〜3、stage 0〜3
 inline ModTarget lfoTarget(int lfo, int knob) { return (ModTarget) ((int) ModTarget::lfoFirst + lfo * 3 + knob); }     // lfo 0〜5、knob 0〜2

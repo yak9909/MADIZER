@@ -61,10 +61,21 @@ public:
     juce::ComboBox& getPlayback() { return playback; }
     juce::ComboBox& getWave() { return wave; }   // 波形テーブルの元（Wavetable のときだけ出す。D-014）
     juce::Button& getStretch() { return stretchButton; }   // リサンプル再生のタイムストレッチ（2026-12-12）
+    // グラニュラー（2026-12-12、設計書 2026-12-12-granular-design.md）：オン・オフと SYNC。つまみは knob("grainsize") など
+    juce::Button& getGrain() { return grainButton; }
+    juce::Button& getGrainSync() { return grainSyncButton; }
+    // 見出しの右の SOUND / GRAIN の切り替え（0：ピッチ〜ユニゾン、1：グラニュラー）
+    void showPage(int page);
+    int getPage() const { return page; }
 
 private:
     void showMethodKnobs();   // 再生方式に合うつまみだけを出す（05 §3.6・§3.7）
-    bool stretchShown = false;
+    bool stretchShown = false, grainShown = false;
+    int page = 0;
+    Segmented pageTabs { { "SOUND", "GRAIN" } };   // 見出しの素材の名前（VOICE など）と紛らわしくない名前
+    juce::TextButton grainButton { "GRAIN" }, grainSyncButton { "SYNC" };
+    std::unique_ptr<Knob> grainSize, grainDensity, grainSpray, grainPitch, grainPan;
+    juce::Label grainNote;   // Resample 以外のときの説明
 
     struct Heading
     {

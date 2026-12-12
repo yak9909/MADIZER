@@ -26,4 +26,18 @@ juce::NormalisableRange<T> exponentialTime(T maxMs, T centreMs)
 // ENV の ATTACK・DECAY・RELEASE（0〜10 s、真ん中 500 ms）
 template <typename T>
 juce::NormalisableRange<T> envTime() { return exponentialTime<T>((T) 10000, (T) 500); }
+
+// グラニュラー（2026-12-12）：SIZE 5〜1000 ms（真ん中 80 ms）、DENSITY 1〜200 粒/秒（真ん中 25）、
+// SPRAY 0〜500 ms（真ん中 50 ms）、PITCH 0〜1200 セント（真ん中 100）
+template <typename T>
+juce::NormalisableRange<T> skewed(T start, T end, T centre)
+{
+    juce::NormalisableRange<T> r(start, end);
+    r.setSkewForCentre(centre);
+    return r;
+}
+template <typename T> juce::NormalisableRange<T> grainSize() { return skewed<T>((T) 5, (T) 1000, (T) 80); }
+template <typename T> juce::NormalisableRange<T> grainDensity() { return skewed<T>((T) 1, (T) 200, (T) 25); }
+template <typename T> juce::NormalisableRange<T> grainSpray() { return exponentialTime<T>((T) 500, (T) 50); }
+template <typename T> juce::NormalisableRange<T> grainPitch() { return exponentialTime<T>((T) 1200, (T) 100); }
 } // namespace madizer::ranges
