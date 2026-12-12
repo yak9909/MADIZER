@@ -6,6 +6,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <algorithm>
 #include <iostream>
 
 // 聞き比べ用に、素材をエンジンで鳴らして WAV に書く道具。ふだんは実行しない（[.] のタグ）。
@@ -46,6 +47,53 @@ TEST_CASE("render playback methods to wav", "[.][render]")
     auto analysis = madizer::analyse(pool.get(id)->audio, fs, settings);
     analysis = madizer::refinePitch(*analysis, madizer::PitchMethod::harvest, settings, {}, &pool.get(id)->audio);
     REQUIRE(analysis != nullptr);
+    // 有声の刻みだけで、倍音で表せなかった残りの大きさ（モノラルの音に対して。左右の差を含まないよう、残りの左右の平均で）
+    {
+        const auto& m = *analysis->harmonic;
+        double sig = 0.0, res = 0.0;
+        int voicedFrames = 0;
+        for (int f = 0; f < m.frames(); ++f)
+        {
+            if (m.f0[(size_t) f] <= 0.0f)
+                continue;
+            ++voicedFrames;
+            const int from = (int) (f * m.hop), to = juce::jmin(m.numSamples, (int) ((f + 1) * m.hop));
+            for (int i = from; i < to; ++i)
+            {
+                float r = 0.0f;
+                for (int c = 0; c < m.residual.getNumChannels(); ++c)
+                    r += m.residual.getSample(c, i);
+                r /= (float) m.residual.getNumChannels();
+                sig += (double) analysis->mono[(size_t) i] * analysis->mono[(size_t) i];
+                res += (double) r * r;
+            }
+        }
+        // 刻みごとの残りの比（dB）の分布
+        std::vector<double> perFrame;
+        for (int f = 0; f < m.frames(); ++f)
+        {
+            if (m.f0[(size_t) f] <= 0.0f)
+                continue;
+            double fs2 = 0.0, fr2 = 0.0;
+            const int from = (int) (f * m.hop), to = juce::jmin(m.numSamples, (int) ((f + 1) * m.hop));
+            for (int i = from; i < to; ++i)
+            {
+                float r = 0.0f;
+                for (int c = 0; c < m.residual.getNumChannels(); ++c)
+                    r += m.residual.getSample(c, i);
+                r /= (float) m.residual.getNumChannels();
+                fs2 += (double) analysis->mono[(size_t) i] * analysis->mono[(size_t) i];
+                fr2 += (double) r * r;
+            }
+            perFrame.push_back(10.0 * std::log10(fr2 / juce::jmax(1e-12, fs2)));
+        }
+        std::sort(perFrame.begin(), perFrame.end());
+        if (! perFrame.empty())
+            std::cout << "per voiced frame residual dB: 10% " << perFrame[perFrame.size() / 10] << ", median " << perFrame[perFrame.size() / 2]
+                      << ", 90% " << perFrame[perFrame.size() * 9 / 10] << "\n";
+        std::cout << "voiced frames " << voicedFrames << " / " << m.frames() << ", residual in voiced frames "
+                  << 10.0 * std::log10(res / juce::jmax(1e-12, sig)) << " dB\n";
+    }
 
     struct Method { const char* name; madizer::PlaybackMethod method; bool stretch; float keep; float noise = 1.0f; int harmonics = 512; };
     const Method methods[] = { { "resample", madizer::PlaybackMethod::resample, false, 1.0f },

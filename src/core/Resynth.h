@@ -36,7 +36,6 @@ public:
 
 private:
     void ensureTables(const HarmonicModel& m, int frame, const HarmonicTableBuilder::Params& p);
-    float readResidual(const HarmonicModel& m, int channel, double at) const;
 
     HarmonicTableBuilder builder;
     std::array<std::vector<float>, 2> tables;

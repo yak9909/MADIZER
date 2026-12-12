@@ -3,6 +3,9 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 
+#include <signalsmith-linear/fft.h>
+
+#include <complex>
 #include <functional>
 #include <map>
 #include <memory>
@@ -29,6 +32,7 @@ struct HarmonicModel
     std::vector<float> f0;           // 刻みごと（Hz。倍音を持たない刻みは 0）
     std::vector<int> first;          // 刻み f の倍音は amp・rel の [first[f], first[f + 1])。大きさは刻みの数 + 1
     std::vector<float> amp, rel;     // 倍音 1, 2, … の大きさ（振幅）と θ（ラジアン）
+    std::vector<float> logAmp;       // log(大きさ)（高さ・フォルマントを変えるときに対数で結ぶ。再生のたびに log を求めないよう先に）
     std::vector<double> phase;       // 刻みの中心での基本波の位相 Φ（つないだもの）
     juce::AudioBuffer<float> residual;   // 元の音 − 倍音（素材のチャンネルごと）
 
@@ -50,7 +54,7 @@ HarmonicModelPtr buildHarmonicModel(const Analysis& analysis, const juce::AudioB
 class HarmonicTableBuilder
 {
 public:
-    static constexpr int tableSize = 2048;
+    static constexpr int tableSize = 2048;   // 倍音は tableSize / 2 − 1 まで（512 なら足りる）
     HarmonicTableBuilder();
     struct Params
     {
@@ -68,8 +72,8 @@ public:
     static float read(const float* table, double phase);   // phase はラジアン（4 点のエルミート補間）
 
 private:
-    juce::dsp::FFT fft;
-    std::vector<float> work;
+    signalsmith::linear::RealFFT<float> fft { tableSize };   // JUCE の内蔵 FFT より速い（2026-12-12 夜の計測で再合成が重かったため）
+    std::vector<std::complex<float>> bins;
     float scale = 1.0f;   // 逆 FFT の倍率を、余弦 1 の振幅にそろえる係数（作るときに測る）
     float phaseSign = 1.0f;   // 逆 FFT の向き（e^{+j} なら 1。作るときに測る）
 };

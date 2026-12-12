@@ -89,22 +89,18 @@ double HarmonicModel::phaseAt(double s) const
 }
 
 // ---- 1 周期の表 ----
-HarmonicTableBuilder::HarmonicTableBuilder() : fft(11), work((size_t) tableSize * 2, 0.0f)
+HarmonicTableBuilder::HarmonicTableBuilder() : bins((size_t) tableSize / 2)
 {
-    static_assert(tableSize == 1 << 11);
     // 余弦（位相 0、振幅 1）の倍音 1 を逆 FFT し、出てきた大きさで倍率を決める
-    auto* bins = reinterpret_cast<std::complex<float>*>(work.data());
-    std::fill(work.begin(), work.end(), 0.0f);
+    std::vector<float> out((size_t) tableSize);
+    std::fill(bins.begin(), bins.end(), std::complex<float> {});
     bins[1] = { 1.0f, 0.0f };
-    bins[tableSize - 1] = { 1.0f, 0.0f };
-    fft.performRealOnlyInverseTransform(work.data());
-    scale = std::abs(work[0]) > 1e-12f ? 1.0f / work[0] : 1.0f;
+    fft.ifft(bins.data(), out.data());
+    scale = std::abs(out[0]) > 1e-12f ? 1.0f / out[0] : 1.0f;
     // 向き：位相 0.5 の余弦の 1/4 周期の所は、e^{+j} なら cos(π/2 + 0.5) < 0
-    std::fill(work.begin(), work.end(), 0.0f);
     bins[1] = std::polar(1.0f, 0.5f);
-    bins[tableSize - 1] = std::conj(bins[1]);
-    fft.performRealOnlyInverseTransform(work.data());
-    phaseSign = work[(size_t) tableSize / 4] * scale < 0.0f ? 1.0f : -1.0f;
+    fft.ifft(bins.data(), out.data());
+    phaseSign = out[(size_t) tableSize / 4] * scale < 0.0f ? 1.0f : -1.0f;
 }
 
 bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params& p, float* table)
@@ -119,14 +115,14 @@ bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params
         return false;
     }
     const float* amp = m.amp.data() + m.first[(size_t) frame];
+    const float* logAmp = m.logAmp.data() + m.first[(size_t) frame];
     const float* rel = m.rel.data() + m.first[(size_t) frame];
     // 倍音 k が読む元の倍音の番号（小数）：idx = k × 高さ ÷ フォルマント。フォルマントを保つ（formant 1）なら、
     // 元の倍音の大きさを周波数で結んだ形（包絡）を、出す倍音の周波数で読む。
     // 高さで包絡の下の倍音の数が変わるので、大きさを √(高さ ÷ フォルマント) 倍してそろえる（PSOLA と同じ考え。D-094）
     const double step = p.pitchScale / p.formant;
     const float gain = (float) std::sqrt(juce::jlimit(0.25, 4.0, step));
-    std::fill(work.begin(), work.end(), 0.0f);
-    auto* bins = reinterpret_cast<std::complex<float>*>(work.data());
+    std::fill(bins.begin(), bins.end(), std::complex<float> {});
     for (int k = 1; k <= limit; ++k)
     {
         const double idx = k * step;
@@ -144,16 +140,14 @@ bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params
             else
             {
                 // 大きさは対数で結ぶ
-                const float l0 = std::log(amp[i0 - 1] + 1e-9f), l1 = std::log(amp[i0] + 1e-9f);
+                const float l0 = logAmp[i0 - 1], l1 = logAmp[i0];
                 a = std::exp(l0 + (l1 - l0) * (float) fr);
             }
         }
         const float theta = rel[juce::jlimit(1, count, (int) std::lround(idx)) - 1];
-        bins[k] = std::polar(a * gain * scale, theta * phaseSign);
-        bins[tableSize - k] = std::conj(bins[k]);
+        bins[(size_t) k] = std::polar(a * gain * scale, theta * phaseSign);
     }
-    fft.performRealOnlyInverseTransform(work.data());
-    std::copy(work.begin(), work.begin() + tableSize, table);
+    fft.ifft(bins.data(), table);
     return true;
 }
 
@@ -236,6 +230,9 @@ HarmonicModelPtr buildHarmonicModel(const Analysis& a, const juce::AudioBuffer<f
         fundamental[(size_t) f] = phi1;
     }
     m->first[(size_t) frames] = (int) m->amp.size();
+    m->logAmp.resize(m->amp.size());
+    for (size_t i = 0; i < m->amp.size(); ++i)
+        m->logAmp[i] = std::log(m->amp[i] + 1e-9f);
 
     // 基本波の位相をつなぐ：前の刻みから F0 で進めた値に一番近い、測った値
     double lastHz = 150.0;

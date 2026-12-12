@@ -43,8 +43,9 @@ void Resynth::start(const HarmonicModel& m, double position, int direction)
 
 void Resynth::ensureTables(const HarmonicModel& m, int frame, const HarmonicTableBuilder::Params& p)
 {
-    // つまみ（高さ・フォルマント・倍音の数）が変わったら、64 サンプルに 1 回まで作り直す
-    const bool changed = ! (p == builtWith) && sinceBuild >= 64;
+    // つまみ（高さ・フォルマント・倍音の数）の変化は、ふだんは次の刻み（約 5 ms ごと）で効く。
+    // 刻みが進まないとき（SPEED 0% など）だけ、1024 サンプルに 1 回作り直す（毎回作り直すと、LFO をつないだとき重すぎた）
+    const bool changed = ! (p == builtWith) && sinceBuild >= 1024;
     if (frame == frameA && ! changed)
         return;
     if (frame == frameA + 1 && ! changed)
@@ -58,20 +59,6 @@ void Resynth::ensureTables(const HarmonicModel& m, int frame, const HarmonicTabl
     frameA = frame;
     builtWith = p;
     sinceBuild = 0;
-}
-
-float Resynth::readResidual(const HarmonicModel& m, int channel, double at) const
-{
-    const auto& r = m.residual;
-    if (r.getNumSamples() == 0)
-        return 0.0f;
-    const int c = juce::jmin(channel, r.getNumChannels() - 1);
-    const int i = (int) std::floor(at);
-    if (i < 0 || i + 1 >= r.getNumSamples())
-        return i >= 0 && i < r.getNumSamples() ? r.getSample(c, i) : 0.0f;
-    const float f = (float) (at - i);
-    const float* x = r.getReadPointer(c);
-    return x[i] + (x[i + 1] - x[i]) * f;
 }
 
 void Resynth::next(const HarmonicModel& m, double position, double advance, const Settings& s, float& left, float& right)
@@ -91,7 +78,12 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
         h = (1.0f - (float) alpha) * HarmonicTableBuilder::read(tables[0].data(), psi)
             + (float) alpha * HarmonicTableBuilder::read(tables[1].data(), psi);
     // 基本波の位相：素材の sourcePerHost サンプル分の進み × 高さの倍率（SPEED によらない。SPEED 100%・高さそのままなら Φ(位置) と同じ）
-    psi += s.pitchScale * (m.phaseAt(position + s.sourcePerHost) - m.phaseAt(position));
+    // 次の位置が同じ刻みの区間なら、その区間の傾き（Φ は区間の中で直線）
+    const double next = position + s.sourcePerHost;
+    if (m.frames() >= 2 && position >= frame * m.hop && next < (frame + 1) * m.hop)
+        psi += s.pitchScale * s.sourcePerHost * (m.phase[(size_t) frame + 1] - m.phase[(size_t) frame]) / m.hop;
+    else
+        psi += s.pitchScale * (m.phaseAt(next) - m.phaseAt(position));
     if (psi > 1.0e6)
         psi = std::fmod(psi, 6.283185307179586);
 
@@ -117,18 +109,37 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
     }
     --untilGrain;
     float rl = 0.0f, rr = 0.0f;
-    const bool stereo = m.residual.getNumChannels() > 1;
+    const auto& res = m.residual;
+    const bool stereo = res.getNumChannels() > 1;
+    const bool readNoise = s.noise > 0.0f && res.getNumSamples() > 1;
+    const float* r0 = readNoise ? res.getReadPointer(0) : nullptr;
+    const float* r1 = readNoise && stereo ? res.getReadPointer(1) : nullptr;
+    const int last = res.getNumSamples() - 1;
     for (auto& g : grains)
     {
         if (g.age < 0)
             continue;
         if (std::isnan(g.from))
             g.from = position - g.age * readStep * g.direction;
-        const double at = g.from + g.age * readStep * g.direction;
-        const float w = window[(size_t) g.age];
-        rl += w * readResidual(m, 0, at);
-        if (stereo)
-            rr += w * readResidual(m, 1, at);
+        if (readNoise)
+        {
+            const double at = g.from + g.age * readStep * g.direction;
+            const float w = window[(size_t) g.age];
+            const int i = (int) std::floor(at);
+            if (i >= 0 && i < last)
+            {
+                const float f = (float) (at - i);
+                rl += w * (r0[i] + (r0[i + 1] - r0[i]) * f);
+                if (r1 != nullptr)
+                    rr += w * (r1[i] + (r1[i + 1] - r1[i]) * f);
+            }
+            else if (i == last)
+            {
+                rl += w * r0[i];
+                if (r1 != nullptr)
+                    rr += w * r1[i];
+            }
+        }
         if (++g.age >= grainLength)
             g.age = -1;
     }
