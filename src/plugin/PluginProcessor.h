@@ -152,7 +152,8 @@ private:
     {
         std::atomic<float>*oct, *sem, *fin, *crs, *vol, *pan, *unison, *detune, *spread, *randomStart, *playback, *speed,
             *formantKeep, *formantShift, *wave, *frame, *scan, *on, *blend, *stretch,
-            *grain, *grainSize, *grainDensity, *grainSpray, *grainPitch, *grainPan, *grainSync, *resynthHarmonics, *resynthNoise;
+            *grain, *grainSize, *grainDensity, *grainSpray, *grainPitch, *grainPan, *grainSync, *resynthHarmonics, *resynthNoise,
+            *grainPeriod, *grainRandom, *grainMelt, *grainBreath, *grainHuman, *grainSeam, *grainSeamWidth, *grainLayers, *grainWidth;
     };
     std::array<LayerRaw, numLayers> layerRaw {};
 

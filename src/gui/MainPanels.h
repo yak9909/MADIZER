@@ -64,17 +64,22 @@ public:
     // グラニュラー（2026-12-12、設計書 2026-12-12-granular-design.md）：オン・オフと SYNC。つまみは knob("grainsize") など
     juce::Button& getGrain() { return grainButton; }
     juce::Button& getGrainSync() { return grainSyncButton; }
+    // GRAIN の PERIOD（1 周期の粒。オフで CLOUD）と SEAM（2026-12-12 夜）。つまみは knob("grainrandom") など
+    juce::Button& getGrainPeriod() { return grainPeriodButton; }
+    juce::Button& getGrainSeam() { return grainSeamButton; }
     // 見出しの右の SOUND / GRAIN の切り替え（0：ピッチ〜ユニゾン、1：グラニュラー）
     void showPage(int page);
     int getPage() const { return page; }
 
 private:
     void showMethodKnobs();   // 再生方式に合うつまみだけを出す（05 §3.6・§3.7）
-    bool stretchShown = false, grainShown = false;
+    bool stretchShown = false, grainShown = false, periodShown = true;
     int page = 0;
     Segmented pageTabs { { "SOUND", "GRAIN" } };   // 見出しの素材の名前（VOICE など）と紛らわしくない名前
     juce::TextButton grainButton { "GRAIN" }, grainSyncButton { "SYNC" };
     std::unique_ptr<Knob> grainSize, grainDensity, grainSpray, grainPitch, grainPan;
+    juce::TextButton grainPeriodButton { "PERIOD" }, grainSeamButton { "SEAM" };
+    std::unique_ptr<Knob> grainRandom, grainMelt, grainBreath, grainHuman, grainSeamWidth, grainLayers, grainWidth;
     std::unique_ptr<Knob> harmonics, noise;   // 再合成の倍音の数と残りの大きさ（2026-12-12 夜）
     juce::Label grainNote;   // Resample 以外のときの説明
 
@@ -95,7 +100,7 @@ private:
 };
 
 // SAMPLE の右クリックのメニューの項目（D-076）：範囲の両端に印、その位置に印、印を消す
-enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker, cropSample, addSlice, removeSlice, findLoop };
+enum class StretchMenuItem { addMarkers = 1, addMarker, removeMarker, cropSample, addSlice, removeSlice, findLoop, setGrainZone, clearGrainZone };
 
 // SAMPLE：波形とスライス（Simpler と同じく、分け方のつまみを波形のすぐ下に置く）
 // ふつうのサンプラーとしても使う（10 §3.5.1）：
@@ -150,8 +155,10 @@ public:
     // 再生方式に合わせて波形に重ねるもの（⑦、設計書 2026-12-12-playback-rework-design.md §1-7）。位置はすべて素材の長さに対する 0〜1
     struct PlaybackOverlay
     {
-        enum Mode { none, psola, wavetable, grain };
+        enum Mode { none, psola, wavetable, grain, grainZone };
         Mode mode = none;
+        float zoneStart = 0.0f, zoneEnd = 0.0f;   // GRAIN の PERIOD：ゾーン（決めていなければ一番長い有声の区間）
+        bool zoneAuto = false;                    // 決めていない（自動の区間）
         std::vector<float> marks;           // PSOLA：周期の位置
         std::vector<float> pitchHz;         // PSOLA：刻みごとのピッチ（無声は 0）
         float frameStep = 0.0f;             // pitchHz の 1 刻みの長さ（0〜1）
@@ -161,7 +168,7 @@ public:
         {
             // 中身まで比べる（素材を読み直しても数は同じことが多い：声の波形テーブルはほぼいつも 64 フレーム）
             return mode == o.mode && marks == o.marks && pitchHz == o.pitchHz && frames == o.frames && spray == o.spray
-                   && frameStep == o.frameStep;
+                   && frameStep == o.frameStep && zoneStart == o.zoneStart && zoneEnd == o.zoneEnd && zoneAuto == o.zoneAuto;
         }
     };
     void setPlaybackOverlay(PlaybackOverlay o);

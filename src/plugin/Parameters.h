@@ -52,6 +52,16 @@ inline constexpr const char* grainSpray = "grainspray";       // 読み始めの
 inline constexpr const char* grainPitch = "grainpitch";       // 高さのばらつき（±セント）
 inline constexpr const char* grainPan = "grainpan";           // 左右のばらつき（%）
 inline constexpr const char* grainSync = "grainsync";         // 一定の間隔（オン）か乱数の間隔（オフ）
+// GRAIN の PERIOD（1 周期の粒。2026-12-12 夜。core/PeriodGrain）
+inline constexpr const char* grainPeriod = "grainperiod";     // PERIOD（オン）か CLOUD（オフ）
+inline constexpr const char* grainRandom = "grainrandom";     // 次の粒の歩幅（%）
+inline constexpr const char* grainMelt = "grainmelt";         // 前の波形に溶け込む時間（ms）
+inline constexpr const char* grainBreath = "grainbreath";     // 息（倍音でない残り）の大きさ（%）
+inline constexpr const char* grainHuman = "grainhuman";       // 負：ならす、正：揺れを足す（%）
+inline constexpr const char* grainSeam = "grainseam";         // 周期を端から端に並べる（オン）か窓で重ねる（オフ）
+inline constexpr const char* grainSeamWidth = "grainseamw";   // 周期の終わりを曲げる長さ（周期の %）
+inline constexpr const char* grainLayers = "grainlayers";     // 粒の流れの数（1〜4）
+inline constexpr const char* grainWidth = "grainwidth";       // 流れの左右の広がり（%）
 
 // MACRO 1〜8（D-045、M5。0〜100 %）。ID は "macro1"〜"macro8"
 inline juce::String macroId(int index) { return "macro" + juce::String(index + 1); }
@@ -61,10 +71,11 @@ inline constexpr int numLayers = 4;
 inline juce::String layerId(const char* base, int layer) { return layer == 0 ? juce::String(base) : juce::String(base) + "_" + juce::String(layer + 1); }
 inline juce::String layerOnId(int layer) { return "layeron" + juce::String(layer + 1); }   // オンオフ。レイヤー 1 だけ初期でオン
 // レイヤーごとに持つパラメータ（この順に ID を作る）
-inline const std::array<const char*, 28> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
+inline const std::array<const char*, 37> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
                                                         playback, speed, formantKeep, formantShift, wave, frame, scan, blend,
                                                         stretch, grain, grainSize, grainDensity, grainSpray, grainPitch, grainPan,
-                                                        grainSync, resynthHarmonics, resynthNoise };
+                                                        grainSync, resynthHarmonics, resynthNoise, grainPeriod, grainRandom, grainMelt,
+                                                        grainBreath, grainHuman, grainSeam, grainSeamWidth, grainLayers, grainWidth };
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V

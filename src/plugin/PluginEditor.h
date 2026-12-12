@@ -98,6 +98,7 @@ private:
     std::unique_ptr<juce::ComboBoxParameterAttachment> voicesAttachment, playbackAttachment, waveAttachment;
     std::unique_ptr<juce::ButtonParameterAttachment> stretchAttachment;   // 出しているレイヤーの STRETCH
     std::unique_ptr<juce::ButtonParameterAttachment> grainAttachment, grainSyncAttachment;   // 出しているレイヤーの GRAIN・SYNC
+    std::vector<std::unique_ptr<juce::ButtonParameterAttachment>> layerButtonAttachments;   // GRAIN の PERIOD・SEAM（2026-12-12 夜）
     std::vector<std::unique_ptr<juce::SliderParameterAttachment>> layerAttachments;   // 選んでいるレイヤーのつまみ
     std::array<std::unique_ptr<juce::ButtonParameterAttachment>, 4> powerAttachments;  // LAYERS の電源ボタン
     std::unique_ptr<ParamBridge> bridge;

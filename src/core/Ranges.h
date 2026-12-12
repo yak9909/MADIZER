@@ -40,4 +40,6 @@ template <typename T> juce::NormalisableRange<T> grainSize() { return skewed<T>(
 template <typename T> juce::NormalisableRange<T> grainDensity() { return skewed<T>((T) 1, (T) 200, (T) 25); }
 template <typename T> juce::NormalisableRange<T> grainSpray() { return exponentialTime<T>((T) 500, (T) 50); }
 template <typename T> juce::NormalisableRange<T> grainPitch() { return exponentialTime<T>((T) 1200, (T) 100); }
+// GRAIN の PERIOD の MELT：0〜1000 ms（真ん中 100 ms。2026-12-12 夜）
+template <typename T> juce::NormalisableRange<T> grainMelt() { return exponentialTime<T>((T) 1000, (T) 100); }
 } // namespace madizer::ranges

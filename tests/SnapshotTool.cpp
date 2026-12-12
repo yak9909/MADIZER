@@ -35,10 +35,19 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         auto& layer = editor.getMainPage().getLayerPanel();
         layer.showPage(1);
         layer.getGrain().setToggleState(true, juce::sendNotificationSync);
-        write("page-0-grain");
+        write("page-0-grain");   // PERIOD（2026-12-12 夜。初期値）
+        layer.getGrainPeriod().setToggleState(false, juce::sendNotificationSync);
+        write("page-0-grain-cloud");
+        layer.getGrainPeriod().setToggleState(true, juce::sendNotificationSync);
         // 再生方式ごとに SAMPLE に重ねるもの（⑦）。見本には解析がないので、作った値で描く
         using Overlay = madizer::gui::WaveformView::PlaybackOverlay;
         auto& wave = editor.getMainPage().getWaveform();
+        Overlay zone;
+        zone.mode = Overlay::grainZone;
+        zone.zoneStart = 0.32f;
+        zone.zoneEnd = 0.47f;
+        wave.setPlaybackOverlay(zone);
+        write("page-0-overlay-grainzone");
         Overlay grain;
         grain.mode = Overlay::grain;
         grain.spray = 0.03f;

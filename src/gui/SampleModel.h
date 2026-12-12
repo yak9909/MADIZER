@@ -461,6 +461,8 @@ public:
             stretches.addArray(juce::Array<juce::var> { m.source, m.position });
         auto* o = new juce::DynamicObject();
         o->setProperty("stretch", stretches);
+        if (hasGrainZone())
+            o->setProperty("grainZone", juce::Array<juce::var> { grainZoneStart, grainZoneEnd });
         o->setProperty("method", method);
         o->setProperty("sensitivity", sensitivity);
         juce::Array<juce::var> stepList;
@@ -528,8 +530,22 @@ public:
         if (auto* stretches = v["stretch"].getArray())   // 前の保存データにはない
             for (int k = 0; k + 1 < stretches->size(); k += 2)
                 stretchMarkers.push_back({ (float) (*stretches)[k], (float) (*stretches)[k + 1] });
+        grainZoneStart = grainZoneEnd = 0.0f;
+        if (auto* zone = v["grainZone"].getArray(); zone != nullptr && zone->size() == 2)   // 前の保存データにはない
+            setGrainZone((float) (*zone)[0], (float) (*zone)[1]);
         selected = juce::jlimit(0, size() - 1, (int) v["selected"]);
     }
+
+    // GRAIN の PERIOD のゾーン（GRAIN IN〜OUT。素材の長さに対する割合。2026-12-12 夜）。決めていなければ、鳴らすときに一番長い有声の区間
+    bool hasGrainZone() const { return grainZoneEnd > grainZoneStart; }
+    float getGrainZoneStart() const { return grainZoneStart; }
+    float getGrainZoneEnd() const { return grainZoneEnd; }
+    void setGrainZone(float from, float to)
+    {
+        grainZoneStart = juce::jlimit(0.0f, 1.0f, juce::jmin(from, to));
+        grainZoneEnd = juce::jlimit(0.0f, 1.0f, juce::jmax(from, to));
+    }
+    void clearGrainZone() { grainZoneStart = grainZoneEnd = 0.0f; }
 
 private:
     // スライスの範囲が変わったあと：開始位置・ループ・探す範囲を範囲の中に収める（04 §3.2.5：手で決めたループは収める）
@@ -590,6 +606,7 @@ private:
     }
 
     std::vector<StretchMarker> stretchMarkers;   // 素材全体で持つ。source の順（position も同じ順）
+    float grainZoneStart = 0.0f, grainZoneEnd = 0.0f;   // GRAIN の PERIOD のゾーン（素材の割合）
 
     std::vector<Region> regions;
     int method = transient;

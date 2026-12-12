@@ -250,6 +250,37 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     };
     for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get() })
         addChildComponent(k);
+    // PERIOD（1 周期の粒。2026-12-12 夜）：ゾーン（SAMPLE の範囲の右クリック Set Grain Zone）の中の周期を、キーの高さで並べる
+    grainRandom = std::make_unique<Knob>("RANDOM", 0.0, 100.0, 50.0, " %");
+    grainMelt = std::make_unique<Knob>("MELT", 0.0, 1000.0, 0.0, " ms");
+    grainBreath = std::make_unique<Knob>("BREATH", 0.0, 100.0, 100.0, " %");
+    grainHuman = std::make_unique<Knob>("HUMAN", -100.0, 100.0, 0.0, " %");
+    grainSeamWidth = std::make_unique<Knob>("S.WIDTH", 2.0, 100.0, 25.0, " %");
+    grainLayers = std::make_unique<Knob>("LAYERS", 1.0, 4.0, 1.0);
+    grainLayers->setNumberBox(true);
+    grainWidth = std::make_unique<Knob>("WIDTH", 0.0, 100.0, 50.0, " %");
+    grainRandom->getSlider().setTooltip("How far each new grain may land from the last: 100 % anywhere in the zone, 0 % one grain (at START)");
+    grainMelt->getSlider().setTooltip("0: every period a new grain. Above: each new grain melts into the last waveform over this time");
+    grainBreath->getSlider().setTooltip("0 %: the voice alone, its breath taken out. 100 %: the breath as recorded (never melted)");
+    grainHuman->getSlider().setTooltip("Centre: as recorded. Left: level evened out. Right: drift, tremor and jitter added");
+    grainSeamWidth->getSlider().setTooltip("SEAM on: how much of each period, back from its end, bends to meet the next one");
+    grainLayers->getSlider().setTooltip("Streams of different grains at the same pitch, mixed (1-4)");
+    grainWidth->getSlider().setTooltip("Stereo spread of the LAYERS streams");
+    grainPeriodButton.setTooltip("PERIOD: one-period grains from the GRAIN zone at the key's pitch. Off: CLOUD (SIZE / DENSITY grains)");
+    grainSeamButton.setTooltip("SEAM on: periods end to end, each end bent to meet the next. Off: periods crossfaded");
+    for (auto* b : { &grainPeriodButton, &grainSeamButton })
+    {
+        b->setClickingTogglesState(true);
+        b->setToggleState(true, juce::dontSendNotification);   // パラメータの初期値と同じ（オン）
+        addChildComponent(b);
+    }
+    grainPeriodButton.onStateChange = [this] {
+        if (periodShown != grainPeriodButton.getToggleState())
+            showPage(page);
+    };
+    for (auto* k : { grainRandom.get(), grainMelt.get(), grainBreath.get(), grainHuman.get(), grainSeamWidth.get(), grainLayers.get(),
+                     grainWidth.get() })
+        addChildComponent(k);
     grainNote.setText("GRAIN works with Resample", juce::dontSendNotification);
     grainNote.setFont(uiFont(10.5f));
     grainNote.setColour(juce::Label::textColourId, palette::textDim());
@@ -275,7 +306,8 @@ void LayerPanel::showMethodKnobs()
     grainShown = grainButton.getToggleState();
     stretchButton.setVisible(method == 0);
     stretchButton.setEnabled(! granular);   // GRAIN がオンなら STRETCH は効かない（D-095）
-    speed->setVisible(method == 1 || method == 2 || stretching || granular);
+    // PERIOD はキーを押している間ずっと鳴る（長さを持たない）ので SPEED は出さない
+    speed->setVisible(method == 1 || method == 2 || stretching || (granular && ! grainPeriodButton.getToggleState()));
     // フォルマントが効くのは PSOLA・再合成・タイムストレッチだけ（リサンプル再生は高さと一緒に動く。2026-12-12 の指摘「フォルマントが機能しない」）
     keep->setEnabled(method == 1 || method == 2 || stretching);
     shift->setEnabled(method == 1 || method == 2 || stretching);
@@ -287,10 +319,19 @@ void LayerPanel::showMethodKnobs()
     wave.setVisible(method == 3);
     methodNote.setVisible(false);
     // GRAIN のページ：Resample のときだけ使える
-    for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get() })
+    for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get(), grainRandom.get(),
+                     grainMelt.get(), grainBreath.get(), grainHuman.get(), grainSeamWidth.get(), grainLayers.get(), grainWidth.get() })
         k->setEnabled(method == 0);
     grainButton.setEnabled(method == 0);
     grainSyncButton.setEnabled(method == 0);
+    grainPeriodButton.setEnabled(method == 0);
+    grainSeamButton.setEnabled(method == 0);
+    // PERIOD ではフォルマントが効く（粒を読む速さ。KEEP 100% で保つ）
+    if (granular && grainPeriodButton.getToggleState())
+    {
+        keep->setEnabled(true);
+        shift->setEnabled(true);
+    }
     grainNote.setVisible(page == 1 && method != 0);
     resized();
 }
@@ -304,10 +345,18 @@ void LayerPanel::showPage(int index)
     for (auto* k : { oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(), vol.get(), pan.get(), unison.get(),
                      detune.get(), spread.get(), blend.get() })
         k->setVisible(voicePage);
+    // GRAIN のページ：PERIOD（1 周期の粒）と CLOUD（SIZE・DENSITY の粒）で出すつまみを替える
+    periodShown = grainPeriodButton.getToggleState();
+    const bool cloud = ! voicePage && ! periodShown, periodic = ! voicePage && periodShown;
     for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get() })
-        k->setVisible(! voicePage);
+        k->setVisible(cloud);
+    grainSyncButton.setVisible(cloud);
+    for (auto* k : { grainRandom.get(), grainMelt.get(), grainBreath.get(), grainHuman.get(), grainSeamWidth.get(), grainLayers.get(),
+                     grainWidth.get() })
+        k->setVisible(periodic);
+    grainSeamButton.setVisible(periodic);
     grainButton.setVisible(! voicePage);
-    grainSyncButton.setVisible(! voicePage);
+    grainPeriodButton.setVisible(! voicePage);
     showMethodKnobs();
     repaint();
 }
@@ -350,6 +399,13 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "grainspray") return *grainSpray;
     if (id == "grainpitch") return *grainPitch;
     if (id == "grainpan") return *grainPan;
+    if (id == "grainrandom") return *grainRandom;
+    if (id == "grainmelt") return *grainMelt;
+    if (id == "grainbreath") return *grainBreath;
+    if (id == "grainhuman") return *grainHuman;
+    if (id == "grainseamw") return *grainSeamWidth;
+    if (id == "grainlayers") return *grainLayers;
+    if (id == "grainwidth") return *grainWidth;
     if (id == "resharm") return *harmonics;
     if (id == "resnoise") return *noise;
     jassert(id == "pan");
@@ -395,16 +451,38 @@ void LayerPanel::resized()
     {
         // GRAIN：上の段にオン・オフ、SIZE、DENSITY、SYNC。下の段に粒ごとのばらつき（Serum 2 の Granular と同じ並び）
         const auto centred = [](juce::Rectangle<int> r) { return r.withSizeKeepingCentre(layerColumn - 4, row); };
+        const auto column = [&](juce::Rectangle<int> r, int col) { return centred(r.withTrimmedLeft(col * layerColumn).withWidth(layerColumn)); };
         headings.push_back({ "GRAIN", area.removeFromTop(label) });
         area.removeFromTop(space);
         auto grainRow = area.removeFromTop(knobH);
-        grainButton.setBounds(centred(grainRow.withWidth(layerColumn)));
-        placeInColumns(grainRow, { { grainSize.get(), 1 }, { grainDensity.get(), 2 } });
-        grainSyncButton.setBounds(centred(grainRow.withTrimmedLeft(3 * layerColumn).withWidth(layerColumn)));
+        grainButton.setBounds(column(grainRow, 0));
+        grainPeriodButton.setBounds(column(grainRow, 1));
+        if (periodShown)
+        {
+            // PERIOD：上の段に GRAIN・PERIOD・SEAM・LAYERS、中の段に粒の選び方と溶かし方、下の段に継ぎ目と広がり
+            grainSeamButton.setBounds(column(grainRow, 2));
+            placeInColumns(grainRow, { { grainLayers.get(), 3 } });
+            area.removeFromTop(sectionGap);
+            headings.push_back({ "PERIOD", area.removeFromTop(label) });
+            area.removeFromTop(space);
+            placeInColumns(area.removeFromTop(knobH),
+                           { { grainRandom.get(), 0 }, { grainMelt.get(), 1 }, { grainBreath.get(), 2 }, { grainHuman.get(), 3 } });
+            area.removeFromTop(sectionGap);
+            headings.push_back({ "SEAM / STEREO", area.removeFromTop(label) });
+            area.removeFromTop(space);
+            placeInColumns(area.removeFromTop(knobH), { { grainSeamWidth.get(), 0 }, { grainWidth.get(), 1 } });
+            area.removeFromTop(sectionGap);
+            grainNote.setBounds(area.removeFromTop(row));
+            return;
+        }
+        // CLOUD：上の段に GRAIN・PERIOD・SIZE・DENSITY、下の段に粒ごとのばらつきと SYNC（Serum 2 の Granular と同じ並び）
+        placeInColumns(grainRow, { { grainSize.get(), 2 }, { grainDensity.get(), 3 } });
         area.removeFromTop(sectionGap);
         headings.push_back({ "RANDOM", area.removeFromTop(label) });
         area.removeFromTop(space);
-        placeInColumns(area.removeFromTop(knobH), { { grainSpray.get(), 0 }, { grainPitch.get(), 1 }, { grainPan.get(), 2 } });
+        auto randomRow = area.removeFromTop(knobH);
+        placeInColumns(randomRow, { { grainSpray.get(), 0 }, { grainPitch.get(), 1 }, { grainPan.get(), 2 } });
+        grainSyncButton.setBounds(column(randomRow, 3));
         area.removeFromTop(sectionGap);
         grainNote.setBounds(area.removeFromTop(row));
         return;
@@ -1389,6 +1467,24 @@ void WaveformView::paintOverlay(juce::Graphics& g, juce::Rectangle<int> area, fl
             caption("GRAIN  SPRAY", palette::modulation.withAlpha(0.8f));
             break;
         }
+        case PlaybackOverlay::grainZone:
+        {
+            // GRAIN の PERIOD のゾーン：粒を取る範囲の帯と、両端の線（GRAIN IN・OUT）
+            if (overlay.zoneEnd > overlay.zoneStart)
+            {
+                const float x0 = toX(overlay.zoneStart), x1 = toX(overlay.zoneEnd);
+                g.setColour(palette::modulation.withAlpha(0.12f));
+                g.fillRect(juce::Rectangle<float>(x0, waveTop, juce::jmax(1.0f, x1 - x0), bottom - waveTop));
+                g.setColour(palette::modulation.withAlpha(0.7f));
+                g.drawVerticalLine(juce::roundToInt(x0), waveTop, bottom);
+                g.drawVerticalLine(juce::roundToInt(x1), waveTop, bottom);
+            }
+            caption(overlay.zoneEnd <= overlay.zoneStart ? "GRAIN ZONE  NO VOICED PERIODS"
+                    : overlay.zoneAuto                  ? "GRAIN ZONE  AUTO (Set Grain Zone on a selection)"
+                                                        : "GRAIN ZONE",
+                    palette::modulation.withAlpha(0.8f));
+            break;
+        }
         case PlaybackOverlay::none:
             break;
     }
@@ -1420,6 +1516,10 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
     // 選択範囲を指定し、コンテキストメニューから実行する」）
     const bool inSelection = hasSelection() && t >= selectionStart && t <= selectionEnd;
     menu.addItem(id(StretchMenuItem::findLoop), "Find Loop in Selection", inSelection);
+    // GRAIN の PERIOD のゾーン（2026-12-12 夜の指摘「選択範囲に GRAIN ゾーンを作り、その中を範囲に」）
+    menu.addItem(id(StretchMenuItem::setGrainZone), "Set Grain Zone", inSelection);
+    if (model.hasGrainZone())
+        menu.addItem(id(StretchMenuItem::clearGrainZone), "Clear Grain Zone (auto)");
     menu.addSeparator();
     if (stretchMarkerAt({ x, y }) >= 0)
         menu.addItem(id(StretchMenuItem::removeMarker), "Remove Stretch Marker");
@@ -1476,6 +1576,13 @@ void WaveformView::runStretchMenu(int x, int result)
     }
     switch ((StretchMenuItem) result)
     {
+        case StretchMenuItem::setGrainZone:
+            model.setGrainZone(model.unwarp(selectionStart), model.unwarp(selectionEnd));   // 表示の位置 → 素材の割合
+            clearSelection();
+            break;
+        case StretchMenuItem::clearGrainZone:
+            model.clearGrainZone();
+            break;
         case StretchMenuItem::addMarkers:
             model.addStretchMarkers(selectionStart, selectionEnd);
             clearSelection();

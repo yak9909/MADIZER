@@ -1753,8 +1753,10 @@ TEST_CASE("the range menu only adds stretch markers at both ends")
     wave.setSelection(0.25f, 0.55f);   // スライスをまたいでよい
     const int x = wave.xOf(0.4f);
     const auto items = menuItems(wave.stretchMenu(x));
-    REQUIRE(items.size() == 4);   // Find Loop in Selection（2026-12-12）、伸び縮みの項目 1 つ、Add Slice Here（M1）、Crop Sample...（段階 2）
+    // Find Loop in Selection（2026-12-12）、Set Grain Zone（2026-12-12 夜）、伸び縮みの項目 1 つ、Add Slice Here（M1）、Crop Sample...（段階 2）
+    REQUIRE(items.size() == 5);
     REQUIRE(items.at((int) StretchMenuItem::findLoop));   // 範囲の中で開いたので押せる
+    REQUIRE(items.at((int) StretchMenuItem::setGrainZone));
     REQUIRE(items.at((int) StretchMenuItem::addMarkers));
     REQUIRE(items.count((int) StretchMenuItem::addSlice) == 1);
     REQUIRE(items.count((int) StretchMenuItem::cropSample) == 1);
@@ -1766,8 +1768,9 @@ TEST_CASE("the range menu only adds stretch markers at both ends")
     REQUIRE_FALSE(wave.hasSelection());
     // 印の上の右クリックは消すだけ。ほかの所は、その位置に 1 つ付ける
     const auto onMarker = menuItems(wave.stretchMenu(wave.stretchMarkerX(0)));
-    REQUIRE(onMarker.size() == 4);   // Find Loop in Selection（範囲がないので灰色）を含む
+    REQUIRE(onMarker.size() == 5);   // Find Loop in Selection・Set Grain Zone（範囲がないので灰色）を含む
     REQUIRE_FALSE(onMarker.at((int) StretchMenuItem::findLoop));
+    REQUIRE_FALSE(onMarker.at((int) StretchMenuItem::setGrainZone));
     REQUIRE(onMarker.count((int) StretchMenuItem::removeMarker) == 1);
     const int elsewhere = wave.xOf(0.8f);
     REQUIRE(menuItems(wave.stretchMenu(elsewhere)).at((int) StretchMenuItem::addMarker));
@@ -2898,6 +2901,20 @@ TEST_CASE("the SAMPLE view shows what the playback method uses (2026-12-12)")
 
     panel.getPlayback().setSelectedItemIndex(0, juce::sendNotificationSync);
     panel.getGrain().setToggleState(true, juce::sendNotificationSync);
+    // PERIOD（初期値）：ゾーン。決めていなければ一番長い有声の区間（のこぎり波なので、ほぼ全体）
+    editor.updatePlaybackOverlay();
+    REQUIRE(wave.getPlaybackOverlay().mode == Overlay::grainZone);
+    REQUIRE(wave.getPlaybackOverlay().zoneAuto);
+    REQUIRE(wave.getPlaybackOverlay().zoneEnd - wave.getPlaybackOverlay().zoneStart > 0.8f);
+    // 範囲を選んで Set Grain Zone にすると、その範囲になる
+    wave.setSelection(0.3f, 0.5f);
+    wave.runStretchMenu(wave.xOf(0.4f), (int) madizer::gui::StretchMenuItem::setGrainZone);
+    editor.updatePlaybackOverlay();
+    REQUIRE_FALSE(wave.getPlaybackOverlay().zoneAuto);
+    REQUIRE(wave.getPlaybackOverlay().zoneStart == Catch::Approx(0.3f).margin(0.001f));
+    REQUIRE(wave.getPlaybackOverlay().zoneEnd == Catch::Approx(0.5f).margin(0.001f));
+    // CLOUD：SPRAY の帯
+    panel.getGrainPeriod().setToggleState(false, juce::sendNotificationSync);
     editor.updatePlaybackOverlay();
     REQUIRE(wave.getPlaybackOverlay().mode == Overlay::grain);
     REQUIRE(wave.getPlaybackOverlay().spray == Catch::Approx(0.01).margin(0.002));   // SPRAY 10 ms ÷ 1 秒

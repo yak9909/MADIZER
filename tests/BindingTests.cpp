@@ -530,6 +530,18 @@ TEST_CASE("the GRAIN page sets the layer's grain parameters and disables STRETCH
 
     panel.showPage(1);
     REQUIRE_FALSE(panel.knob("oct").isVisible());
+    // 初期は PERIOD（1 周期の粒。2026-12-12 夜）：PERIOD のつまみだけ
+    REQUIRE(panel.getGrainPeriod().getToggleState());
+    REQUIRE(panel.knob("grainmelt").isVisible());
+    REQUIRE_FALSE(panel.knob("grainsize").isVisible());
+    panel.knob("grainmelt").getSlider().setValue(200.0, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::grainMelt) == Approx(200.0f).margin(1.0f));
+    panel.getGrainSeam().setToggleState(false, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::grainSeam) == 0.0f);
+    // CLOUD に切り替えると SIZE・DENSITY
+    panel.getGrainPeriod().setToggleState(false, juce::sendNotificationSync);
+    REQUIRE(paramValue(processor, params::grainPeriod) == 0.0f);
+    REQUIRE_FALSE(panel.knob("grainmelt").isVisible());
     REQUIRE(panel.knob("grainsize").isVisible());
     REQUIRE(panel.getGrain().isVisible());
     REQUIRE(panel.knob("grainsize").getModTarget() == "layer1.grainsize");

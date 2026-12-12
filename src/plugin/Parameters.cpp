@@ -40,6 +40,16 @@ void addGrainParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     layout.add(ranged(id(grainPitch), name("GRAIN PITCH"), madizer::ranges::grainPitch<float>(), 0.0f, "ct"));
     layout.add(number(id(grainPan), name("GRAIN PAN"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(grainSync), 1 }, name("GRAIN SYNC"), false));
+    // PERIOD（2026-12-12 夜）。範囲と初期値は自分で決めた（05 §3.5）
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(grainPeriod), 1 }, name("GRAIN PERIOD"), true));
+    layout.add(number(id(grainRandom), name("GRAIN RANDOM"), 0.0f, 100.0f, 0.0f, 50.0f, "%"));
+    layout.add(ranged(id(grainMelt), name("GRAIN MELT"), madizer::ranges::grainMelt<float>(), 0.0f, "ms"));
+    layout.add(number(id(grainBreath), name("GRAIN BREATH"), 0.0f, 100.0f, 0.0f, 100.0f, "%"));
+    layout.add(number(id(grainHuman), name("GRAIN HUMAN"), -100.0f, 100.0f, 0.0f, 0.0f, "%"));
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(grainSeam), 1 }, name("GRAIN SEAM"), true));
+    layout.add(number(id(grainSeamWidth), name("GRAIN SEAM WIDTH"), 2.0f, 100.0f, 0.0f, 25.0f, "%"));
+    layout.add(number(id(grainLayers), name("GRAIN LAYERS"), 1.0f, 4.0f, 1.0f, 1.0f));
+    layout.add(number(id(grainWidth), name("GRAIN WIDTH"), 0.0f, 100.0f, 0.0f, 50.0f, "%"));
 }
 
 // 再合成の倍音の数と残りの大きさ（2026-12-12 夜。Spinal の SPECT と同じ考え方。research/plugin-analysis.md §1-2）

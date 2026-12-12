@@ -23,7 +23,9 @@ MadizerAudioProcessor::MadizerAudioProcessor()
                                  q(params::wave), q(params::frame), q(params::scan), p(params::layerOnId(l)), q(params::blend), q(params::stretch),
                                  q(params::grain), q(params::grainSize), q(params::grainDensity), q(params::grainSpray),
                                  q(params::grainPitch), q(params::grainPan), q(params::grainSync), q(params::resynthHarmonics),
-                                 q(params::resynthNoise) };
+                                 q(params::resynthNoise), q(params::grainPeriod), q(params::grainRandom), q(params::grainMelt),
+                                 q(params::grainBreath), q(params::grainHuman), q(params::grainSeam), q(params::grainSeamWidth),
+                                 q(params::grainLayers), q(params::grainWidth) };
     }
     for (int i = 0; i < 8; ++i)
         rawMacros[(size_t) i] = state.getRawParameterValue(params::macroId(i));
@@ -76,6 +78,16 @@ void MadizerAudioProcessor::applyParameters()
                            r.randomStart->load() / 100.0f, r.blend->load() / 100.0f }, l);
         madizer::GrainSettings grain { r.grain->load() >= 0.5f, r.grainSize->load(), r.grainDensity->load(), r.grainSpray->load(),
                                        r.grainPitch->load(), r.grainPan->load() / 100.0f, r.grainSync->load() >= 0.5f };
+        grain.period = r.grainPeriod->load() >= 0.5f;
+        auto& ps = grain.periodSettings;
+        ps.random = r.grainRandom->load() / 100.0f;
+        ps.meltMs = r.grainMelt->load();
+        ps.breath = r.grainBreath->load() / 100.0f;
+        ps.human = r.grainHuman->load() / 100.0f;
+        ps.seam = r.grainSeam->load() >= 0.5f;
+        ps.seamWidth = r.grainSeamWidth->load() / 100.0f;
+        ps.layers = juce::roundToInt(r.grainLayers->load());
+        ps.width = r.grainWidth->load() / 100.0f;
         engine.setPlayback({ (madizer::PlaybackMethod) juce::jlimit(0, 3, juce::roundToInt(r.playback->load())),
                              r.speed->load() / 100.0f, r.formantKeep->load() / 100.0f, r.formantShift->load(),
                              juce::roundToInt(r.wave->load()), r.frame->load() / 100.0f, r.scan->load() / 100.0f,

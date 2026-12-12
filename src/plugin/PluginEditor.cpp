@@ -7,6 +7,7 @@
 #include "plugin/Parameters.h"
 #include "plugin/PluginProcessor.h"
 #include "core/LoopCandidates.h"
+#include "core/PeriodGrain.h"
 #include "core/Slicing.h"
 
 #include <cmath>
@@ -109,6 +110,7 @@ MadizerAudioProcessorEditor::MadizerAudioProcessorEditor(MadizerAudioProcessor& 
         stretchAttachment.reset();
         grainAttachment.reset();
         grainSyncAttachment.reset();
+        layerButtonAttachments.clear();
         waveAttachment.reset();
         restoreSnapshot();
         attachParameters();
@@ -152,7 +154,25 @@ void MadizerAudioProcessorEditor::updatePlaybackOverlay()
     Overlay o;
     const auto analysis = owner.getAnalysis(layer);
     const double n = (double) owner.getMaterialLength(layer);
-    if (method == 0 && value(params::grain) >= 0.5f && n > 0.0)
+    if (method == 0 && value(params::grain) >= 0.5f && value(params::grainPeriod) >= 0.5f && n > 0.0)
+    {
+        // GRAIN の PERIOD：ゾーン（決めていなければ、鳴らすときと同じく一番長い有声の区間）
+        o.mode = Overlay::grainZone;
+        const auto& model = mainPage.getModel();
+        if (model.hasGrainZone())
+        {
+            o.zoneStart = model.getGrainZoneStart();
+            o.zoneEnd = model.getGrainZoneEnd();
+        }
+        else if (analysis != nullptr && analysis->numSamples > 0)
+        {
+            const auto [from, to] = madizer::PeriodGrain::defaultZone(*analysis);
+            o.zoneStart = (float) (from / analysis->numSamples);
+            o.zoneEnd = (float) (to / analysis->numSamples);
+            o.zoneAuto = true;
+        }
+    }
+    else if (method == 0 && value(params::grain) >= 0.5f && n > 0.0)
     {
         o.mode = Overlay::grain;
         const double rate = analysis != nullptr ? analysis->sampleRate : 44100.0;
@@ -194,6 +214,11 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     map.sliced = !model.isWhole();
     for (const auto& m : model.getStretchMarkers())   // 伸び縮みの印（割合 → サンプル）
         map.stretch.push_back({ (double) m.source * (double) n, (double) m.position * (double) n });
+    if (model.hasGrainZone())   // GRAIN の PERIOD のゾーン（割合 → サンプル）
+    {
+        map.grainZoneStart = (double) model.getGrainZoneStart() * (double) n;
+        map.grainZoneEnd = (double) model.getGrainZoneEnd() * (double) n;
+    }
     const auto analysis = owner.getAnalysis(layer);
     for (int i = 0; i < model.size(); ++i)
     {
@@ -314,8 +339,10 @@ void MadizerAudioProcessorEditor::attachLayerParameters()
     stretchAttachment.reset();
     grainAttachment.reset();
     grainSyncAttachment.reset();
+    layerButtonAttachments.clear();
     waveAttachment.reset();
-    for (auto id : { params::grainSize, params::grainDensity, params::grainSpray, params::grainPitch, params::grainPan })
+    for (auto id : { params::grainSize, params::grainDensity, params::grainSpray, params::grainPitch, params::grainPan, params::grainRandom,
+                     params::grainMelt, params::grainBreath, params::grainHuman, params::grainSeamWidth, params::grainLayers, params::grainWidth })
         layerAttachments.push_back(std::make_unique<juce::SliderParameterAttachment>(*state.getParameter(params::layerId(id, layer)),
                                                                                      panel.knob(id).getSlider()));
     for (auto id : { params::oct, params::sem, params::fin, params::crs, params::vol, params::pan, params::unison,
@@ -333,6 +360,10 @@ void MadizerAudioProcessorEditor::attachLayerParameters()
                                                                         panel.getGrain());
     grainSyncAttachment = std::make_unique<juce::ButtonParameterAttachment>(*state.getParameter(params::layerId(params::grainSync, layer)),
                                                                             panel.getGrainSync());
+    layerButtonAttachments.push_back(std::make_unique<juce::ButtonParameterAttachment>(
+        *state.getParameter(params::layerId(params::grainPeriod, layer)), panel.getGrainPeriod()));
+    layerButtonAttachments.push_back(std::make_unique<juce::ButtonParameterAttachment>(
+        *state.getParameter(params::layerId(params::grainSeam, layer)), panel.getGrainSeam()));
 }
 
 void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
@@ -355,6 +386,7 @@ void MadizerAudioProcessorEditor::layerChanged(int oldLayer, int newLayer)
         stretchAttachment.reset();
         grainAttachment.reset();
         grainSyncAttachment.reset();
+        layerButtonAttachments.clear();
         waveAttachment.reset();
     }
     showMaterial();

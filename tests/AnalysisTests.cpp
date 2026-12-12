@@ -479,6 +479,41 @@ TEST_CASE("the engine plays PSOLA at the key's pitch and falls back to resamplin
     REQUIRE(engine.activeVoiceCount() == 1);   // 半分の速さなので 1.5 秒でもまだ鳴っている
 }
 
+TEST_CASE("the engine plays GRAIN PERIOD from the zone in the region map, as long as the key is held", "[grain][period]")
+{
+    // 前半 220 Hz、後半 330 Hz。ゾーンを後半に置くと、C3 で 330 Hz（ゾーンの元の高さ）
+    const double fs = 44100.0;
+    auto x = sawtooth(220.0, 0.5, fs);
+    const auto high = sawtooth(330.0, 0.5, fs);
+    x.insert(x.end(), high.begin(), high.end());
+    MaterialPool pool;
+    const auto id = pool.add("two", {}, fs, bufferOf(x));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    engine.setAnalysis(analyse(pool.get(id)->audio, fs, AnalysisSettings {}));
+    PlaybackSettings p;
+    p.grain.on = true;   // PERIOD は初期値
+    engine.setPlayback(p);
+    auto map = std::make_shared<RegionMap>();
+    map->regions.push_back({});
+    map->grainZoneStart = 0.55 * fs;
+    map->grainZoneEnd = 0.95 * fs;
+    engine.setRegionMap(map);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+    std::vector<float> out;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (2.0 * fs / 512); ++b)   // 素材（1 秒）より長く押す
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+    }
+    REQUIRE(engine.activeVoiceCount() == 1);
+    const std::vector<float> tail(out.end() - (long) (0.5 * fs), out.end());
+    REQUIRE(voicedMedian(track(PitchMethod::yin, tail, fs)) == Catch::Approx(330.0).epsilon(0.02));
+}
+
 // ---- 波形テーブル（M4） ----
 #include "core/Wavetable.h"
 
