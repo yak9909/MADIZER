@@ -42,6 +42,15 @@ void addGrainParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(grainSync), 1 }, name("GRAIN SYNC"), false));
 }
 
+// 再合成の倍音の数と残りの大きさ（2026-12-12 夜。Spinal の SPECT と同じ考え方。research/plugin-analysis.md §1-2）
+void addResynthParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int layer)
+{
+    const auto id = [layer](const char* base) { return layerId(base, layer); };
+    const auto name = [layer](const char* n) { return layer == 0 ? juce::String(n) : "L" + juce::String(layer + 1) + " " + n; };
+    layout.add(number(id(resynthHarmonics), name("HARMONICS"), 1.0f, 512.0f, 1.0f, 512.0f));
+    layout.add(number(id(resynthNoise), name("NOISE"), 0.0f, 100.0f, 0.0f, 100.0f, "%"));
+}
+
 // レイヤー 2〜4 のパラメータ（M6）。範囲と初期値はレイヤー 1 と同じ。名前は "L2 OCT" など
 void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int layer)
 {
@@ -50,12 +59,12 @@ void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     layout.add(number(id(oct), name("OCT"), -4.0f, 4.0f, 1.0f, 0.0f));
     layout.add(number(id(sem), name("SEM"), -12.0f, 12.0f, 1.0f, 0.0f));
     layout.add(number(id(fin), name("FIN"), -100.0f, 100.0f, 1.0f, 0.0f, "ct"));
-    layout.add(number(id(crs), name("CRS"), -48.0f, 48.0f, 1.0f, 0.0f));
+    layout.add(number(id(crs), name("CRS"), -64.0f, 64.0f, 0.0f, 0.0f));   // Serum 2 と同じ ±64 の刻みなし（2026-12-12 夜に測った）
     layout.add(number(id(vol), name("VOL"), -60.0f, 6.0f, 0.1f, 0.0f, "dB"));
     layout.add(number(id(pan), name("PAN"), -100.0f, 100.0f, 1.0f, 0.0f));
     layout.add(number(id(unison), name("UNISON"), 1.0f, 16.0f, 1.0f, 1.0f));
-    layout.add(number(id(detune), name("DETUNE"), 0.0f, 100.0f, 0.0f, 20.0f, "%"));
-    layout.add(number(id(spread), name("SPREAD"), 0.0f, 100.0f, 0.0f, 50.0f, "%"));
+    layout.add(number(id(detune), name("DETUNE"), 0.0f, 100.0f, 0.0f, 50.0f, "%"));
+    layout.add(number(id(spread), name("SPREAD"), 0.0f, 100.0f, 0.0f, 100.0f, "%"));
     layout.add(number(id(randomStart), name("RANDOM START"), 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { id(playback), 1 }, name("PLAYBACK"), playbackNames, 0));
     layout.add(number(id(speed), name("SPEED"), 0.0f, 400.0f, 0.0f, 100.0f, "%"));
@@ -67,6 +76,7 @@ void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     layout.add(number(id(blend), name("BLEND"), 0.0f, 100.0f, 0.0f, 75.0f, "%"));
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { id(stretch), 1 }, name("STRETCH"), false));
     addGrainParams(layout, layer);
+    addResynthParams(layout, layer);
 }
 } // namespace
 
@@ -76,7 +86,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add(number(oct, "OCT", -4.0f, 4.0f, 1.0f, 0.0f));
     layout.add(number(sem, "SEM", -12.0f, 12.0f, 1.0f, 0.0f));
     layout.add(number(fin, "FIN", -100.0f, 100.0f, 1.0f, 0.0f, "ct"));
-    layout.add(number(crs, "CRS", -48.0f, 48.0f, 1.0f, 0.0f));
+    layout.add(number(crs, "CRS", -64.0f, 64.0f, 0.0f, 0.0f));   // Serum 2 と同じ ±64 の刻みなし（2026-12-12 夜に測った）
     layout.add(number(vol, "VOL", -60.0f, 6.0f, 0.1f, 0.0f, "dB"));
     layout.add(number(pan, "PAN", -100.0f, 100.0f, 1.0f, 0.0f));
     layout.add(time(attack, "ATTACK", 12.0f));
@@ -94,8 +104,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         names.add(juce::String(n) + " V");
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { voices, 1 }, "VOICES", names, defaultVoiceChoice));
     layout.add(number(unison, "UNISON", 1.0f, 16.0f, 1.0f, 1.0f));
-    layout.add(number(detune, "DETUNE", 0.0f, 100.0f, 0.0f, 20.0f, "%"));
-    layout.add(number(spread, "SPREAD", 0.0f, 100.0f, 0.0f, 50.0f, "%"));
+    layout.add(number(detune, "DETUNE", 0.0f, 100.0f, 0.0f, 50.0f, "%"));   // Serum 2 の初期（位置 0.5、一番外 35 セント）
+    layout.add(number(spread, "SPREAD", 0.0f, 100.0f, 0.0f, 100.0f, "%"));   // Serum 2・Spinal の初期は 100%
     layout.add(number(randomStart, "RANDOM START", 0.0f, 100.0f, 0.0f, 0.0f, "%"));
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { playback, 1 }, "PLAYBACK", playbackNames, 0));
     layout.add(number(speed, "SPEED", 0.0f, 400.0f, 0.0f, 100.0f, "%"));
@@ -111,6 +121,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add(number(blend, "BLEND", 0.0f, 100.0f, 0.0f, 75.0f, "%"));   // レイヤー 1（2026-12-12 に足した）
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { stretch, 1 }, "STRETCH", false));
     addGrainParams(layout, 0);   // レイヤー 1（2026-12-12 に足した）
+    addResynthParams(layout, 0);
     for (int l = 1; l < numLayers; ++l)
         addLayerParams(layout, l);
     for (int l = 0; l < numLayers; ++l)   // オンオフ：レイヤー 1 だけ初期でオン

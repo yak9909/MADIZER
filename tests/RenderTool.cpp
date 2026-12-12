@@ -1,0 +1,102 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/Analysis.h"
+#include "core/Engine.h"
+#include "core/MaterialPool.h"
+
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <iostream>
+
+// 聞き比べ用に、素材をエンジンで鳴らして WAV に書く道具。ふだんは実行しない（[.] のタグ）。
+// 使い方：MADIZER_RENDER_IN=<wav> MADIZER_RENDER_OUT=<フォルダ> [MADIZER_RENDER_START=<秒> MADIZER_RENDER_LEN=<秒>] madizer_tests "[render]"
+// 書くもの：再生方式ごと × 高さ（-7・+7 半音）× SPEED（100%・50%）。ファイル名は M_<方式>_<高さ>_<SPEED>.wav
+namespace
+{
+juce::String env(const char* name)
+{
+    return juce::SystemStats::getEnvironmentVariable(name, {});
+}
+} // namespace
+
+TEST_CASE("render playback methods to wav", "[.][render]")
+{
+    const juce::File inFile(env("MADIZER_RENDER_IN")), outDir(env("MADIZER_RENDER_OUT"));
+    if (! inFile.existsAsFile() || outDir.getFullPathName().isEmpty())
+    {
+        std::cout << "MADIZER_RENDER_IN / MADIZER_RENDER_OUT を決めてください\n";
+        return;
+    }
+    outDir.createDirectory();
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(inFile));
+    REQUIRE(reader != nullptr);
+    const double fs = reader->sampleRate;
+    const double startSec = env("MADIZER_RENDER_START").getDoubleValue();
+    const double lenSec = env("MADIZER_RENDER_LEN").isNotEmpty() ? env("MADIZER_RENDER_LEN").getDoubleValue() : 6.0;
+    const int from = (int) (startSec * fs);
+    const int length = (int) juce::jmin((juce::int64) (lenSec * fs), reader->lengthInSamples - from);
+    juce::AudioBuffer<float> audio((int) juce::jmin(2u, reader->numChannels), length);
+    reader->read(&audio, 0, length, from, true, true);
+
+    madizer::MaterialPool pool;
+    const auto id = pool.add(inFile.getFileNameWithoutExtension(), {}, fs, audio);
+    madizer::AnalysisSettings settings;
+    auto analysis = madizer::analyse(pool.get(id)->audio, fs, settings);
+    analysis = madizer::refinePitch(*analysis, madizer::PitchMethod::harvest, settings, {}, &pool.get(id)->audio);
+    REQUIRE(analysis != nullptr);
+
+    struct Method { const char* name; madizer::PlaybackMethod method; bool stretch; float keep; float noise = 1.0f; int harmonics = 512; };
+    const Method methods[] = { { "resample", madizer::PlaybackMethod::resample, false, 1.0f },
+                               { "stretch", madizer::PlaybackMethod::resample, true, 1.0f },
+                               { "stretch_keep0", madizer::PlaybackMethod::resample, true, 0.0f },
+                               { "psola", madizer::PlaybackMethod::psola, false, 1.0f },
+                               { "resynth", madizer::PlaybackMethod::resynth, false, 1.0f },
+                               { "resynth_noise0", madizer::PlaybackMethod::resynth, false, 1.0f, 0.0f },
+                               { "resynth_harm8", madizer::PlaybackMethod::resynth, false, 1.0f, 1.0f, 8 } };
+    for (const auto& m : methods)
+        for (const int semis : { 0, -7, 7 })
+            for (const float speed : { 1.0f, 0.5f })
+            {
+                if (m.method == madizer::PlaybackMethod::resample && ! m.stretch && speed != 1.0f)
+                    continue;   // リサンプル再生は SPEED を持たない
+                madizer::Engine engine;
+                engine.prepare(fs, 512);
+                engine.setRealtime(false);
+                engine.setMaterial(pool.get(id));
+                engine.setAnalysis(analysis);
+                madizer::PlaybackSettings p;
+                p.method = m.method;
+                p.stretch = m.stretch;
+                p.speed = speed;
+                p.formantKeep = m.keep;
+                p.noise = m.noise;
+                p.harmonics = m.harmonics;
+                engine.setPlayback(p);
+                const double seconds = (double) length / fs / juce::jmax(0.05f, speed) + 0.5;
+                juce::AudioBuffer<float> out(2, (int) (seconds * fs));
+                out.clear();
+                juce::AudioBuffer<float> block(2, 512);
+                for (int at = 0; at < out.getNumSamples(); at += 512)
+                {
+                    juce::MidiBuffer midi;
+                    if (at == 0)
+                        midi.addEvent(juce::MidiMessage::noteOn(1, 60 + semis, 1.0f), 0);
+                    engine.process(block, midi);
+                    const int n = juce::jmin(512, out.getNumSamples() - at);
+                    for (int c = 0; c < 2; ++c)
+                        out.copyFrom(c, at, block, c, 0, n);
+                }
+                const auto name = juce::String("M_") + m.name + "_" + (semis > 0 ? "+" : "") + juce::String(semis) + "_speed"
+                                  + juce::String(juce::roundToInt(speed * 100)) + ".wav";
+                const auto file = outDir.getChildFile(name);
+                file.deleteFile();
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatWriter> writer(
+                    wav.createWriterFor(new juce::FileOutputStream(file), fs, 2, 32, {}, 0));
+                REQUIRE(writer != nullptr);
+                writer->writeFromAudioSampleBuffer(out, 0, out.getNumSamples());
+                std::cout << name << "\n";
+            }
+}

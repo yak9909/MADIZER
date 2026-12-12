@@ -556,6 +556,122 @@ TEST_CASE("resynthesis plays the harmonics at the key's pitch with about the ori
     REQUIRE(ratio < 1.5);
 }
 
+// ---- 再合成の倍音と残り（2026-12-12 夜。research/plugin-analysis.md §1-2・§3） ----
+namespace
+{
+// ビブラートつきののこぎり波に息のような雑音を足した、声に近い音
+std::vector<float> breathyVoice(double fs, double seconds)
+{
+    auto x = sawtooth(180.0, seconds, fs, 40.0, 5.5);
+    const auto n = noise(seconds, fs, 0.05f, 7);
+    for (size_t i = 0; i < x.size() && i < n.size(); ++i)
+        x[i] = 0.6f * x[i] + n[i];
+    return x;
+}
+
+std::vector<float> renderNote(Engine& engine, int note, double seconds, double fs)
+{
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
+    std::vector<float> out;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < (int) (seconds * fs / 512); ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("the harmonic model explains a voiced sound with a small residual, and harmonics plus residual give the sound back")
+{
+    const double fs = 44100.0;
+    const auto clean = sawtooth(180.0, 1.0, fs, 40.0, 5.5);
+    const auto a = analyseSignal(clean, fs);
+    REQUIRE(a->harmonic != nullptr);
+    const auto& m = *a->harmonic;
+    REQUIRE(m.residual.getNumSamples() == (int) clean.size());
+    // 有声の真ん中で、残りは元の音より 25 dB 以上小さい（倍音で表せている）
+    double sig = 0.0, res = 0.0;
+    for (int i = (int) (0.2 * fs); i < (int) (0.8 * fs); ++i)
+    {
+        sig += (double) clean[(size_t) i] * clean[(size_t) i];
+        res += (double) m.residual.getSample(0, i) * m.residual.getSample(0, i);
+    }
+    INFO("residual " << 10.0 * std::log10(res / sig) << " dB");
+    REQUIRE(10.0 * std::log10(res / sig) < -25.0);
+    // 雑音だけなら倍音はほとんどなく、残りがほぼ全部
+    const auto n = noise(0.5, fs, 0.3f, 3);
+    const auto an = analyseSignal(n, fs);
+    double nres = 0.0, nsig = 0.0;
+    for (int i = 0; i < (int) n.size(); ++i)
+    {
+        nsig += (double) n[(size_t) i] * n[(size_t) i];
+        nres += (double) an->harmonic->residual.getSample(0, i) * an->harmonic->residual.getSample(0, i);
+    }
+    REQUIRE(nres / nsig > 0.8);
+}
+
+TEST_CASE("resynthesis at SPEED 100 % and the original pitch sounds like resampling (2026-12-12 night)")
+{
+    // ユーザーの指摘「SPEED が 100% なのに Resample と音が違う」：倍音（実測の大きさと位相）＋残りで、元の音に戻る
+    const double fs = 44100.0;
+    const auto x = breathyVoice(fs, 1.2);
+    MaterialPool pool;
+    const auto id = pool.add("voice", {}, fs, bufferOf(x));
+    const auto a = analyse(pool.get(id)->audio, fs, AnalysisSettings {});
+    std::vector<float> outs[2];
+    for (int k = 0; k < 2; ++k)
+    {
+        Engine engine;
+        engine.prepare(fs, 512);
+        engine.setMaterial(pool.get(id));
+        engine.setAnalysis(a);
+        PlaybackSettings p;
+        p.method = k == 0 ? PlaybackMethod::resample : PlaybackMethod::resynth;
+        engine.setPlayback(p);
+        outs[k] = renderNote(engine, 60, 1.0, fs);
+    }
+    double ref = 0.0, diff = 0.0;
+    for (size_t i = (size_t) (0.05 * fs); i < outs[0].size(); ++i)
+    {
+        ref += (double) outs[0][i] * outs[0][i];
+        diff += (double) (outs[1][i] - outs[0][i]) * (outs[1][i] - outs[0][i]);
+    }
+    INFO("difference " << 10.0 * std::log10(diff / ref) << " dB");
+    REQUIRE(10.0 * std::log10(diff / ref) < -40.0);
+}
+
+TEST_CASE("resynthesis with one harmonic and no noise plays a sine at the key's pitch")
+{
+    const double fs = 44100.0;
+    const auto x = breathyVoice(fs, 1.0);
+    MaterialPool pool;
+    const auto id = pool.add("voice", {}, fs, bufferOf(x));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    engine.setAnalysis(analyse(pool.get(id)->audio, fs, AnalysisSettings {}));
+    PlaybackSettings p;
+    p.method = PlaybackMethod::resynth;
+    p.harmonics = 1;
+    p.noise = 0.0f;
+    engine.setPlayback(p);
+    const auto out = renderNote(engine, 67, 0.8, fs);
+    const std::vector<float> body(out.begin() + (long) (0.1 * fs), out.end());
+    REQUIRE(voicedMedian(track(PitchMethod::yin, body, fs)) == Catch::Approx(180.0 * std::pow(2.0, 7.0 / 12.0)).epsilon(0.02));
+    // 正弦波に近い：となりの差（高い周波数の量）が小さい。のこぎり波なら頂点で大きく飛ぶ
+    float peak = 0.0f, jump = 0.0f;
+    for (size_t i = 1; i < body.size(); ++i)
+    {
+        peak = std::max(peak, std::abs(body[i]));
+        jump = std::max(jump, std::abs(body[i] - body[i - 1]));
+    }
+    REQUIRE(peak > 0.05f);
+    REQUIRE(jump < peak * 0.1f);   // 270 Hz の正弦波なら 1 サンプルの差は振幅の約 4%
+}
+
 TEST_CASE("stretch markers lengthen PSOLA without changing the pitch (D-076)")
 {
     RegionMap map;

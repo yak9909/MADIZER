@@ -1,0 +1,307 @@
+#include "core/HarmonicModel.h"
+
+#include "core/Analysis.h"
+
+#include <cmath>
+#include <complex>
+
+namespace madizer
+{
+namespace
+{
+constexpr double twoPi = 6.283185307179586;
+// 倍音を測る窓の長さ（周期の数。2 のべき乗）。ハン窓なら、F0 が一定のとき隣の倍音はちょうど 0 の所に来る。
+// 短いほど声の高さの揺れ（ビブラート）に強い（のこぎり波 ＋ ビブラート 40 セントで、2 周期なら残り −27.8 dB、4 周期なら −24.4 dB）
+constexpr int windowOrder = 1, windowPeriods = 1 << windowOrder;
+
+double wrapPi(double x)
+{
+    x = std::fmod(x + juce::MathConstants<double>::pi, twoPi);
+    if (x < 0.0)
+        x += twoPi;
+    return x - juce::MathConstants<double>::pi;
+}
+
+// 4 点のエルミート補間（範囲の外は 0）
+float hermite(const float* x, int n, double t)
+{
+    const int i = (int) std::floor(t);
+    const float f = (float) (t - i);
+    const auto at = [&](int k) { return k >= 0 && k < n ? x[k] : 0.0f; };
+    const float xm = at(i - 1), x0 = at(i), x1 = at(i + 1), x2 = at(i + 2);
+    const float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.0f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+    return ((c3 * f + c2) * f + c1) * f + x0;
+}
+
+int nextPow2Order(int n)
+{
+    int order = 0;
+    while ((1 << order) < n)
+        ++order;
+    return order;
+}
+
+// 順方向の FFT の向き（e^{-j} なら +1）。JUCE の実装によらないよう、測って決める
+double forwardSign(juce::dsp::FFT& fft)
+{
+    const int n = fft.getSize();
+    std::vector<float> d((size_t) n * 2, 0.0f);
+    for (int i = 0; i < n; ++i)
+        d[(size_t) i] = (float) std::cos(twoPi * i / n + 0.5);
+    fft.performRealOnlyForwardTransform(d.data());
+    const double arg = std::atan2(d[3], d[2]);
+    return arg > 0.0 ? 1.0 : -1.0;
+}
+} // namespace
+
+int HarmonicModel::frameFor(double s, double& alpha) const
+{
+    const int n = frames();
+    if (n < 2)
+    {
+        alpha = 0.0;
+        return 0;
+    }
+    const double t = s / hop;
+    const int f = juce::jlimit(0, n - 2, (int) std::floor(t));
+    alpha = juce::jlimit(0.0, 1.0, t - f);
+    return f;
+}
+
+double HarmonicModel::omegaAt(double s) const
+{
+    const int n = frames();
+    if (n < 2)
+        return 0.0;
+    const int f = juce::jlimit(0, n - 2, (int) std::floor(s / hop));
+    return (phase[(size_t) f + 1] - phase[(size_t) f]) / hop;
+}
+
+double HarmonicModel::phaseAt(double s) const
+{
+    const int n = frames();
+    if (n == 0)
+        return 0.0;
+    if (n < 2)
+        return phase[0];
+    const int f = juce::jlimit(0, n - 2, (int) std::floor(s / hop));
+    return phase[(size_t) f] + (s - f * hop) * (phase[(size_t) f + 1] - phase[(size_t) f]) / hop;
+}
+
+// ---- 1 周期の表 ----
+HarmonicTableBuilder::HarmonicTableBuilder() : fft(11), work((size_t) tableSize * 2, 0.0f)
+{
+    static_assert(tableSize == 1 << 11);
+    // 余弦（位相 0、振幅 1）の倍音 1 を逆 FFT し、出てきた大きさで倍率を決める
+    auto* bins = reinterpret_cast<std::complex<float>*>(work.data());
+    std::fill(work.begin(), work.end(), 0.0f);
+    bins[1] = { 1.0f, 0.0f };
+    bins[tableSize - 1] = { 1.0f, 0.0f };
+    fft.performRealOnlyInverseTransform(work.data());
+    scale = std::abs(work[0]) > 1e-12f ? 1.0f / work[0] : 1.0f;
+    // 向き：位相 0.5 の余弦の 1/4 周期の所は、e^{+j} なら cos(π/2 + 0.5) < 0
+    std::fill(work.begin(), work.end(), 0.0f);
+    bins[1] = std::polar(1.0f, 0.5f);
+    bins[tableSize - 1] = std::conj(bins[1]);
+    fft.performRealOnlyInverseTransform(work.data());
+    phaseSign = work[(size_t) tableSize / 4] * scale < 0.0f ? 1.0f : -1.0f;
+}
+
+bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params& p, float* table)
+{
+    const int count = frame >= 0 && frame < m.frames() ? m.count(frame) : 0;
+    const float hz = count > 0 ? m.f0[(size_t) frame] : 0.0f;
+    const double outHz = hz * p.pitchScale;
+    const int limit = outHz > 0.0 ? juce::jmin(p.harmonics, tableSize / 2 - 1, (int) std::floor(p.nyquistHz / outHz - 1e-9)) : 0;
+    if (count == 0 || limit < 1)
+    {
+        std::fill(table, table + tableSize, 0.0f);
+        return false;
+    }
+    const float* amp = m.amp.data() + m.first[(size_t) frame];
+    const float* rel = m.rel.data() + m.first[(size_t) frame];
+    // 倍音 k が読む元の倍音の番号（小数）：idx = k × 高さ ÷ フォルマント。フォルマントを保つ（formant 1）なら、
+    // 元の倍音の大きさを周波数で結んだ形（包絡）を、出す倍音の周波数で読む。
+    // 高さで包絡の下の倍音の数が変わるので、大きさを √(高さ ÷ フォルマント) 倍してそろえる（PSOLA と同じ考え。D-094）
+    const double step = p.pitchScale / p.formant;
+    const float gain = (float) std::sqrt(juce::jlimit(0.25, 4.0, step));
+    std::fill(work.begin(), work.end(), 0.0f);
+    auto* bins = reinterpret_cast<std::complex<float>*>(work.data());
+    for (int k = 1; k <= limit; ++k)
+    {
+        const double idx = k * step;
+        if (idx > count + 0.5)
+            break;
+        float a;
+        if (idx <= 1.0)
+            a = amp[0];
+        else
+        {
+            const int i0 = juce::jmin(count, (int) std::floor(idx));
+            const double fr = idx - i0;
+            if (fr < 1e-9 || i0 >= count)
+                a = amp[i0 - 1];
+            else
+            {
+                // 大きさは対数で結ぶ
+                const float l0 = std::log(amp[i0 - 1] + 1e-9f), l1 = std::log(amp[i0] + 1e-9f);
+                a = std::exp(l0 + (l1 - l0) * (float) fr);
+            }
+        }
+        const float theta = rel[juce::jlimit(1, count, (int) std::lround(idx)) - 1];
+        bins[k] = std::polar(a * gain * scale, theta * phaseSign);
+        bins[tableSize - k] = std::conj(bins[k]);
+    }
+    fft.performRealOnlyInverseTransform(work.data());
+    std::copy(work.begin(), work.begin() + tableSize, table);
+    return true;
+}
+
+float HarmonicTableBuilder::read(const float* table, double phase)
+{
+    double x = phase / twoPi;
+    x -= std::floor(x);
+    const double t = x * tableSize;
+    const int i = (int) t;
+    const float f = (float) (t - i);
+    const auto at = [&](int k) { return table[k & (tableSize - 1)]; };
+    const float xm = at(i - 1), x0 = at(i), x1 = at(i + 1), x2 = at(i + 2);
+    const float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.0f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+    return ((c3 * f + c2) * f + c1) * f + x0;
+}
+
+// ---- モデルを作る ----
+HarmonicModelPtr buildHarmonicModel(const Analysis& a, const juce::AudioBuffer<float>* audio, const std::function<bool()>& shouldStop)
+{
+    const auto stop = [&] { return shouldStop && shouldStop(); };
+    auto m = std::make_shared<HarmonicModel>();
+    const double fs = a.sampleRate;
+    m->sampleRate = fs;
+    m->hop = a.framePeriodSec * fs;
+    m->numSamples = a.numSamples;
+    const int frames = a.frameCount();
+    const float* mono = a.mono.data();
+    const int n = (int) a.mono.size();
+    m->f0.assign((size_t) frames, 0.0f);
+    m->first.assign((size_t) frames + 1, 0);
+    m->phase.assign((size_t) frames, 0.0);
+    std::vector<double> fundamental((size_t) frames, 0.0);   // 刻みの中心で測った基本波の位相
+    std::map<int, std::unique_ptr<juce::dsp::FFT>> ffts;
+    std::map<int, double> signs;
+    std::vector<float> data;
+
+    for (int f = 0; f < frames; ++f)
+    {
+        if ((f & 63) == 0 && stop())
+            return nullptr;
+        m->first[(size_t) f] = (int) m->amp.size();
+        const float hz = a.f0[(size_t) f];
+        if (hz < 40.0f)
+            continue;
+        const double period = fs / hz;
+        const int count = juce::jmin(HarmonicModel::maxHarmonics, (int) std::floor(0.5 * period - 1e-9));
+        if (count < 1)
+            continue;
+        // windowPeriods 周期を、1 周期が M（2 のべき乗）点になるよう読み直す。倍音 k は windowPeriods × k 番目の点
+        const int order = nextPow2Order(juce::jmax(64, (int) std::ceil(period))) + windowOrder;
+        auto& fft = ffts[order];
+        if (fft == nullptr)
+        {
+            fft = std::make_unique<juce::dsp::FFT>(order);
+            signs[order] = forwardSign(*fft);
+        }
+        const int size = 1 << order;
+        data.assign((size_t) size * 2, 0.0f);
+        const double centre = f * m->hop, start = centre - 0.5 * windowPeriods * period, step = windowPeriods * period / size;
+        for (int j = 0; j < size; ++j)
+        {
+            const float w = 0.5f - 0.5f * (float) std::cos(twoPi * j / size);
+            data[(size_t) j] = w * hermite(mono, n, start + j * step);
+        }
+        fft->performRealOnlyForwardTransform(data.data());
+        const double sign = signs[order];
+        m->f0[(size_t) f] = hz;
+        double phi1 = 0.0;
+        for (int k = 1; k <= count; ++k)
+        {
+            const float re = data[(size_t) (2 * windowPeriods * k)], im = data[(size_t) (2 * windowPeriods * k + 1)];
+            const float amp = 4.0f * std::sqrt(re * re + im * im) / (float) size;   // ハン窓の和は size / 2
+            // 窓の頭は中心のちょうど整数周期前なので、倍音の位相は中心と同じ
+            const double phi = sign * std::atan2((double) im, (double) re);
+            if (k == 1)
+                phi1 = phi;
+            m->amp.push_back(amp);
+            m->rel.push_back((float) wrapPi(phi - k * phi1));
+        }
+        fundamental[(size_t) f] = phi1;
+    }
+    m->first[(size_t) frames] = (int) m->amp.size();
+
+    // 基本波の位相をつなぐ：前の刻みから F0 で進めた値に一番近い、測った値
+    double lastHz = 150.0;
+    for (int f = 0; f < frames; ++f)
+    {
+        const float hz = m->f0[(size_t) f];
+        if (f == 0)
+        {
+            m->phase[0] = hz > 0.0f ? fundamental[0] : 0.0;
+            if (hz > 0.0f)
+                lastHz = hz;
+            continue;
+        }
+        const float prevHz = m->f0[(size_t) f - 1];
+        const double meanHz = hz > 0.0f && prevHz > 0.0f ? 0.5 * (hz + prevHz) : (hz > 0.0f ? hz : (prevHz > 0.0f ? prevHz : lastHz));
+        const double predicted = m->phase[(size_t) f - 1] + twoPi * meanHz * m->hop / fs;
+        m->phase[(size_t) f] = hz > 0.0f ? predicted + wrapPi(fundamental[(size_t) f] - predicted) : predicted;
+        if (hz > 0.0f)
+            lastHz = hz;
+    }
+    if (stop())
+        return nullptr;
+
+    // 残り：元の音 − 倍音（ボイスと同じ式で倍音を作る）
+    const int channels = audio != nullptr ? juce::jmax(1, audio->getNumChannels()) : 1;
+    const int length = audio != nullptr ? audio->getNumSamples() : n;
+    m->residual.setSize(channels, length);
+    for (int c = 0; c < channels; ++c)
+    {
+        if (audio != nullptr)
+            m->residual.copyFrom(c, 0, *audio, juce::jmin(c, audio->getNumChannels() - 1), 0, length);
+        else
+            m->residual.copyFrom(c, 0, mono, length);
+    }
+    HarmonicTableBuilder builder;
+    HarmonicTableBuilder::Params params;
+    params.nyquistHz = 0.5 * fs;
+    std::vector<float> tableA((size_t) HarmonicTableBuilder::tableSize), tableB((size_t) HarmonicTableBuilder::tableSize);
+    bool voicedA = false, voicedB = false;
+    int built = -10;
+    for (int i = 0; i < length; ++i)
+    {
+        double alpha = 0.0;
+        const int f = m->frameFor(i, alpha);
+        if (f != built)
+        {
+            if ((f & 63) == 0 && stop())
+                return nullptr;
+            if (f == built + 1)
+            {
+                std::swap(tableA, tableB);
+                voicedA = voicedB;
+            }
+            else
+                voicedA = builder.build(*m, f, params, tableA.data());
+            voicedB = builder.build(*m, f + 1, params, tableB.data());
+            built = f;
+        }
+        if (! voicedA && ! voicedB)
+            continue;
+        const double psi = m->phaseAt(i);
+        const float h = (1.0f - (float) alpha) * HarmonicTableBuilder::read(tableA.data(), psi)
+                        + (float) alpha * HarmonicTableBuilder::read(tableB.data(), psi);
+        for (int c = 0; c < channels; ++c)
+            m->residual.setSample(c, i, m->residual.getSample(c, i) - h);
+    }
+    return m;
+}
+} // namespace madizer

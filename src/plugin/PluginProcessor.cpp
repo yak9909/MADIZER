@@ -22,7 +22,8 @@ MadizerAudioProcessor::MadizerAudioProcessor()
                                  q(params::playback), q(params::speed), q(params::formantKeep), q(params::formantShift),
                                  q(params::wave), q(params::frame), q(params::scan), p(params::layerOnId(l)), q(params::blend), q(params::stretch),
                                  q(params::grain), q(params::grainSize), q(params::grainDensity), q(params::grainSpray),
-                                 q(params::grainPitch), q(params::grainPan), q(params::grainSync) };
+                                 q(params::grainPitch), q(params::grainPan), q(params::grainSync), q(params::resynthHarmonics),
+                                 q(params::resynthNoise) };
     }
     for (int i = 0; i < 8; ++i)
         rawMacros[(size_t) i] = state.getRawParameterValue(params::macroId(i));
@@ -78,7 +79,8 @@ void MadizerAudioProcessor::applyParameters()
         engine.setPlayback({ (madizer::PlaybackMethod) juce::jlimit(0, 3, juce::roundToInt(r.playback->load())),
                              r.speed->load() / 100.0f, r.formantKeep->load() / 100.0f, r.formantShift->load(),
                              juce::roundToInt(r.wave->load()), r.frame->load() / 100.0f, r.scan->load() / 100.0f,
-                             r.stretch->load() >= 0.5f, grain }, l);
+                             r.stretch->load() >= 0.5f, grain, juce::roundToInt(r.resynthHarmonics->load()),
+                             r.resynthNoise->load() / 100.0f }, l);
         engine.setLayerEnabled(l, r.on->load() >= 0.5f);
     }
     engine.setMasterGainDb(raw.master->load());

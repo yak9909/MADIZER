@@ -29,9 +29,11 @@ struct UnisonSettings
 };
 // ユニゾンの 1 ボイスの大きさ（倍率）。count はボイス数、center は中央の組か（奇数なら真ん中の 1 つ、偶数なら一番内側の 2 つ）
 float unisonGain(int count, bool center, float blend);
-// ユニゾンの 1 ボイスの左右（-1〜1。中央は 0）。position は -1〜1 の位置。脇の組ごとに、上にずらした方の左右を入れ替える
+// ユニゾンの 1 ボイスの左右（-1〜1。中央は 0）。position は -1〜1 の位置。低い方から右・左・右…、上半分は下半分の鏡（Serum 2）
 float unisonSide(int count, float position);
 bool unisonIsCenter(int count, float position);
+// ユニゾンの一番外のボイスのずれ（半音）。DET は 0〜1（Serum 2 の Linear：2 × DET^2.5）
+float unisonOuterSemitones(float detune);
 
 // 等パワーの PAN（中央で左右とも 1 倍）と音量から、左右の倍率を決める
 std::pair<float, float> layerGains(const LayerMix& mix);

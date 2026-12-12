@@ -25,11 +25,11 @@ Stretcher& Stretcher::operator=(Stretcher&&) noexcept = default;
 
 void Stretcher::prepare(double hostRate)
 {
-    // ブロック 100 ms、間隔 40 ms（presetCheaper と同じ）。80/20・120/30 と比べて定常も鳴らし始めも一番軽かった
-    // （measure playback methods、2026-12-12：8 音で実時間の 24%、80/20 は 31%、120/30 は 33%）。
+    // ブロック 120 ms、間隔 30 ms（presetDefault と同じ。重なり 4 倍）。2026-12-12 夜の指摘「TIME STRETCH の質がゴミ」で、
+    // 軽さで選んだ 100/40（presetCheaper、重なり 2.5 倍）をやめた。Spinal も同じ Signalsmith Stretch を使っている（research/plugin-analysis.md §1-1）。
     // splitComputation で計算を均す（サンプラーのボイスで一度に計算すると CPU が跳ねる：research/time-stretch-oss の HISE の実測）
-    impl->mono.configure(1, (int) (hostRate * 0.1), (int) (hostRate * 0.04), true);
-    impl->stereo.configure(2, (int) (hostRate * 0.1), (int) (hostRate * 0.04), true);
+    impl->mono.configure(1, (int) (hostRate * 0.12), (int) (hostRate * 0.03), true);
+    impl->stereo.configure(2, (int) (hostRate * 0.12), (int) (hostRate * 0.03), true);
     for (auto& v : impl->in)
         v.assign((size_t) maxInput, 0.0f);
     for (auto& v : impl->out)
@@ -66,6 +66,7 @@ void Stretcher::process(int inputCount, int outputCount)
 }
 
 int Stretcher::outputLatency() const { return impl->active().outputLatency(); }
+int Stretcher::inputLatency() const { return impl->active().inputLatency(); }
 
 void Stretcher::setTranspose(double factor) { impl->active().setTransposeFactor((float) factor); }
 

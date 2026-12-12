@@ -45,6 +45,8 @@ struct PlaybackSettings
     float scan = 0.0f;   // 再合成で読み始める位置（リージョンの長さに対する 0〜1）
     bool stretch = false;   // リサンプル再生でタイムストレッチ（高さと長さを別に。SPEED・フォルマントが効く。2026-12-12）
     GrainSettings grain;    // リサンプル再生のグラニュラー（オンなら STRETCH より先。2026-12-12）
+    int harmonics = HarmonicModel::maxHarmonics;   // 再合成で鳴らす倍音の数（2026-12-12 夜。Spinal の SPECT の HARMONICS）
+    float noise = 1.0f;  // 再合成の倍音でない残り（息・子音）の大きさ 0〜1（Spinal の SPECT の「倍音でないもの」）
 };
 // リサンプル再生のボイス 1 つ（05）。リージョンの開始位置から鳴らし、ループがあればくり返し、範囲の終わりで止まる。
 // ノートを離したときの動きは 04 §3.4.2 の表（Gate / Trigger とループの抜け方。D-028）、
@@ -58,7 +60,7 @@ public:
     SamplerVoice()
     {
         psola.prepare();
-        resynth.prepare();
+        resynth.prepare(44100.0);
     }
     void setSampleRate(double hostSampleRate);
     // 鳴らし方（ブロックの頭で毎回）。解析がない・素材と合わないときは、PSOLA でもリサンプル再生で鳴らす
@@ -206,6 +208,7 @@ private:
     PlaybackSettings playback;
     Psola psola;
     Resynth resynth;
+    bool resynthStarted = false;   // 再合成の位相と残りの粒は、最初の描画で今の位置から始める（ユニゾンの moveStart のあと）
     // PSOLA・再合成：解析があり、素材と合うときだけ（なければリサンプル再生）
     bool usesAnalysis() const
     {

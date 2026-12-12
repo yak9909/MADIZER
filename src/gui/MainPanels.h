@@ -75,6 +75,7 @@ private:
     Segmented pageTabs { { "SOUND", "GRAIN" } };   // 見出しの素材の名前（VOICE など）と紛らわしくない名前
     juce::TextButton grainButton { "GRAIN" }, grainSyncButton { "SYNC" };
     std::unique_ptr<Knob> grainSize, grainDensity, grainSpray, grainPitch, grainPan;
+    std::unique_ptr<Knob> harmonics, noise;   // 再合成の倍音の数と残りの大きさ（2026-12-12 夜）
     juce::Label grainNote;   // Resample 以外のときの説明
 
     struct Heading

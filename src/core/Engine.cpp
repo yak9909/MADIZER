@@ -20,28 +20,43 @@ bool unisonIsCenter(int count, float position)
     return std::abs(std::abs(position) - inner) < 1e-4f;
 }
 
+// BLEND（0〜1）：Serum 2 を測った形（research/plugin-analysis.md §4。UNI 7・DET 最大・WIDTH 0 で各ボイスの大きさを測った）。
+// 中央（奇数なら 1 つ、偶数なら真ん中の 2 つ）は 1 − 0.555·B²、脇は 0.585 × (0.076 + 0.924·sin²(πB/2))（脇は BLEND 0 でもわずかに鳴る。
+// 脇 ÷ 中央は BLEND 0 で 0.044、50% で 0.37、75% で 0.74、100% で 1.31。測った値は 0.044・0.371・0.766・1.31）。
+// 全体の大きさは 2 乗和の平方根でそろえる（UNI 1 と同じ大きさ）
 float unisonGain(int count, bool center, float blend)
 {
     if (count <= 1)
         return 1.0f;
     if (count == 2)
         return 1.0f / std::sqrt(2.0f);
-    const float c = 1.0f + (0.4f - 1.0f) * blend;
-    const float rest = 1.0f - blend;
-    const float d = 0.6f * (1.0f - rest * rest);
+    const float b = juce::jlimit(0.0f, 1.0f, blend);
+    const float c = 1.0f - 0.555f * b * b;
+    const float s = std::sin(juce::MathConstants<float>::halfPi * b);
+    const float d = 0.585f * (0.076f + 0.924f * s * s);
     const int centers = count % 2 == 1 ? 1 : 2;
     const float squares = (float) centers * c * c + (float) (count - centers) * d * d;
     return (center ? c : d) / std::sqrt(juce::jmax(1e-6f, squares));
 }
 
+// WIDTH の左右：Serum 2 を測った順。低い方から 右・左・右…、上半分は下半分の鏡（高さが ±同じボイスは反対の側）。
+// 奇数の真ん中は中央。偶数では真ん中の 2 つも左右に分かれる
 float unisonSide(int count, float position)
 {
-    if (count <= 1 || std::abs(position) < 1e-4f)
+    if (count <= 1)
         return 0.0f;
-    // 組の番号（内側から 0, 1, 2…）。組ごとに、上にずらしたボイスを左・右と交互に置く（Vital の sharp / flat の交互）
-    const int pair = (int) std::lround(std::abs(position) * (float) (count - 1) * 0.5f - (count % 2 == 0 ? 0.5f : 0.0f));
-    const float sign = position > 0.0f ? 1.0f : -1.0f;
-    return (pair % 2 == 0 ? sign : -sign);
+    const int k = (int) std::lround((position + 1.0f) * 0.5f * (float) (count - 1));   // 低い方から 0, 1, …
+    if (count % 2 == 1 && k == (count - 1) / 2)
+        return 0.0f;
+    const auto lower = [](int i) { return i % 2 == 0 ? 1.0f : -1.0f; };   // 右 +1、左 −1
+    return k <= (count - 1) / 2 ? lower(k) : -lower(count - 1 - k);
+}
+
+// デチューン（DET 0〜1）：一番外のボイスのずれ（半音）。Serum 2 の Linear を測った形：RANGE 2 半音 × 位置^2.5
+// （位置 0.5 で 35.4 セント、0.25 で 6.25 セント、1 で 200 セント）。内側はセントで等間隔
+float unisonOuterSemitones(float detune)
+{
+    return 2.0f * std::pow(juce::jlimit(0.0f, 1.0f, detune), 2.5f);
 }
 
 void Engine::prepare(double hostSampleRate, int)
@@ -335,7 +350,7 @@ std::array<float, modTargetCount> Engine::modulateVoice(SamplerVoice& v)
     p.coarseSemitones = modulatedValue(ModTarget::crs, l.pitch.coarseSemitones, knob(ModTarget::crs));
     const float detune = modulatedValue(ModTarget::detune, l.unison.detune * 100.0f, knob(ModTarget::detune)) / 100.0f;
     v.setRatio(playbackRatio(computeSemitoneOffset(p, v.pitchNote(), pitchBend) + v.region().tuneSemitones
-                                 + state.unisonPosition * detune * 1.0f,   // 一番外が ±1 半音（RANGE 2 半音）
+                                 + state.unisonPosition * unisonOuterSemitones(detune),   // Serum 2 の Linear（RANGE 2 半音）
                              v.materialSampleRate(), hostRate));
     // 音量・PAN（スライスの VOL・PAN は全体のつまみに足す。04 §3.1）、ユニゾンの SPREAD：位置 × 左右いっぱい
     const float spread = modulatedValue(ModTarget::spread, l.unison.spread * 100.0f, knob(ModTarget::spread)) / 100.0f;

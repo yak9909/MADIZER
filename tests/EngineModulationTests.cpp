@@ -53,8 +53,8 @@ LfoSpec constantLfo(float value)
     return l;
 }
 
-// CRS の範囲は -48〜48（96 半音）なので、12 半音は 0.125
-constexpr float octaveUp = 12.0f / 96.0f;
+// CRS の範囲は -64〜64（128 半音。D-099）なので、12 半音は 12 / 128
+constexpr float octaveUp = 12.0f / 128.0f;   // CRS の範囲は ±64（D-099）
 } // namespace
 
 TEST_CASE("a macro on CRS raises the pitch by the amount of the range", "[core][modulation]")
@@ -198,15 +198,18 @@ TEST_CASE("a modulated LFO rate makes the phase run faster", "[core][modulation]
 
 TEST_CASE("unison DET without links detunes the outer voices by the knob", "[core][modulation]")
 {
-    // 2 つのボイスを左右の端へ（WIDTH 100%）。下にずらしたボイスは左：DET 100% で一番外が 1 半音下（RANGE 2 半音。2026-12-12）
+    // 2 つのボイスを左右の端へ（WIDTH 100%）。Serum 2 と同じく、低いボイスは右・高いボイスは左。
+    // DET 100% で一番外が 2 半音（RANGE 2 半音 × 1^2.5。2026-12-12 夜に Serum 2 を測った形）
     Engine e;
     prepare(e);
     e.setUnison({ 2, 1.0f, 1.0f, 0.0f });
     auto out = render(e, 24000, noteOnAt0());
-    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(440.0 * std::pow(2.0, -1.0 / 12.0)).margin(1.0));
+    REQUIRE(test::estimateFrequency(out, sr, 2000) == Approx(440.0 * std::pow(2.0, 2.0 / 12.0)).margin(1.5));
+    // DET 50%（初期値）で一番外は 2 × 0.5^2.5 = 0.354 半音
+    REQUIRE(unisonOuterSemitones(0.5f) == Approx(0.35355f).margin(1e-4f));
 }
 
-TEST_CASE("unison gains follow Vital: power sums to one, BLEND moves level between centre and sides", "[core][modulation]")
+TEST_CASE("unison gains follow Serum 2: power sums to one, BLEND moves level between centre and sides", "[core][modulation]")
 {
     for (int n : { 1, 2, 3, 4, 7, 16 })
         for (float blend : { 0.0f, 0.5f, 0.75f, 1.0f })
@@ -221,13 +224,19 @@ TEST_CASE("unison gains follow Vital: power sums to one, BLEND moves level betwe
             INFO("n " << n << " blend " << blend);
             REQUIRE(power == Approx(1.0f).margin(1e-4f));
         }
-    // Vital と同じ：BLEND 0 は中央だけ（脇は 0）、BLEND 1 は中央 0.4・脇 0.6（脇が大きい）
-    REQUIRE(unisonGain(7, false, 0.0f) == Approx(0.0f));
-    REQUIRE(unisonGain(7, false, 1.0f) / unisonGain(7, true, 1.0f) == Approx(1.5f));
-    // 左右：中央は 0、脇の組ごとに上にずらした方の左右が入れ替わる
-    REQUIRE(unisonSide(5, 0.0f) == 0.0f);
-    REQUIRE(unisonSide(5, 0.5f) == -unisonSide(5, -0.5f));
-    REQUIRE(unisonSide(5, 0.5f) == -unisonSide(5, 1.0f));
+    // Serum 2 を測った値（UNI 7、research/plugin-analysis.md §4）：脇 ÷ 中央が BLEND 0 で 0.044、50% で 0.371、75% で 0.766、100% で 1.31
+    const auto ratio = [](float b) { return unisonGain(7, false, b) / unisonGain(7, true, b); };
+    REQUIRE(ratio(0.0f) == Approx(0.044f).margin(0.005f));
+    REQUIRE(ratio(0.5f) == Approx(0.371f).margin(0.02f));
+    REQUIRE(ratio(0.75f) == Approx(0.766f).margin(0.04f));
+    REQUIRE(ratio(1.0f) == Approx(1.31f).margin(0.03f));
+    // 左右：Serum 2 と同じ順。低い方から 右(+1)・左・右、真ん中は 0、上半分は鏡。偶数は真ん中の 2 つも分かれる
+    const float seven[] = { 1.0f, -1.0f, 1.0f, 0.0f, -1.0f, 1.0f, -1.0f };
+    for (int k = 0; k < 7; ++k)
+        REQUIRE(unisonSide(7, 2.0f * (float) k / 6.0f - 1.0f) == seven[k]);
+    const float four[] = { 1.0f, -1.0f, 1.0f, -1.0f };
+    for (int k = 0; k < 4; ++k)
+        REQUIRE(unisonSide(4, 2.0f * (float) k / 3.0f - 1.0f) == four[k]);
 }
 
 TEST_CASE("unison RAND moves the start of each voice", "[core][modulation]")

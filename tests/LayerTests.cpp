@@ -86,8 +86,8 @@ TEST_CASE("a link to layer2.crs moves only layer 2", "[core][layers][modulation]
     e.setLayerEnabled(0, false);
     e.setLayerEnabled(1, true);
     auto map = std::make_shared<ModMap>();
-    map->links.push_back({ ModSource::macro1, layerTarget(1, ModTarget::crs), 12.0f / 96.0f, false });
-    map->links.push_back({ ModSource::macro1, ModTarget::crs, -12.0f / 96.0f, false });   // レイヤー 1 は鳴っていない
+    map->links.push_back({ ModSource::macro1, layerTarget(1, ModTarget::crs), 12.0f / 128.0f, false });
+    map->links.push_back({ ModSource::macro1, ModTarget::crs, -12.0f / 128.0f, false });   // レイヤー 1 は鳴っていない
     e.setModMap(map);
     e.setMacros({ 1.0f });
     auto out = render(e, 12000, noteOn60());

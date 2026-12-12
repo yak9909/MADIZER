@@ -239,7 +239,7 @@ TEST_CASE("parameter layout matches the plan", "[processor]")
         REQUIRE(p.getState().getParameter(id) != nullptr);
     // 段階 1 の 17 ＋ ユニゾンの 4（M3）＋ 再生方式・フォルマント・波形テーブル・再合成の 7（M4）＋ MACRO の 8（M5）
     // ＋ レイヤー 2〜4 の 17 × 3 とオンオフの 4（M6）
-    REQUIRE(p.getParameters().size() == 36 + 17 * 3 + 4 + 4 + 4 + 7 * 4);   // ＋ BLEND・STRETCH、グラニュラーの 7 つをレイヤーごとに（2026-12-12）
+    REQUIRE(p.getParameters().size() == 36 + 17 * 3 + 4 + 4 + 4 + 7 * 4 + 2 * 4);   // ＋ BLEND・STRETCH、グラニュラーの 7 つ、再合成の 2 つをレイヤーごとに（2026-12-12）
     REQUIRE(paramValue(p, params::layerOnId(0).toRawUTF8()) == 1.0f);
     REQUIRE(paramValue(p, params::layerOnId(1).toRawUTF8()) == 0.0f);
     REQUIRE(paramValue(p, params::layerId(params::speed, 3).toRawUTF8()) == 100.0f);

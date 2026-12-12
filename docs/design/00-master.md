@@ -139,6 +139,7 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 - [../research/samplers.md](../research/samplers.md)：既存のサンプラー・シンセの構成の調査（§7 にフォルマント処理の比較）
 - [../research/frameworks.md](../research/frameworks.md)：プラグイン形式・フレームワーク・ライブラリの調査（D-050〜D-053 の根拠）
 - [../research/gui-layouts.md](../research/gui-layouts.md)：既存の VST 9 製品の画面の分け方と、Serum 2 の ENV の表示の調査（Q-1003 の判断材料）
+- [../research/plugin-analysis.md](../research/plugin-analysis.md)：Harmor・Serum 2・Spinal の解析（文字列・マニュアル・鳴らした音の測定。D-096〜D-099 の根拠）
 - [../research/loop-finding.md](../research/loop-finding.md)：ループ位置を自動で探す既存のやり方と、範囲を設定し直さずに済む探し方の案（Q-204、Q-421 の判断材料）
 - [../prototype.md](../prototype.md)：最初の構想メモ。各項目がどの部品になったかは §10 の表にある
 - [gui-references/](gui-references/)：GUI の参考画像（AI で生成したもの。配色の値は reference-4 から取った。10 §3.4）
@@ -241,9 +242,13 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 | D-090 | モジュレーション（M5。2026-12-11 の私の判断）：MATRIX のつなぎと LFO 1〜6 は画面が送り、プロセッサが保存する（リージョンの並びと同じ）。MACRO 1〜8 は DAW から動かせるパラメータにする。エンジンは 32 サンプルごとにボイスごとのソースの値を求め、つなぐ先のパラメータの 0〜1 の割合に足す（画面の輪と同じ空間）。片側はソースの 0〜1、両側は -1〜1 に量を掛ける。LFO は DELAY の間 0、FADE IN で深さを上げる。ENV 2〜4 はスライスのセットとは別に 1 つずつ持つ。グローバルのつなぐ先は最後に鳴らし始めたボイスの値（D-047）。細かいことは 09 §3.6.1 | 09 |
 | D-091 | レイヤー（M6。2026-12-12 の私の判断）：素材はレイヤーごとに 1 つ読む（同じファイルを複数のレイヤーで読んでよい。共有は後で足せる）。レイヤー 1 のパラメータ ID は変えず、2〜4 は `_2`〜`_4` を付ける。オンオフは `layeron1`〜`4`（初期はレイヤー 1 だけオン）。ENV 1 のセット A・B、ENV 2〜4、LFO、MACRO、ベンド、MASTER、同時発音数、鳴らし方のモードは全レイヤーで共通。順番のステップは（レイヤー, スライス）の組を書く。解析は 1 つの裏の仕組みでレイヤーごとに順番に行う。画面はレイヤーを選ぶと、LAYER のつまみ・SAMPLE・SLICE・PRE をそのレイヤーのものに替え、MODE のステップ列は替えない。設計書 `superpowers/specs/2026-12-12-m6-layers-design.md` | 04, 05, 10 |
 | D-092 | 見本の値をやめる（M7。2026-12-12、ユーザーの要望「MAIN が完成したら、テストで設定されているスライスや LAYER をやめて」）：画面は素材なし・分けない・レイヤー 1 つ（ほかはオフ・(empty)）・ステップ列なし・ENV のセット B は A と同じ初期値で始まる。素材がないときは波形を平らに描き、分け直しても全体で 1 つ、ループ候補もない。PRE のスライスの見本の処理も置かない（PRE の SOURCE と FX の見本のチェーンは音に効かないので残した）。見本の中身はスクリーンショットと既存の画面のテストだけで出す（`gui::demo::enabled`） | 10 |
-| D-093 | タイムストレッチ（2026-12-12 の私の判断。ユーザーの指摘「Resample に TIME STRETCH がない」「フォルマントが機能しない」）：Signalsmith Stretch（MIT）を使い、Resample に STRETCH（レイヤーごとのオン・オフ）を置く。オンなら高さはキー、長さは SPEED と伸び縮みの印、フォルマントは KEEP・SHIFT。設定はブロック 100 ms・間隔 40 ms。STRETCH で同時に鳴らせるボイスは 16（エンジンの置き場の数。超えたら一番古い STRETCH のボイスを奪う）。鳴らし始めの計算は再生中は裏のスレッドで行い（遅れはブロック 512 で 11.6 ms、128 で 6 ms 以内）、書き出しのときはその場で計算する。モノラルの素材は 1 チャンネルで計算する。Rubber Band（GPL）・Bungee（MPL）は候補として残す。詳しくは 05 §3.5 | 05, 09 |
+| D-093 | （設定は D-097 で置き換え）タイムストレッチ（2026-12-12 の私の判断。ユーザーの指摘「Resample に TIME STRETCH がない」「フォルマントが機能しない」）：Signalsmith Stretch（MIT）を使い、Resample に STRETCH（レイヤーごとのオン・オフ）を置く。オンなら高さはキー、長さは SPEED と伸び縮みの印、フォルマントは KEEP・SHIFT。設定はブロック 100 ms・間隔 40 ms。STRETCH で同時に鳴らせるボイスは 16（エンジンの置き場の数。超えたら一番古い STRETCH のボイスを奪う）。鳴らし始めの計算は再生中は裏のスレッドで行い（遅れはブロック 512 で 11.6 ms、128 で 6 ms 以内）、書き出しのときはその場で計算する。モノラルの素材は 1 チャンネルで計算する。Rubber Band（GPL）・Bungee（MPL）は候補として残す。詳しくは 05 §3.5 | 05, 09 |
 | D-094 | PSOLA は Praat の TD-PSOLA の形にする（2026-12-12 の私の判断。ユーザーの指摘「ピッチを変えるとガラガラ」）：左右非対称のハン窓、幅は前後の粒との間隔で、元の周期の位置の間隔を超えない。無声は 8〜12 ms の乱数の間隔。高さで音量が変わらないよう有声の粒を √(高さの倍率) で割る（Praat はしない）。周期の位置は声の高さに合わせた低域の山を小数のサンプル位置まで求める。詳しくは 05 §3.5 | 02, 05 |
 | D-095 | グラニュラー（2026-12-12 の私の判断。ユーザーの指摘「グラニュラーが実装されていない」）：PLAYBACK が Resample のとき LAYER の GRAIN をオンにすると、SPEED で進む再生位置から SIZE の粒を DENSITY で作り、キーの高さで読む（SPRAY・PITCH・PAN は粒ごとのばらつき、SYNC で一定の間隔）。GRAIN がオンなら STRETCH は効かない。ノート 1 つで 32 粒、全体で 256 粒まで（全体の上限はボイスに等しく分ける）。PSOLA・Resynth の GRAIN は後回し。画面は LAYER の見出しの右の SOUND / GRAIN で切り替える。設計書 `superpowers/specs/2026-12-12-granular-design.md` | 05, 09, 10 |
+| D-096 | prototype.md の Spinal は rojico works の Spinal（1.2.0、JUCE 8 のプラグイン）と判明した（Q-008 を閉じる。2026-12-12 夜、ユーザーがバイナリを置いた）。Spinal・Serum 2・Harmor から学ぶときは、文字列・マニュアル・鳴らした音の測定だけを使い、逆アセンブルしたコードは見ない・写さない（MADIZER は AGPLv3 で公開するため）。バイナリは git に入れない。調査は `research/plugin-analysis.md` | research |
+| D-097 | タイムストレッチの設定をブロック 120 ms・間隔 30 ms（Signalsmith の presetDefault）に戻す（D-093 の 100/40 を置き換え）。フォルマントが高さと一緒に動くだけなら包絡の補正を回さない。KEEP の割合だけ √(高さの倍率) を掛ける。理由：2026-12-12 夜の指摘「TIME STRETCH の質がゴミ」。Spinal も同じ Signalsmith Stretch を使っており、差は使い方（research/plugin-analysis.md §1-1）。Rubber Band R3（GPL-2.0 以降）は 1 ボイスで実時間の 30〜60% と重く、鍵盤ごとのリアルタイムには使わない（聞き比べの WAV は報告に） | 05 |
+| D-098 | 再合成を「倍音（実測の大きさと位相）＋倍音でない残り（元の音 − 倍音）」に作り直す。SPEED 100%・高さそのまま・HARM 全部・NOISE 100% で元の音（Resample と同じ）に戻る。つまみに HARM（倍音の数）と NOISE（残りの大きさ）を足し、SCAN は画面から外す。理由：2026-12-12 夜の指摘「Resynth の質がゴミ。SPEED 100% なのに Resample と音が違う」。Harmor の再合成（位相を元の音に合わせる）と Spinal の SPECT（倍音・倍音でないもの・HARMONICS）に学んだ。詳しくは 05 §3.5 | 02, 05 |
+| D-099 | ユニゾンと CRS を Serum 2 を鳴らして測った形にする：ボイスは一番外のずれの間にセントで等間隔、一番外 = 2 半音 × DET^2.5、BLEND は測った曲線、WIDTH は低い方から右・左…（上半分は鏡）。初期値は DET 50%・WIDTH 100%。CRS は ±64 半音の刻みなし（パラメータが 1 半音に丸めていたのも直した）。PITCH の段（OCT・SEM・FIN・CRS）はつまみに戻す（UNI だけ数字の欄）。理由：2026-12-12 夜の指摘「PITCH をノブにして」「Serum2 から UNISON と CRS を学びなさい」。research/plugin-analysis.md §4 | 05, 10 |
 | D-053 | フレームワークは JUCE 8（C++）を AGPLv3 で使う。CLAP は clap-juce-extensions で出す（JUCE が公式に CLAP に対応したら切り替えを検討する）。MADIZER も AGPLv3 で公開する | research/frameworks.md |
 
 ---
@@ -254,7 +259,7 @@ GUI は、値や文字列を入力している間だけキーボード入力を�
 
 | 番号 | 内容 | 推奨（あれば） | 詳細 |
 |---|---|---|---|
-| Q-008 | prototype.md の Spinal がどの製品のことか（保留）。Soloist は REAPER などで使われている zplane の élastique SOLOIST と判明（research §9）。2026-12-08 にも探したが見つからなかった（research/loop-finding.md §1） | ― | research |
+| （なし） | Q-008 は D-096 で閉じた | ― | ― |
 
 詳細設計書の中だけにかかわる未決事項（Q-1xx 〜 Q-9xx）は、各詳細設計書の §5 にある。
 

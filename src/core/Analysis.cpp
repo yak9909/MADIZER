@@ -310,14 +310,20 @@ AnalysisPtr analyse(const juce::AudioBuffer<float>& audio, double sampleRate, co
     a->onsets = detectOnsets(a->mono);
     if (stop())
         return nullptr;
+    a->harmonic = buildHarmonicModel(*a, &audio, shouldStop);
+    if (a->harmonic == nullptr)
+        return nullptr;
     return a;
 }
 
 AnalysisPtr refinePitch(const Analysis& quick, PitchMethod method, const AnalysisSettings& settings,
-                        const std::function<bool()>& shouldStop)
+                        const std::function<bool()>& shouldStop, const juce::AudioBuffer<float>* audio)
 {
     auto a = std::make_shared<Analysis>(quick);
     if (! pitchParts(*a, method, settings, shouldStop))
+        return nullptr;
+    a->harmonic = buildHarmonicModel(*a, audio, shouldStop);
+    if (a->harmonic == nullptr)
         return nullptr;
     return a;
 }

@@ -189,24 +189,28 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     oct = std::make_unique<Knob>("OCT", -4.0, 4.0, 0.0);
     sem = std::make_unique<Knob>("SEM", -12.0, 12.0, 0.0);
     fin = std::make_unique<Knob>("FIN", -100.0, 100.0, 0.0);
-    crs = std::make_unique<Knob>("CRS", -48.0, 48.0, 0.0, "", 2);   // 刻みのない連続の半音（Serum の CRS）
+    crs = std::make_unique<Knob>("CRS", -64.0, 64.0, 0.0, "", 2);   // 刻みのない連続の半音（Serum 2 の Coarse Pitch と同じ ±64）
     keep = std::make_unique<Knob>("KEEP", 0.0, 100.0, 100.0, " %");
     shift = std::make_unique<Knob>("SHIFT", -24.0, 24.0, 0.0, " st", 1);
     vol = std::make_unique<Knob>("VOL", -60.0, 6.0, 0.0, " dB", 1);
     pan = std::make_unique<Knob>("PAN", -100.0, 100.0, 0.0);
     unison = std::make_unique<Knob>("UNI", 1.0, 16.0, 1.0);
-    detune = std::make_unique<Knob>("DET", 0.0, 100.0, 20.0, " %");
-    spread = std::make_unique<Knob>("WIDTH", 0.0, 100.0, 50.0, " %");      // 脇のボイスを左右へ（Serum・Vital の Width）
+    detune = std::make_unique<Knob>("DET", 0.0, 100.0, 50.0, " %");   // 一番外のずれ = 2 半音 × DET^2.5（Serum 2 を測った形）
+    spread = std::make_unique<Knob>("WIDTH", 0.0, 100.0, 100.0, " %");      // 脇のボイスを左右へ（Serum・Vital の Width）
     randomStart = std::make_unique<Knob>("RAND", 0.0, 100.0, 0.0, " %");   // 開始位置のばらつき（Serum のオシレーターの RAND と同じ置き場）
     blend = std::make_unique<Knob>("BLEND", 0.0, 100.0, 75.0, " %");      // 中央と脇のボイスの割合（Serum・Vital の Blend）
-    // OCT・SEM・FIN・CRS と UNI は Serum と同じく数字の欄（2026-12-12 の指摘「CRS を Serum と完全に同じに」）
-    for (auto* k : { oct.get(), sem.get(), fin.get(), crs.get(), unison.get() })
-        k->setNumberBox(true);
+    // PITCH の段（OCT・SEM・FIN・CRS）はつまみ（2026-12-12 夜の指摘「PITCH をノブにして」）。UNI だけ数字の欄
+    unison->setNumberBox(true);
 
     // 再生方式ごとのつまみ（05 §3.6・§3.7）。リサンプル再生は速さがピッチで決まるので、つまみを持たない
     speed = std::make_unique<Knob>("SPEED", 0.0, 400.0, 100.0, " %");
     scan = std::make_unique<Knob>("SCAN", 0.0, 100.0, 0.0, " %");
     frame = std::make_unique<Knob>("FRAME", 0.0, 100.0, 0.0, " %");
+    // 再合成：倍音の数（少ないほど丸く澄んだ音、全部で録音どおり）と、倍音でない残り（息・子音。100% で録音どおり）。Spinal の SPECT と同じ考え方
+    harmonics = std::make_unique<Knob>("HARM", 1.0, 512.0, 512.0);
+    harmonics->getSlider().setTooltip("How many harmonics sound: fewer is rounder, 512 is the voice as recorded");
+    noise = std::make_unique<Knob>("NOISE", 0.0, 100.0, 100.0, " %");
+    noise->getSlider().setTooltip("What is not harmonic (breath, consonants): 0 % harmonics alone, 100 % as recorded");
     methodNote.setText("Loop is set\nper slice (SLICE)", juce::dontSendNotification);
     methodNote.setFont(uiFont(10.5f));
     methodNote.setColour(juce::Label::textColourId, palette::textDim());
@@ -254,8 +258,8 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
 
     for (juce::Component* c : { (juce::Component*) &playback, (juce::Component*) &formantStage, (juce::Component*) &methodNote })
         addAndMakeVisible(c);
-    for (auto* k : { speed.get(), scan.get(), frame.get(), oct.get(), sem.get(), fin.get(), crs.get(), keep.get(), shift.get(),
-                     vol.get(), pan.get(), unison.get(), detune.get(), spread.get(), randomStart.get(), blend.get() })
+    for (auto* k : { speed.get(), scan.get(), frame.get(), harmonics.get(), noise.get(), oct.get(), sem.get(), fin.get(), crs.get(),
+                     keep.get(), shift.get(), vol.get(), pan.get(), unison.get(), detune.get(), spread.get(), randomStart.get(), blend.get() })
         addAndMakeVisible(k);
     // フォルマントの前段・後段の切り替え（D-019）はまだ音に効かないので出さない（A/B の値の並びのために部品は残す）
     formantStage.setVisible(false);
@@ -275,7 +279,10 @@ void LayerPanel::showMethodKnobs()
     // フォルマントが効くのは PSOLA・再合成・タイムストレッチだけ（リサンプル再生は高さと一緒に動く。2026-12-12 の指摘「フォルマントが機能しない」）
     keep->setEnabled(method == 1 || method == 2 || stretching);
     shift->setEnabled(method == 1 || method == 2 || stretching);
-    scan->setVisible(method == 2);
+    // 再合成の読み始めは START で決める（SCAN はモジュレーションの先として残す）。代わりに倍音の数と残り
+    scan->setVisible(false);
+    harmonics->setVisible(method == 2);
+    noise->setVisible(method == 2);
     frame->setVisible(false);   // 波形テーブルの位置は START で決める（2026-12-12）。FRAME はモジュレーションの先（WT POS）だけ
     wave.setVisible(method == 3);
     methodNote.setVisible(false);
@@ -343,6 +350,8 @@ Knob& LayerPanel::knob(const juce::String& id)
     if (id == "grainspray") return *grainSpray;
     if (id == "grainpitch") return *grainPitch;
     if (id == "grainpan") return *grainPan;
+    if (id == "resharm") return *harmonics;
+    if (id == "resnoise") return *noise;
     jassert(id == "pan");
     return *pan;
 }
@@ -369,7 +378,7 @@ void LayerPanel::resized()
     area.removeFromTop(space);
     auto playRow = area.removeFromTop(knobH);
     int col = 0;
-    for (auto* k : { speed.get(), scan.get(), frame.get() })
+    for (auto* k : { speed.get(), scan.get(), frame.get(), harmonics.get(), noise.get() })
         if (k->isVisible())
             placeInColumns(playRow, { { k, col++ } });
     methodNote.setBounds(playRow.withWidth(2 * layerColumn).withTrimmedBottom(label));

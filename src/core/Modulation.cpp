@@ -90,7 +90,7 @@ juce::NormalisableRange<float> modTargetRange(ModTarget t)
     switch (t)
     {
         case ModTarget::fin:    return { -100.0f, 100.0f };
-        case ModTarget::crs:    return { -48.0f, 48.0f };
+        case ModTarget::crs:    return { -64.0f, 64.0f };
         case ModTarget::vol:    return { -60.0f, 6.0f };
         case ModTarget::pan:    return { -100.0f, 100.0f };
         case ModTarget::keep:   return { 0.0f, 100.0f };

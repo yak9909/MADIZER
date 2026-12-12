@@ -41,6 +41,8 @@ inline const juce::StringArray playbackNames { "Resample", "PSOLA", "Resynth", "
 inline constexpr const char* wave = "wave";     // 波形テーブルの元：素材・内蔵波形（D-014）
 inline constexpr const char* frame = "frame";   // 波形テーブルの位置（%）
 inline constexpr const char* scan = "scan";     // 再合成で読み始める位置（%）
+inline constexpr const char* resynthHarmonics = "resharm";   // 再合成で鳴らす倍音の数（1〜512。2026-12-12 夜）
+inline constexpr const char* resynthNoise = "resnoise";       // 再合成の倍音でない残りの大きさ（%）
 inline const juce::StringArray waveNames { "Sample", "Sine", "Saw", "Square", "Triangle", "Pulse" };
 // グラニュラー（リサンプル再生。2026-12-12、設計書 2026-12-12-granular-design.md）
 inline constexpr const char* grain = "grain";                 // オン・オフ
@@ -59,10 +61,10 @@ inline constexpr int numLayers = 4;
 inline juce::String layerId(const char* base, int layer) { return layer == 0 ? juce::String(base) : juce::String(base) + "_" + juce::String(layer + 1); }
 inline juce::String layerOnId(int layer) { return "layeron" + juce::String(layer + 1); }   // オンオフ。レイヤー 1 だけ初期でオン
 // レイヤーごとに持つパラメータ（この順に ID を作る）
-inline const std::array<const char*, 26> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
+inline const std::array<const char*, 28> layerParams { oct, sem, fin, crs, vol, pan, unison, detune, spread, randomStart,
                                                         playback, speed, formantKeep, formantShift, wave, frame, scan, blend,
                                                         stretch, grain, grainSize, grainDensity, grainSpray, grainPitch, grainPan,
-                                                        grainSync };
+                                                        grainSync, resynthHarmonics, resynthNoise };
 
 inline constexpr std::array<int, 7> voiceChoices { 1, 2, 4, 8, 16, 32, 64 };
 inline constexpr int defaultVoiceChoice = 4;   // 16 V

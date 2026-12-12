@@ -87,7 +87,8 @@ void AnalysisWorker::run()
         {
             if (done && ! shouldStop())
                 done(material->id, material->version, quick, false);
-            if (auto fine = refinePitch(*quick, PitchMethod::harvest, settings, shouldStop); fine != nullptr && done && ! shouldStop())
+            if (auto fine = refinePitch(*quick, PitchMethod::harvest, settings, shouldStop, &material->audio);
+                fine != nullptr && done && ! shouldStop())
                 done(material->id, material->version, fine, true);
         }
         // 次の頼みがなければ、上の取り出しで busy を下ろして眠る

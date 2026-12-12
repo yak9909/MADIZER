@@ -1,46 +1,63 @@
 #pragma once
 
-#include "core/Analysis.h"
+#include "core/HarmonicModel.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
-#include <juce_dsp/juce_dsp.h>
 
 #include <array>
-#include <memory>
 #include <vector>
 
 namespace madizer
 {
-// 再合成（05 §3.6。M4）。読む位置の解析（F0 と CheapTrick の包絡）から倍音の大きさを決め、
-// 512 サンプル（約 12 ms）ごとに 1 周期ぶんの波形（2048 サンプル）を逆 FFT で作り、前の波形と混ぜながら読む
-// （倍音を 1 本ずつ回すと、低い声・ユニゾンで実時間に間に合わなかった。2026-12-11 のベンチ）。
-// 倍音 k の大きさは包絡の (k × 出す高さ ÷ formantFactor) の値（formantFactor 1 でフォルマントを保つ）。
-// 全体の大きさは解析の音量（RMS）にそろえる。倍音は 512 まで、ナイキスト周波数の下まで（D-083）。
-// 無声の所は元の音をそのまま読む
+// 再合成（05 §3.6。2026-12-12 夜に作り直し）。HarmonicModel の倍音と残りで鳴らす。
+// 倍音：読む位置の刻みとその次の刻みの 1 周期の表（倍音の大きさと位相 θ から逆 FFT で作る）を、刻みの中の割合で混ぜ、
+//       基本波の位相 ψ で読む。ψ は「素材の基本波の進み × 高さの倍率」で進む（SPEED で高さは変わらない）。
+// 残り：素材の残り（元の音 − 倍音）を、23 ms のハン窓の粒を 4 重に重ねて読む。粒は今の読む位置から、元の速さで読む
+//       （SPEED を変えても息・子音の高さは変わらない。SPEED 100% なら、重ねた結果は残りそのもの）。
+// 倍音と残りを足すので、SPEED 100%・高さそのまま・HARMONICS が全部・NOISE 100% なら、元の音（Resample と同じ）に戻る
 class Resynth
 {
 public:
-    void prepare();   // 確保（メッセージスレッドで 1 回）
+    void prepare(double hostRate);   // 確保（メッセージスレッド）
     void reset();
 
-    struct Source
+    struct Settings
     {
-        const juce::AudioBuffer<float>* audio = nullptr;
-        const Analysis* analysis = nullptr;
-        double hostRate = 44100.0;
+        double pitchScale = 1.0;      // 鳴らす高さ ÷ 元の高さ
+        double formant = 1.0;         // フォルマントを動かす倍率（HarmonicTableBuilder::Params と同じ）
+        double sourcePerHost = 1.0;   // 素材のサンプルレート ÷ ホストのサンプルレート
+        int harmonics = HarmonicModel::maxHarmonics;
+        float noise = 1.0f;           // 残りの大きさ（0〜1）
     };
-
-    float next(const Source& source, double sourcePosition, double pitchScale, double formantFactor);
+    // 鳴らし始め（位置を決めたあと）
+    void start(const HarmonicModel& m, double position, int direction);
+    // 1 サンプル。advance は次のサンプルまでに読む位置が進む量（素材のサンプル、向きを含む）
+    void next(const HarmonicModel& m, double position, double advance, const Settings& s, float& left, float& right);
 
 private:
-    void update(const Source& source, double sourcePosition, double pitchScale, double formantFactor);
+    void ensureTables(const HarmonicModel& m, int frame, const HarmonicTableBuilder::Params& p);
+    float readResidual(const HarmonicModel& m, int channel, double at) const;
 
-    static constexpr int maxHarmonics = 512, blockSize = 512, tableSize = 2048;
-    std::unique_ptr<juce::dsp::FFT> fft;
-    std::array<std::vector<float>, 2> tables;   // 前の周期と今の周期
-    std::vector<float> work;
-    int current = 0, counter = 0;
-    double phase = 0.0, frequency = 0.0;
-    bool voiced = false, previousVoiced = false;
+    HarmonicTableBuilder builder;
+    std::array<std::vector<float>, 2> tables;
+    std::array<bool, 2> voiced { false, false };
+    int frameA = -10;
+    HarmonicTableBuilder::Params builtWith;
+    int sinceBuild = 0;
+    double psi = 0.0;
+    double hostRate = 44100.0;
+
+    static constexpr int grainLength = 1024, grainHop = grainLength / 4, maxGrains = 5;
+    struct Grain
+    {
+        double from = 0.0;   // 読み始めの位置（素材のサンプル）
+        int age = -1;        // -1 なら使っていない
+        int direction = 1;
+    };
+    std::array<Grain, maxGrains> grains;
+    std::vector<float> window;
+    int untilGrain = 0;
+    float residualGain = 0.5f, gainCoef = 0.0005f;
+    juce::uint32 seed = 0x1234567;
 };
 } // namespace madizer

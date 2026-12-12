@@ -8,6 +8,7 @@ void SamplerVoice::setSampleRate(double hostSampleRate)
 {
     hostRate = hostSampleRate;
     adsr.setSampleRate(hostSampleRate);
+    resynth.prepare(hostSampleRate);
     gainLeft.reset(hostSampleRate, 0.02);
     gainRight.reset(hostSampleRate, 0.02);
 }
@@ -36,6 +37,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     released = releaseAtLoop = skipLoop = false;
     psola.reset();
     resynth.reset();
+    resynthStarted = false;
     stretchStarted = sourceEnded = stretchWaiting = false;
     for (auto& g : grains)
         g.active = false;
@@ -260,7 +262,12 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     // サンプルレートの違いの分（入力をホストのサンプルレートの音として扱う）も戻す
     const double formant = std::pow(2.0, (double) playback.formantShift / 12.0)
                            * std::pow(pitchScale, 1.0 - (double) playback.formantKeep) * sourcePerHost;
-    stretcher.setFormant(formant, true, spec.pitchHz > 0.0f ? (double) spec.pitchHz / material->sampleRate : 0.0);
+    // フォルマントが高さと一緒に動くだけ（KEEP 0%・SHIFT 0）なら、包絡の補正を回さない（補正は音を濁らせ、重い）
+    const bool moveWithPitch = playback.formantKeep <= 0.0f && std::abs(playback.formantShift) < 1e-3f;
+    if (moveWithPitch)
+        stretcher.setFormant(1.0, false, 0.0);
+    else
+        stretcher.setFormant(formant, true, spec.pitchHz > 0.0f ? (double) spec.pitchHz / material->sampleRate : 0.0);
     if (! stretchStarted)
     {
         stretchStarted = true;
@@ -272,6 +279,9 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
         }
     }
     const int outputChannels = out.getNumChannels();
+    // フォルマントを保って高くすると、包絡の下の倍音が減って小さく聞こえる。PSOLA・再合成と同じく √(高さの倍率) を KEEP の割合だけ掛ける（D-094）
+    const float keepGain = moveWithPitch ? 1.0f
+                                         : (float) std::pow(juce::jlimit(0.25, 4.0, pitchScale), 0.5 * (double) playback.formantKeep);
     int done = 0;
     while (done < numSamples)
     {
@@ -281,12 +291,13 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
         stretchDebt -= inputs;
         stretcher.process(gatherStretchInput(stretcher, inputs), n);
         if (sourceEnded && tailLeft == 0)
-            tailLeft = stretcher.outputLatency() + (int) (0.05 * hostRate);
+            // 素材の終わりが出てくるまで：出力側の遅れ ＋ 入力側の遅れ（入力のサンプル ÷ 速さ）＋ 50 ms
+            tailLeft = stretcher.outputLatency() + (int) (stretcher.inputLatency() / juce::jmax(0.05, rate)) + (int) (0.05 * hostRate);
         const float* l = stretcher.output(0);
         const float* r = stretcher.output(1);
         for (int i = 0; i < n; ++i)
         {
-            const float level = velocity * adsr.next();
+            const float level = velocity * adsr.next() * keepGain;
             const float gl = gainLeft.getNextValue(), gr = gainRight.getNextValue();
             const int s = startSample + done + i;
             if (outputChannels > 0)
@@ -455,7 +466,19 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
                                : 1.0;
     const double waveFrequency = 261.6255653 * pitchScale;   // 波形テーブル：C3 を基準に、押したキー（と OCT など）の高さ
     const int waveLevel = useWavetable ? Wavetable::levelFor(waveFrequency, hostRate) : 0;
-    const Resynth::Source resynthSource { &material->audio, analysis.get(), hostRate };
+    // 再合成：倍音と残りのモデル（解析が届くまではないので、そのときは元の音を読む）
+    const HarmonicModel* harmonicModel = useResynth ? analysis->harmonic.get() : nullptr;
+    Resynth::Settings resynthSettings;
+    resynthSettings.pitchScale = pitchScale;
+    resynthSettings.formant = formant;
+    resynthSettings.sourcePerHost = sourcePerHost;
+    resynthSettings.harmonics = playback.harmonics;
+    resynthSettings.noise = playback.noise;
+    if (harmonicModel != nullptr && ! resynthStarted)
+    {
+        resynth.start(*harmonicModel, position, direction);
+        resynthStarted = true;
+    }
 
     for (int s = startSample; s < startSample + numSamples; ++s)
     {
@@ -480,8 +503,8 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
         }
         else if (usePsola)
             psola.next(source, position, advance * direction, pitchScale, formant, left, right);
-        else if (useResynth)
-            left = right = resynth.next(resynthSource, position, pitchScale, formant);
+        else if (harmonicModel != nullptr)
+            resynth.next(*harmonicModel, position, advance * direction, resynthSettings, left, right);
         else
         {
             left = readChannel(0, position);

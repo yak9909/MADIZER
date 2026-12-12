@@ -31,6 +31,7 @@ public:
     static constexpr int maxOutput = 4096;
     void process(int inputCount, int outputCount);
     int outputLatency() const;
+    int inputLatency() const;   // 入力側の遅れ（入力のサンプル）
 
     void setTranspose(double factor);
     // フォルマント：compensate なら高さを変えても保ち、factor 倍に動かす。base は声の高さの目安（入力の 1 サンプルあたりの周期数、0 なら自動）

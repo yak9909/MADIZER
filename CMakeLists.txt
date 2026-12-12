@@ -52,6 +52,7 @@ target_sources(MADIZER PRIVATE
     src/core/Psola.cpp
     src/core/Wavetable.cpp
     src/core/Resynth.cpp
+    src/core/HarmonicModel.cpp
     src/core/Modulation.cpp
     src/core/Stretcher.cpp
     src/core/StretchPool.cpp
@@ -121,7 +122,8 @@ add_executable(madizer_tests
     tests/PreLinksTests.cpp
     tests/PreProcessTests.cpp
     tests/SnapshotTool.cpp
-    tests/BenchTool.cpp)
+    tests/BenchTool.cpp
+    tests/RenderTool.cpp)
 
 target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain)
 target_include_directories(madizer_tests PRIVATE src $<TARGET_PROPERTY:MADIZER,INCLUDE_DIRECTORIES>)

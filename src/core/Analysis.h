@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/HarmonicModel.h"
 #include "core/PitchTracking.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -39,6 +40,7 @@ struct Analysis
     std::vector<double> pitchMarkTimes;   // 同じ周期の位置を小数のサンプル位置で（山の放物線の頂点。PSOLA が使う。2026-12-12）
     int envelopeBins = 0;             // スペクトル包絡の点の数（0 なら包絡なし。素材が短すぎるとき）
     std::vector<float> envelopeDb;    // 刻み × envelopeBins（dB）
+    HarmonicModelPtr harmonic;        // 再合成の倍音と残り（素材の音から作る。なければ再合成は元の音を鳴らす。2026-12-12 夜）
 
     int frameCount() const { return (int) f0.size(); }
     int frameAt(int sample) const;    // サンプル位置に一番近い刻み（範囲に収める）
@@ -52,10 +54,10 @@ using AnalysisPtr = std::shared_ptr<const Analysis>;
 AnalysisPtr analyse(const juce::AudioBuffer<float>& audio, double sampleRate, const AnalysisSettings& settings,
                     const std::function<bool()>& shouldStop = {});
 
-// ピッチを method で求め直し、ピッチに頼る部分（周期の位置・包絡）を作り直した写しを返す。
-// 音量と発音の頭はそのまま使う。止めたら nullptr
+// ピッチを method で求め直し、ピッチに頼る部分（周期の位置・包絡・再合成のモデル）を作り直した写しを返す。
+// 音量と発音の頭はそのまま使う。audio を渡すと、再合成の残りを素材のチャンネルごとに作る（渡さなければモノラルの音から）。止めたら nullptr
 AnalysisPtr refinePitch(const Analysis& quick, PitchMethod method, const AnalysisSettings& settings,
-                        const std::function<bool()>& shouldStop = {});
+                        const std::function<bool()>& shouldStop = {}, const juce::AudioBuffer<float>* audio = nullptr);
 
 // 範囲 [from, to) の代表ピッチ（有声の刻みの F0 の中央値。Hz）。有声がなければ 0（02 §3.1）
 float representativePitch(const Analysis& a, int from, int to);
