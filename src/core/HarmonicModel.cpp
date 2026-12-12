@@ -174,6 +174,8 @@ namespace
 // 直し：前後 phaseReach 刻みの θ を大きさの重みで円の上で平均し、そろい具合（平均の長さ 0〜1）が低い倍音は大きさを下げる。
 // 下げた分と θ を動かした分は、このあと「元の音 − 倍音」で残りに入るので、±0 で元に戻る性質は変わらない。
 constexpr int phaseReach = 2;
+constexpr int phaseSmoothReach = 4;   // 基本波の位相のずれをならす前後の刻みの数（5 ms × 4 = ±20 ms。±40 ms は悪くなった）
+constexpr int f0SmoothReach = 2;      // 積み上げる F0 をならす前後の刻みの数
 // そろい具合がこれ以下なら倍音から外す・これ以上ならそのまま。θ がでたらめなら 5 刻みの平均の長さは約 0.4
 constexpr double coherenceFloor = 0.3, coherenceFull = 0.6;
 
@@ -273,30 +275,83 @@ HarmonicModelPtr buildHarmonicModel(const Analysis& a, const juce::AudioBuffer<f
         fundamental[(size_t) f] = phi1;
     }
     m->first[(size_t) frames] = (int) m->amp.size();
+
+    // 基本波の位相 Φ（2026-12-13。ユーザーの指摘「Resynth がまだガラガラ」）。
+    // 前は刻みごとに測った基本波の位相をそのまま Φ にしていた。声の基本波は弱く、測った値が刻みごとにぶれる（vaiueo2d.wav で
+    // F0 からの予測との差が 1 割の刻みで 0.3 ラジアン超え＝その 5 ms だけ約 120 セント跳ねるのと同じ）。±0 では残りが埋めるが、
+    // 高さを変えると周期ごとに高さが跳ねてガラガラになる。倍音の θ（= 倍音の位相 − k × 基本波の位相）も k 倍ぶれていた。
+    // 直し：Φ = F0 を積み上げた位相 ＋ 測った位相とのずれを前後 phaseSmoothReach 刻みで（基本波の大きさの重みで）ならしたもの。
+    // θ はこの Φ を基準に測り直す。残りはこのあと同じ式で作るので、±0 で元に戻る性質は変わらない
+    {
+        std::vector<double> integral((size_t) frames, 0.0), offset((size_t) frames, 0.0), weight((size_t) frames, 0.0);
+        // 積み上げる F0 も、有声の刻みどうしで前後 f0SmoothReach 刻みの平均にならす（F0 の推定も刻みごとにぶれるため）
+        std::vector<float> smoothHz((size_t) frames, 0.0f);
+        for (int f = 0; f < frames; ++f)
+        {
+            if (m->f0[(size_t) f] <= 0.0f)
+                continue;
+            double sum = 0.0;
+            int n = 0;
+            for (int g = juce::jmax(0, f - f0SmoothReach); g <= juce::jmin(frames - 1, f + f0SmoothReach); ++g)
+                if (m->f0[(size_t) g] > 0.0f)
+                {
+                    sum += m->f0[(size_t) g];
+                    ++n;
+                }
+            smoothHz[(size_t) f] = (float) (sum / n);
+        }
+        double lastHz = 150.0, previous = 0.0;
+        bool have = false;
+        for (int f = 0; f < frames; ++f)
+        {
+            const float hz = smoothHz[(size_t) f];
+            if (f > 0)
+            {
+                const float prevHz = smoothHz[(size_t) f - 1];
+                const double meanHz = hz > 0.0f && prevHz > 0.0f ? 0.5 * (hz + prevHz) : (hz > 0.0f ? hz : (prevHz > 0.0f ? prevHz : lastHz));
+                integral[(size_t) f] = integral[(size_t) f - 1] + twoPi * meanHz * m->hop / fs;
+            }
+            if (hz > 0.0f)
+                lastHz = hz;
+            if (hz > 0.0f && m->count(f) > 0)
+            {
+                double o = fundamental[(size_t) f] - integral[(size_t) f];
+                if (have)
+                    o = previous + wrapPi(o - previous);   // つなぐ（2π の飛びを直す）
+                previous = o;
+                have = true;
+                offset[(size_t) f] = o;
+                weight[(size_t) f] = (double) m->amp[(size_t) m->first[(size_t) f]] + 1e-9;   // 基本波の大きさ
+            }
+        }
+        double held = 0.0;
+        for (int f = 0; f < frames; ++f)
+        {
+            if (weight[(size_t) f] > 0.0)
+            {
+                double sum = 0.0, total = 0.0;
+                for (int g = juce::jmax(0, f - phaseSmoothReach); g <= juce::jmin(frames - 1, f + phaseSmoothReach); ++g)
+                {
+                    const double w = weight[(size_t) g] * (double) (phaseSmoothReach + 1 - std::abs(g - f));   // 三角の窓
+                    sum += w * offset[(size_t) g];
+                    total += w;
+                }
+                held = sum / total;
+            }
+            m->phase[(size_t) f] = integral[(size_t) f] + held;   // 無声の刻みは直前のずれのまま
+            // θ を新しい Φ に対して測り直す：(倍音の位相 − k × 測った基本波の位相) + k × (測った基本波の位相 − Φ)
+            const double shift = fundamental[(size_t) f] - m->phase[(size_t) f];
+            for (int k = 0; k < m->count(f); ++k)
+            {
+                auto& rel = m->rel[(size_t) (m->first[(size_t) f] + k)];
+                rel = (float) wrapPi((double) rel + (k + 1) * shift);
+            }
+        }
+    }
     stabilisePhases(*m);
     m->logAmp.resize(m->amp.size());
     for (size_t i = 0; i < m->amp.size(); ++i)
         m->logAmp[i] = std::log(m->amp[i] + 1e-9f);
-
-    // 基本波の位相をつなぐ：前の刻みから F0 で進めた値に一番近い、測った値
-    double lastHz = 150.0;
-    for (int f = 0; f < frames; ++f)
-    {
-        const float hz = m->f0[(size_t) f];
-        if (f == 0)
-        {
-            m->phase[0] = hz > 0.0f ? fundamental[0] : 0.0;
-            if (hz > 0.0f)
-                lastHz = hz;
-            continue;
-        }
-        const float prevHz = m->f0[(size_t) f - 1];
-        const double meanHz = hz > 0.0f && prevHz > 0.0f ? 0.5 * (hz + prevHz) : (hz > 0.0f ? hz : (prevHz > 0.0f ? prevHz : lastHz));
-        const double predicted = m->phase[(size_t) f - 1] + twoPi * meanHz * m->hop / fs;
-        m->phase[(size_t) f] = hz > 0.0f ? predicted + wrapPi(fundamental[(size_t) f] - predicted) : predicted;
-        if (hz > 0.0f)
-            lastHz = hz;
-    }
     if (stop())
         return nullptr;
 

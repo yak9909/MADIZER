@@ -137,6 +137,7 @@ void MadizerAudioProcessorEditor::timerCallback()
     pushModMap();
     updateLayerRows();
     mainPage.getSequencePanel().setPosition(owner.getSequencePosition());
+    mainPage.getWaveform().setPlayhead(owner.getPlayhead(shownLayer()));
     updatePlaybackOverlay();
     if (++timerTicks % 20 == 0)
         storeSnapshot();

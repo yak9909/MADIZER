@@ -112,6 +112,19 @@ TEST_CASE("render playback methods to wav", "[.][render]")
                     }
             }
         }
+        // 基本波の位相の揺れ：隣の刻みの間の Φ の進みと、F0 から予測した進みの差（ラジアン）。大きいと、高さを変えたとき周期ごとに揺れる
+        {
+            // 隣の刻みの間の Φ の進み（＝その 5 ms の周波数）が、次の 5 ms でどれだけ変わるか（2 階差分。ラジアン）。
+            // F0 のゆっくりした動きは小さく、刻みごとの揺れ（ガラガラ）は大きく出る
+            std::vector<double> d;
+            for (int f = 1; f + 1 < m.frames(); ++f)
+                if (m.f0[(size_t) f + 1] > 0.0f && m.f0[(size_t) f] > 0.0f && m.f0[(size_t) f - 1] > 0.0f)
+                    d.push_back(std::abs(m.phase[(size_t) f + 1] - 2.0 * m.phase[(size_t) f] + m.phase[(size_t) f - 1]));
+            std::sort(d.begin(), d.end());
+            if (! d.empty())
+                std::cout << "fundamental phase second difference (rad): median " << d[d.size() / 2] << ", 90% " << d[d.size() * 9 / 10]
+                          << ", max " << d.back() << "\n";
+        }
         std::cout << "mid-frame loss by crossfading tables (harmonic bands 1-3, 4-9, 10-29, 30-99, 100+):";
         for (int b = 0; b < 5; ++b)
             std::cout << " " << 10.0 * std::log10(mixed[b] / juce::jmax(1e-30, ideal[b])) << " dB";

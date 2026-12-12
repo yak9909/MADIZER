@@ -503,15 +503,24 @@ TEST_CASE("the engine plays GRAIN PERIOD from the zone in the region map, as lon
     juce::MidiBuffer midi;
     midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
     std::vector<float> out;
+    std::vector<float> heads;   // ブロックごとのカーソルの位置
     juce::AudioBuffer<float> block(2, 512);
     for (int b = 0; b < (int) (2.0 * fs / 512); ++b)   // 素材（1 秒）より長く押す
     {
         engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
         out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+        heads.push_back(engine.playhead(0));
     }
     REQUIRE(engine.activeVoiceCount() == 1);
+    // START（頭）から普通に再生し（2026-12-13 の指摘「GRAIN がオンだと再生位置から再生されない」）、ゾーンに着いたら粒をずっと鳴らす
+    const std::vector<float> head(out.begin() + 2000, out.begin() + (long) (0.4 * fs));
+    REQUIRE(voicedMedian(track(PitchMethod::yin, head, fs)) == Catch::Approx(220.0).epsilon(0.02));
     const std::vector<float> tail(out.end() - (long) (0.5 * fs), out.end());
     REQUIRE(voicedMedian(track(PitchMethod::yin, tail, fs)) == Catch::Approx(330.0).epsilon(0.02));
+    // カーソル：初めは頭から進み、そのあとはゾーンの中
+    REQUIRE(heads[10] == Catch::Approx(11.0 * 512 / x.size()).margin(0.01));   // 11 ブロック鳴らしたところ
+    for (size_t i = heads.size() - 20; i < heads.size(); ++i)
+        REQUIRE((heads[i] >= 0.54f && heads[i] <= 0.96f));
 }
 
 // ---- 波形テーブル（M4） ----
@@ -1219,6 +1228,17 @@ TEST_CASE("resynth tables of neighbouring frames do not cancel when crossfaded",
     const double loss = 10.0 * std::log10(mixed / ideal);
     std::cout << "resynth mid-frame loss of harmonics 10+: " << loss << " dB\n";
     REQUIRE(loss > -0.5);
+    // 基本波の位相 Φ の刻みごとの周波数の跳ね（2 階差分）。測った位相をそのまま使っていたときは 90% 点 0.81 ラジアン（2026-12-13 の
+    // 指摘「Resynth がまだガラガラ」の本当の原因）。F0 の積み上げ＋ならしたずれにして 0.20
+    std::vector<double> d;
+    for (int f = 1; f + 1 < m.frames(); ++f)
+        if (m.f0[(size_t) f + 1] > 0.0f && m.f0[(size_t) f] > 0.0f && m.f0[(size_t) f - 1] > 0.0f)
+            d.push_back(std::abs(m.phase[(size_t) f + 1] - 2.0 * m.phase[(size_t) f] + m.phase[(size_t) f - 1]));
+    std::sort(d.begin(), d.end());
+    const double p90 = d[d.size() * 9 / 10];
+    std::cout << "resynth fundamental phase second difference: 90% " << p90 << " rad, max " << d.back() << "\n";
+    REQUIRE(p90 < 0.3);
+    REQUIRE(d.back() < 1.0);
 }
 
 // ---- GRAIN の PERIOD（1 周期の粒。2026-12-12 夜） ----

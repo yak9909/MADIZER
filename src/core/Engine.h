@@ -73,6 +73,8 @@ public:
     void setPitchSettings(const PitchSettings& s, int layer = 0) { at(layer).pitch = s; }
     void setAdsrSettings(const AdsrSettings& s) { adsr = s; }   // ENV 1 のセット A（全レイヤーで共通）
     void setMaxVoices(int n);
+    // 鳴っている位置（素材の長さに対する 0〜1。鳴っていなければ -1）。レイヤーごとに一番新しいボイス。どのスレッドから読んでもよい
+    float playhead(int layer) const { return playheads[(size_t) juce::jlimit(0, numLayers - 1, layer)].load(std::memory_order_relaxed); }
     void setLayerMix(const LayerMix& mix, int layer = 0) { at(layer).mix = mix; }
     void setUnison(const UnisonSettings& u, int layer = 0) { at(layer).unison = u; }
     void setPlayback(const PlaybackSettings& p, int layer = 0) { at(layer).playback = p; }
@@ -221,6 +223,7 @@ private:
     float pitchBend = 0.0f;
     int maxVoices = 16;   // 同時発音数（ノートの数。ユニゾンのボイスは数えない）
     std::uint64_t nextNoteSerial = 1, currentNoteSerial = 0;
+    std::array<std::atomic<float>, numLayers> playheads { -1.0f, -1.0f, -1.0f, -1.0f };
     juce::AudioBuffer<float> fadeScratch;   // 消している途中のボイスを描く場所（prepare で確保）
     static constexpr int stealFadeMs = 5;
     SamplerVoice* claimVoice();             // 空いているボイス（なければ消している途中・一番古いものを止めて渡す）

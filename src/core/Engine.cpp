@@ -245,6 +245,15 @@ void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi
         render(out, position, total - position);
     blockTime += total;
     renderPreview(out);
+    // 鳴っている位置（SAMPLE のカーソル。2026-12-13 の指摘「再生中の場所にカーソルを置いて」）：レイヤーごとに一番新しいボイス
+    for (int l = 0; l < numLayers; ++l)
+    {
+        const SamplerVoice* latest = nullptr;
+        for (const auto& v : voices)
+            if (v.isActive() && ! v.isFading() && v.layer() == l && (latest == nullptr || v.order() > latest->order()))
+                latest = &v;
+        playheads[(size_t) l].store(latest != nullptr ? (float) latest->playFraction() : -1.0f, std::memory_order_relaxed);
+    }
 
     // マスターの音量（ブロックの中でなめらかに）
     for (int s = 0; s < total; ++s)

@@ -1,6 +1,7 @@
 #include "core/SamplerVoice.h"
 
 #include <cmath>
+#include <limits>
 
 namespace madizer
 {
@@ -453,18 +454,62 @@ void SamplerVoice::renderPeriodGrain(juce::AudioBuffer<float>& out, int startSam
     if (! periodStarted)
     {
         // 種はボイスごとに変える（ユニゾンのボイスが違う粒を選ぶ）
-        periodGrain.start(source, position, (std::uint32_t) (startOrder * 2654435761u) ^ (std::uint32_t) (mod.random * 1.0e6f) ^ 0x5bd1e995u);
+        const bool ok = periodGrain.start(source, position,
+                                          (std::uint32_t) (startOrder * 2654435761u) ^ (std::uint32_t) (mod.random * 1.0e6f) ^ 0x5bd1e995u);
         periodStarted = true;
+        // LOOP と同じく、START から普通に再生し、ゾーンの最初の印（GRAIN IN）に着いたら粒に切り替える（2026-12-13 の指摘
+        // 「GRAIN がオンだと再生位置から再生されない。GRAIN ゾーンの再生しかされない」）。START がゾーンの中・後ならすぐ粒。
+        // ゾーンに鳴らせる周期がなければ、最後まで普通に再生する
+        periodLeadIn = ! ok || position < periodGrain.zoneFirstMark();
+        periodLeadEnd = ok ? periodGrain.zoneFirstMark() : std::numeric_limits<double>::max();
+        periodCross = 0;
     }
     const double sourcePerHost = material->sampleRate / hostRate;
     const double pitchScale = ratio / sourcePerHost;
     const double formant = std::pow(2.0, ((double) playback.formantShift
                                           + (1.0 - (double) playback.formantKeep) * 12.0 * std::log2(juce::jmax(1e-6, pitchScale))) / 12.0);
     const int outChannels = out.getNumChannels();
+    const int sourceChannels = material->audio.getNumChannels();
+    const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
+    const double step = ratio;   // ゾーンまでは普通のリサンプル再生（高さの倍率で進む。SPEED は使わない）
+    const int crossLength = juce::jmax(1, (int) (0.01 * hostRate));   // 普通の再生から粒へ 10 ms で入れ替える
     for (int t = startSample; t < startSample + numSamples; ++t)
     {
         float left = 0.0f, right = 0.0f;
-        periodGrain.next(source, playback.grain.periodSettings, pitchScale, formant, left, right);
+        if (periodLeadIn)
+        {
+            if (position > last)
+            {
+                kill();
+                return;
+            }
+            left = readChannel(0, position);
+            right = sourceChannels > 1 ? readChannel(1, position) : left;
+            position += step;
+            if (position >= periodLeadEnd)
+            {
+                periodLeadIn = false;
+                periodCross = crossLength;
+            }
+        }
+        else
+        {
+            periodGrain.next(source, playback.grain.periodSettings, pitchScale, formant, left, right);
+            if (periodCross > 0)
+            {
+                // 粒の最初の周期はゾーンの最初の印から読むので、±0 では普通の再生とほぼ同じ波形。念のため 10 ms で入れ替える
+                const float c = 1.0f - (float) periodCross / (float) crossLength;
+                const bool inside = position <= last;
+                const float l = inside ? readChannel(0, position) : 0.0f;
+                const float r = inside ? (sourceChannels > 1 ? readChannel(1, position) : l) : 0.0f;
+                left = c * left + (1.0f - c) * l;
+                right = c * right + (1.0f - c) * r;
+                position += step;
+                --periodCross;
+            }
+            else
+                position = periodGrain.playingPosition();   // カーソルは今の粒の位置
+        }
         const float level = velocity * adsr.next();
         const float gl = gainLeft.getNextValue(), gr = gainRight.getNextValue();
         if (outChannels > 0)

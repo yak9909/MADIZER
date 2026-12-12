@@ -64,6 +64,7 @@ public:
     void setModMap(const madizer::ModMap& map);
     madizer::ModMapPtr getModMap() const { return engine.getModMap(); }
     int getSequencePosition() const { return engine.getSequencePosition(); }   // 順番の次のステップ（M2）
+    float getPlayhead(int layer) const { return engine.playhead(layer); }        // 鳴っている位置（0〜1、なければ -1。2026-12-13）
     void setSequencePosition(int step) { engine.setSequencePosition(step); }
     juce::int64 getMaterialLength(int layer = 0) const;   // 切り取ったあとの長さ。素材がなければ 0
     double getHostBpm() const { return hostBpm.load(); }   // DAW のテンポ（わからなければ 120。拍で分けるとき）

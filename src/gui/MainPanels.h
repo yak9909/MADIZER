@@ -152,6 +152,9 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void setLayerName(const juce::String& name);
     void setView(float start, float length);   // 表示する範囲（0〜1 の中の位置と長さ）
+    // 鳴っている位置のカーソル（素材の長さに対する 0〜1。負なら出さない。2026-12-13）
+    void setPlayhead(float t);
+    float getPlayhead() const { return playhead; }
     // 再生方式に合わせて波形に重ねるもの（⑦、設計書 2026-12-12-playback-rework-design.md §1-7）。位置はすべて素材の長さに対する 0〜1
     struct PlaybackOverlay
     {
@@ -208,6 +211,7 @@ private:
     int draggedBoundary = -1;
     void stretchChanged();                            // 描き直しと onRegionEdited
     float selectionStart = 0.0f, selectionEnd = 0.0f;
+    float playhead = -1.0f;
     bool pressedOnWave = false;     // 波形を左ボタンで押した（動いたら範囲の選択を始める）
     float pressTime = 0.0f;
     int draggedMarker = -1;         // ドラッグしている印の番号

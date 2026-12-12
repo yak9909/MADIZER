@@ -137,6 +137,8 @@ bool PeriodGrain::start(const Source& source, double startPosition, std::uint32_
         --markTo;
     if (markTo - markFrom < 2)
         return false;
+    zoneFrom = markTime(a, (size_t) markFrom);
+    zoneTo = markTime(a, (size_t) markTo - 1);
 
     // HUMAN でならす音量の基準：粒の RMS の中央値（多ければ間引いて最大 63 個）
     std::array<double, 63> levels {};
@@ -258,6 +260,8 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
         if (! first)
             index = walk(index, s.random);
         const double centre = markTime(a, (size_t) index);
+        if (st == 0)
+            nextMark = centre;
         // この粒の元の周期（次の印までの間隔。飛んでいれば中央値）
         double own = index + 1 < (int) a.pitchMarks.size() ? markTime(a, (size_t) index + 1) - centre : medianGap;
         if (own < 0.5 * medianGap || own > 2.0 * medianGap)
@@ -377,6 +381,7 @@ void PeriodGrain::next(const Source& source, const Settings& s, double pitchScal
         for (int c = 0; c < 2; ++c)
             std::copy(held[(size_t) c].begin(), held[(size_t) c].begin() + 2 * half + 1, current[(size_t) c].begin());
         periodNow = periodNext;
+        currentMark = nextMark;
         meltGain = pendingGain;
         currentShimmer = shimmer;
         buildNext(source, s, pitchScale, formant);

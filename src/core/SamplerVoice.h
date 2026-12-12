@@ -157,6 +157,12 @@ public:
     float modEnvLevel(int index) const { return modEnvs[(size_t) index].level(); }
     float noteVelocity() const { return velocity; }
     double playPosition() const { return position; }
+    // 鳴っている位置（素材の長さに対する 0〜1。カーソル用）
+    double playFraction() const
+    {
+        const int n = material != nullptr ? material->audio.getNumSamples() : 0;
+        return n > 0 ? juce::jlimit(0.0, 1.0, position / (double) n) : -1.0;
+    }
     // 素材と合う解析（解析のソース。なければ nullptr）
     const Analysis* matchingAnalysis() const
     {
@@ -189,6 +195,9 @@ private:
     void renderPeriodGrain(juce::AudioBuffer<float>& out, int startSample, int numSamples);
     PeriodGrain periodGrain;
     bool periodStarted = false;
+    bool periodLeadIn = false;       // START からゾーンまで、普通に再生している
+    double periodLeadEnd = 0.0;      // 粒に切り替える位置（ゾーンの最初の印）
+    int periodCross = 0;             // 普通の再生から粒へ入れ替える残り（出力のサンプル数）
     void spawnGrain(int cap);
     struct Grain
     {

@@ -754,6 +754,15 @@ float WaveformView::toTime(int x) const
     return model.unwarp(viewTime(x));
 }
 
+void WaveformView::setPlayhead(float t)
+{
+    t = t < 0.0f ? -1.0f : juce::jlimit(0.0f, 1.0f, t);
+    if (t == playhead)
+        return;
+    playhead = t;
+    repaint();
+}
+
 void WaveformView::setView(float start, float length)
 {
     const auto v = waveview::clamp({ start, length }, minViewLength);
@@ -1018,6 +1027,18 @@ void WaveformView::paint(juce::Graphics& g)
     g.setColour(palette::line.withAlpha(0.55f));
     g.fillRectList(outside);
     paintOverlay(g, area, waveTop, midY, half);
+    // 鳴っている位置のカーソル（2026-12-13）：波形の欄の上から下までの明るい線
+    if (playhead >= 0.0f)
+    {
+        const float x = toX(playhead);
+        if (x >= (float) area.getX() && x <= (float) area.getRight())
+        {
+            juce::Path line;
+            line.startNewSubPath(x, waveTop);
+            line.lineTo(x, (float) area.getBottom());
+            skin::strokeGlow(g, line, palette::accent, 1.2f);
+        }
+    }
 
     // 伸び縮みの印（D-076）：印の間の区間を、伸ばしたらうっすら青、縮めたらうっすら灰色で塗り、倍率の文字を上の方に。
     // 印は縦の線と、上の端の下向きの三角。つかんでいる印は光る
@@ -1577,7 +1598,7 @@ void WaveformView::runStretchMenu(int x, int result)
     switch ((StretchMenuItem) result)
     {
         case StretchMenuItem::setGrainZone:
-            model.setGrainZone(model.unwarp(selectionStart), model.unwarp(selectionEnd));   // 表示の位置 → 素材の割合
+            model.setGrainZone(selectionStart, selectionEnd);   // 範囲は toTime で素材の割合になっている
             clearSelection();
             break;
         case StretchMenuItem::clearGrainZone:
