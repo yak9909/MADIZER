@@ -98,6 +98,48 @@ TEST_CASE("slicing leaves loops off; drawing a range picks the best candidate, s
     REQUIRE(s.candidate == -1);
 }
 
+TEST_CASE("the loop candidate arrows walk to the nearest candidate by position, not by rank (2026-12-13)")
+{
+    SampleModel model;
+    model.setSearchRange(2, model.region(2).start, model.region(2).end);
+    const auto list = model.loopCandidates(2);
+    REQUIRE(list.size() >= 4);
+    auto& s = model.region(2).settings;
+    const auto order = [](const LoopCandidate& a, const LoopCandidate& b) {
+        return a.start < b.start || (a.start == b.start && a.end < b.end);
+    };
+    // ▶ を押し続けると、位置の順に 1 つずつ右へ進み、右の端で止まる
+    int steps = 0;
+    for (int next = model.neighbourCandidate(2, +1); next >= 0; next = model.neighbourCandidate(2, +1), ++steps)
+    {
+        const LoopCandidate was { s.loopStart, s.loopEnd };
+        model.useCandidate(2, next, SliceSettings::loopManual);
+        REQUIRE(order(was, list[(size_t) next]));
+        // 今の位置と選んだ候補の間に、ほかの候補はない（一番近い）
+        for (const auto& c : list)
+            REQUIRE_FALSE((order(was, c) && order(c, list[(size_t) next])));
+        REQUIRE(steps < (int) list.size());
+    }
+    // 一番右の候補にいる
+    for (const auto& c : list)
+        REQUIRE_FALSE(order(list[(size_t) s.candidate], c));
+    // ◀ で左の端まで戻る。数は ▶ と同じ
+    int back = 0;
+    for (int next = model.neighbourCandidate(2, -1); next >= 0; next = model.neighbourCandidate(2, -1), ++back)
+        model.useCandidate(2, next, next == 0 ? SliceSettings::loopAuto : SliceSettings::loopManual);
+    for (const auto& c : list)
+        REQUIRE_FALSE(order(c, list[(size_t) s.candidate]));
+    REQUIRE(back == (int) list.size() - 1);
+
+    // 手で動かしたループからも、その位置の隣の候補へ動く
+    const float middle = 0.5f * (model.region(2).start + model.region(2).end);
+    model.setLoop(2, middle, middle + SampleModel::period);
+    REQUIRE(s.candidate == -1);
+    const int right = model.neighbourCandidate(2, +1);
+    if (right >= 0)
+        REQUIRE(list[(size_t) right].start >= middle);
+}
+
 TEST_CASE("candidates come only from the search range the user draws (D-067)")
 {
     SampleModel model;

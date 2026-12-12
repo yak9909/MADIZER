@@ -219,6 +219,41 @@ public:
         s.loop = loopMode;
     }
 
+    // ◀ ▶（2026-12-13 の指摘「番号で選ぶのではなく、選択中のループから一番近い部分を選択していくように」）：
+    // 候補を位置（開始、同じなら終わり）の順に見て、今のループの右（delta > 0）・左（delta < 0）で一番近い候補の番号を返す。
+    // 手で動かしたループからも、その開始の位置で選ぶ。その向きになければ -1（端で折り返さない）。候補の番号（よい順）は変えない
+    int neighbourCandidate(int i, int delta) const
+    {
+        const auto list = loopCandidates(i);
+        const auto& s = region(i).settings;
+        if (list.empty() || delta == 0)
+            return -1;
+        const auto before = [](float aStart, float aEnd, float bStart, float bEnd) {
+            return aStart < bStart || (aStart == bStart && aEnd < bEnd);
+        };
+        int best = -1;
+        for (int k = 0; k < (int) list.size(); ++k)
+        {
+            const auto& c = list[(size_t) k];
+            if (k == s.candidate)
+                continue;
+            const bool ahead = delta > 0 ? before(s.loopStart, s.loopEnd, c.start, c.end)
+                                         : before(c.start, c.end, s.loopStart, s.loopEnd);
+            if (! ahead)
+                continue;
+            if (best < 0)
+            {
+                best = k;
+                continue;
+            }
+            const auto& b = list[(size_t) best];
+            // 右へは「一番手前」（位置の順で一番小さい）、左へは「一番手前」（位置の順で一番大きい）
+            if (delta > 0 ? before(c.start, c.end, b.start, b.end) : before(b.start, b.end, c.start, c.end))
+                best = k;
+        }
+        return best;
+    }
+
     // ---- 手で区切る（04 §3.2.1「手で分ける」、§3.2.4。M1） ----
     static constexpr float minSliceLength = 0.002f;   // これより短いスライスは作らない（素材の長さに対する割合）
     static constexpr int maxSlices = 64;              // キーの数（SLICE の KEY は C3 から 64 個）

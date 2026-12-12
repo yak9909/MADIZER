@@ -551,8 +551,8 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     candidateLabel.setColour(juce::Label::textColourId, palette::modulation.interpolatedWith(palette::text, 0.6f));
     for (auto* b : { &prevLoop, &nextLoop })
         b->raisedStyle = true;
-    prevLoop.setTooltip("Previous loop candidate");
-    nextLoop.setTooltip("Next loop candidate");
+    prevLoop.setTooltip("The nearest loop candidate to the left of this loop");
+    nextLoop.setTooltip("The nearest loop candidate to the right of this loop");
     prevLoop.onClick = [this] { stepCandidate(-1); };
     nextLoop.onClick = [this] { stepCandidate(+1); };
 
@@ -624,12 +624,9 @@ void WaveformView::reslice()
 void WaveformView::stepCandidate(int delta)
 {
     const int i = model.getSelected();
-    const auto count = (int) model.loopCandidates(i).size();
-    if (count == 0)
+    const int next = model.neighbourCandidate(i, delta);
+    if (next < 0)
         return;
-    const auto& s = model.region(i).settings;
-    // 手で引いたループ（-1）からは、一番よい候補に戻る
-    const int next = s.candidate < 0 ? 0 : (s.candidate + delta + count) % count;
     model.useCandidate(i, next, next == 0 ? SliceSettings::loopAuto : SliceSettings::loopManual);
     refresh();
     if (onRegionEdited)
@@ -656,9 +653,10 @@ void WaveformView::updateCandidateLabel()
                + (cycles > 0 ? juce::String(cycles) + " CYC" : juce::String("NO PITCH"));
     }
     candidateLabel.setText(text, juce::dontSendNotification);
+    // ◀ ▶ は今のループから位置で一番近い候補へ動く（端では折り返さず、灰色にする。2026-12-13）
     const bool usable = s.loop != SliceSettings::loopOff && !list.empty();
-    prevLoop.setEnabled(usable);
-    nextLoop.setEnabled(usable);
+    prevLoop.setEnabled(usable && model.neighbourCandidate(i, -1) >= 0);
+    nextLoop.setEnabled(usable && model.neighbourCandidate(i, +1) >= 0);
 }
 
 void WaveformView::setLayerName(const juce::String& name)
