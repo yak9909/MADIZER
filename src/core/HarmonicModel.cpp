@@ -165,6 +165,49 @@ float HarmonicTableBuilder::read(const float* table, double phase)
 }
 
 // ---- モデルを作る ----
+namespace
+{
+// 倍音の θ を時間の方向にそろえる（2026-12-12 夜の指摘「Resynth がガラガラ」）。
+// 再生は隣の刻み（5 ms）の表を時間の上で混ぜるので、倍音 k の θ が隣の刻みで大きく違うと、混ぜた途中で打ち消し合い、
+// 5 ms ごとに音量が揺れる。本物の声では 30 番より上の倍音の θ がほぼでたらめで、刻みの真ん中で平均 −2〜−3 dB 落ちていた。
+// ±0 では残りがこの分を埋めるので聞こえず、高さを変えると聞こえる。
+// 直し：前後 phaseReach 刻みの θ を大きさの重みで円の上で平均し、そろい具合（平均の長さ 0〜1）が低い倍音は大きさを下げる。
+// 下げた分と θ を動かした分は、このあと「元の音 − 倍音」で残りに入るので、±0 で元に戻る性質は変わらない。
+constexpr int phaseReach = 2;
+// そろい具合がこれ以下なら倍音から外す・これ以上ならそのまま。θ がでたらめなら 5 刻みの平均の長さは約 0.4
+constexpr double coherenceFloor = 0.3, coherenceFull = 0.6;
+
+void stabilisePhases(HarmonicModel& m)
+{
+    const int frames = m.frames();
+    std::vector<float> newRel(m.rel.size()), newAmp(m.amp.size());
+    for (int f = 0; f < frames; ++f)
+    {
+        const int count = m.count(f);
+        for (int k = 0; k < count; ++k)
+        {
+            double re = 0.0, im = 0.0, total = 0.0;
+            for (int g = juce::jmax(0, f - phaseReach); g <= juce::jmin(frames - 1, f + phaseReach); ++g)
+            {
+                if (m.count(g) <= k)
+                    continue;
+                const double a = m.amp[(size_t) (m.first[(size_t) g] + k)], th = m.rel[(size_t) (m.first[(size_t) g] + k)];
+                re += a * std::cos(th);
+                im += a * std::sin(th);
+                total += a;
+            }
+            const size_t at = (size_t) (m.first[(size_t) f] + k);
+            const double coherence = total > 0.0 ? std::sqrt(re * re + im * im) / total : 0.0;
+            const double keep = juce::jlimit(0.0, 1.0, (coherence - coherenceFloor) / (coherenceFull - coherenceFloor));
+            newRel[at] = total > 0.0 ? (float) std::atan2(im, re) : m.rel[at];
+            newAmp[at] = (float) (m.amp[at] * keep);
+        }
+    }
+    m.rel = std::move(newRel);
+    m.amp = std::move(newAmp);
+}
+} // namespace
+
 HarmonicModelPtr buildHarmonicModel(const Analysis& a, const juce::AudioBuffer<float>* audio, const std::function<bool()>& shouldStop)
 {
     const auto stop = [&] { return shouldStop && shouldStop(); };
@@ -230,6 +273,7 @@ HarmonicModelPtr buildHarmonicModel(const Analysis& a, const juce::AudioBuffer<f
         fundamental[(size_t) f] = phi1;
     }
     m->first[(size_t) frames] = (int) m->amp.size();
+    stabilisePhases(*m);
     m->logAmp.resize(m->amp.size());
     for (size_t i = 0; i < m->amp.size(); ++i)
         m->logAmp[i] = std::log(m->amp[i] + 1e-9f);

@@ -1152,6 +1152,39 @@ TEST_CASE("PSOLA at the original pitch and speed gives back a real voice", "[pso
     REQUIRE(worst < -20.0);
 }
 
+TEST_CASE("resynth tables of neighbouring frames do not cancel when crossfaded", "[resynth]")
+{
+    // 2026-12-12 夜の指摘「Resynth がガラガラ」：隣の刻みの θ が違うと、表を混ぜた途中で倍音が打ち消し合い 5 ms ごとに揺れた
+    // （本物の声で 30 番より上の倍音が刻みの真ん中で −2〜−3 dB）
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    REQUIRE(reader != nullptr);
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, reader->sampleRate, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    REQUIRE(a != nullptr);
+    REQUIRE(a->harmonic != nullptr);
+    const auto& m = *a->harmonic;
+    double mixed = 0.0, ideal = 0.0;
+    for (int f = 0; f + 1 < m.frames(); ++f)
+        for (int k = 9; k < juce::jmin(m.count(f), m.count(f + 1)); ++k)   // 10 番から上
+        {
+            const double a1 = m.amp[(size_t) (m.first[(size_t) f] + k)], a2 = m.amp[(size_t) (m.first[(size_t) f + 1] + k)];
+            const double d = (double) m.rel[(size_t) (m.first[(size_t) f + 1] + k)] - m.rel[(size_t) (m.first[(size_t) f] + k)];
+            mixed += 0.25 * (a1 * a1 + a2 * a2 + 2.0 * a1 * a2 * std::cos(d));
+            ideal += 0.25 * (a1 + a2) * (a1 + a2);
+        }
+    const double loss = 10.0 * std::log10(mixed / ideal);
+    std::cout << "resynth mid-frame loss of harmonics 10+: " << loss << " dB\n";
+    REQUIRE(loss > -0.5);
+}
+
 // ---- グラニュラー（2026-12-12、設計書 2026-12-12-granular-design.md） ----
 namespace
 {

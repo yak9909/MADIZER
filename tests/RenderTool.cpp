@@ -93,6 +93,29 @@ TEST_CASE("render playback methods to wav", "[.][render]")
                       << ", 90% " << perFrame[perFrame.size() * 9 / 10] << "\n";
         std::cout << "voiced frames " << voicedFrames << " / " << m.frames() << ", residual in voiced frames "
                   << 10.0 * std::log10(res / juce::jmax(1e-12, sig)) << " dB\n";
+        // 隣の刻みの表を時間の上で半々に混ぜたとき、θ の違いで倍音がどれだけ打ち消し合うか（倍音の番号の帯ごと。0 dB なら落ちない）
+        const int bands[] = { 1, 4, 10, 30, 100, 513 };
+        double mixed[5] {}, ideal[5] {};
+        for (int f = 0; f + 1 < m.frames(); ++f)
+        {
+            const int n = juce::jmin(m.count(f), m.count(f + 1));
+            for (int k = 0; k < n; ++k)
+            {
+                const double a1 = m.amp[(size_t) (m.first[(size_t) f] + k)], a2 = m.amp[(size_t) (m.first[(size_t) f + 1] + k)];
+                const double d = (double) m.rel[(size_t) (m.first[(size_t) f + 1] + k)] - m.rel[(size_t) (m.first[(size_t) f] + k)];
+                const double re = 0.5 * a1 + 0.5 * a2 * std::cos(d), im = 0.5 * a2 * std::sin(d);
+                for (int b = 0; b < 5; ++b)
+                    if (k + 1 >= bands[b] && k + 1 < bands[b + 1])
+                    {
+                        mixed[b] += re * re + im * im;
+                        ideal[b] += 0.25 * (a1 + a2) * (a1 + a2);
+                    }
+            }
+        }
+        std::cout << "mid-frame loss by crossfading tables (harmonic bands 1-3, 4-9, 10-29, 30-99, 100+):";
+        for (int b = 0; b < 5; ++b)
+            std::cout << " " << 10.0 * std::log10(mixed[b] / juce::jmax(1e-30, ideal[b])) << " dB";
+        std::cout << "\n";
     }
 
     struct Method { const char* name; madizer::PlaybackMethod method; bool stretch; float keep; float noise = 1.0f; int harmonics = 512; };
