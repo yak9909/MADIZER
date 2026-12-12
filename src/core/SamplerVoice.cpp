@@ -51,6 +51,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     if (playback.method == PlaybackMethod::resynth && playback.scan > 0.0f && end > start)
         position = juce::jlimit((double) start, (double) end - 1.0, (double) start + playback.scan * (double) (end - start));
     startOrder = order;
+    fadeLeft = 0;
     adsr.reset();
     setEnvelope(env);
     adsr.noteOn();
@@ -129,6 +130,7 @@ void SamplerVoice::noteOff()
 void SamplerVoice::kill()
 {
     active = false;
+    fadeLeft = 0;
     stretchWaiting = false;
     if (stretchSlot >= 0 && stretchPool != nullptr)   // 置き場を返す（計算中なら、裏が終わったところで空く）
         stretchPool->release(stretchSlot);

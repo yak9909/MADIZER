@@ -90,6 +90,20 @@ public:
     const RegionSpec& region() const { return spec; }
     double materialSampleRate() const { return material != nullptr ? material->sampleRate : hostRate; }
     std::uint64_t order() const { return startOrder; }
+    // ノート 1 つ（ユニゾンのボイスの組）の番号。同時発音数はノートで数える（Serum と同じ。2026-12-12 夜）
+    void setNoteSerial(std::uint64_t serial) { noteSerialNumber = serial; }
+    std::uint64_t noteSerial() const { return noteSerialNumber; }
+    // 奪われたボイスは、いきなり止めずに samples かけて消す（プチッと鳴らないように）。エンジンが倍率を掛ける
+    void beginFadeOut(int samples) { fadeTotal = fadeLeft = juce::jmax(1, samples); }
+    bool isFading() const { return active && fadeLeft > 0; }
+    int fadeRemaining() const { return fadeLeft; }
+    float fadeGain(int offset) const { return (float) (fadeLeft - offset) / (float) fadeTotal; }
+    void advanceFade(int samples)
+    {
+        fadeLeft -= samples;
+        if (fadeLeft <= 0)
+            kill();
+    }
     void renderAdd(juce::AudioBuffer<float>& out, int startSample, int numSamples);
 
     // モジュレーション（M5）。ボイスごとの LFO の位相と、鳴らし始めてからの時間（FADE IN・DELAY）。エンジンが読み書きする
@@ -229,7 +243,8 @@ private:
     bool skipLoop = false;        // Trigger ＋離したら抜ける：頭で離したら、ループを飛ばす
     float velocity = 1.0f;
     int midiNote = -1, pitchNoteNumber = -1;
-    std::uint64_t startOrder = 0;
+    std::uint64_t startOrder = 0, noteSerialNumber = 0;
+    int fadeLeft = 0, fadeTotal = 1;
     bool active = false;
     ModState mod;
     int layerIndex = 0;

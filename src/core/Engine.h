@@ -44,7 +44,7 @@ std::pair<float, float> layerGains(const LayerMix& mix);
 class Engine
 {
 public:
-    static constexpr int kMaxVoices = 64;
+    static constexpr int kMaxVoices = 128;   // ボイスの置き場（ユニゾンのボイスも 1 つずつ）。同時発音数（ノートの数）とは別
     static constexpr int numLayers = 4;
     Engine()
     {
@@ -161,7 +161,7 @@ private:
 
     StretchPool stretchPool;   // voices より前に作り、あとで壊す
     int grainBudget = maxGrainsTotal;   // この区切りで、あといくつ粒を作れるか（オーディオスレッドだけ）
-    std::array<SamplerVoice, kMaxVoices> voices;
+    std::vector<SamplerVoice> voices = std::vector<SamplerVoice>(kMaxVoices);   // 128 個はスタックに置けない大きさなのでヒープに持つ（数は変えない）
 
     // レイヤー 1 つ（M6）。atomic の 4 つはメッセージスレッドから、ほかはオーディオスレッドから
     struct Layer
@@ -219,7 +219,12 @@ private:
     ModMap emptyModMap;                     // つなぎがないとき
     double hostRate = 44100.0;
     float pitchBend = 0.0f;
-    int maxVoices = 16;
+    int maxVoices = 16;   // 同時発音数（ノートの数。ユニゾンのボイスは数えない）
+    std::uint64_t nextNoteSerial = 1, currentNoteSerial = 0;
+    juce::AudioBuffer<float> fadeScratch;   // 消している途中のボイスを描く場所（prepare で確保）
+    static constexpr int stealFadeMs = 5;
+    SamplerVoice* claimVoice();             // 空いているボイス（なければ消している途中・一番古いものを止めて渡す）
+    void limitNotes(int incomingVoices);    // 同時発音数を超えるなら、一番古いノートを消し始める
     std::uint64_t nextOrder = 1;
 };
 } // namespace madizer

@@ -68,6 +68,7 @@ void Engine::prepare(double hostSampleRate, int)
         v.setSampleRate(hostSampleRate);
     }
     stretchPool.prepare(hostSampleRate);
+    fadeScratch.setSize(2, 2048);
     masterGain.reset(hostSampleRate, 0.02);
     masterGain.setCurrentAndTargetValue(masterGain.getTargetValue());
 }
@@ -134,8 +135,66 @@ int Engine::activeVoiceCount() const
 {
     int n = 0;
     for (auto& v : voices)
-        n += v.isActive() ? 1 : 0;
+        n += v.isActive() && ! v.isFading() ? 1 : 0;
     return n;
+}
+
+// 同時発音数はノートの数（ユニゾンのボイスは数えない。Serum と同じ）。超えるなら一番古いノートのボイスを全部、5 ms で消し始める。
+// 置き場（kMaxVoices）が足りないときも、古いノートから消して空ける
+void Engine::limitNotes(int incomingVoices)
+{
+    const auto fade = (int) (stealFadeMs * 0.001 * hostRate);
+    for (int guard = 0; guard < kMaxVoices; ++guard)
+    {
+        std::array<std::uint64_t, kMaxVoices> serials {};
+        int notes = 0, free = 0;
+        std::uint64_t oldest = 0;
+        for (auto& v : voices)
+        {
+            if (! v.isActive())
+            {
+                ++free;
+                continue;
+            }
+            if (v.isFading() || v.noteSerial() == currentNoteSerial)   // 今鳴らし始めるノート（ほかのレイヤー）は数えない
+                continue;
+            bool seen = false;
+            for (int i = 0; i < notes && ! seen; ++i)
+                seen = serials[(size_t) i] == v.noteSerial();
+            if (! seen)
+                serials[(size_t) notes++] = v.noteSerial();
+            if (oldest == 0 || v.noteSerial() < oldest)
+                oldest = v.noteSerial();
+        }
+        if (notes < maxVoices && free >= incomingVoices)
+            return;
+        if (oldest == 0)
+            return;
+        for (auto& v : voices)
+            if (v.isActive() && ! v.isFading() && v.noteSerial() == oldest)
+                v.beginFadeOut(fade);
+        if (notes < maxVoices)   // 置き場が足りないだけなら、消し始めたボイスを claimVoice が使う
+            return;
+    }
+}
+
+SamplerVoice* Engine::claimVoice()
+{
+    for (auto& v : voices)
+        if (! v.isActive())
+            return &v;
+    // 空きがなければ、消している途中のボイスのうち残りが一番短いもの、それもなければ一番古いボイスを止めて使う
+    SamplerVoice* target = nullptr;
+    for (auto& v : voices)
+        if (v.isFading() && (target == nullptr || v.fadeRemaining() < target->fadeRemaining()))
+            target = &v;
+    if (target == nullptr)
+        for (auto& v : voices)
+            if (target == nullptr || v.order() < target->order())
+                target = &v;
+    if (target != nullptr)
+        target->kill();
+    return target;
 }
 
 void Engine::process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi)
@@ -215,7 +274,29 @@ void Engine::render(juce::AudioBuffer<float>& out, int start, int count)
         for (auto& v : voices)
             v.setGrainShare(share);
         for (auto& v : voices)
-            v.renderAdd(out, start, n);
+        {
+            if (! v.isFading())
+            {
+                v.renderAdd(out, start, n);
+                continue;
+            }
+            // 奪われて消している途中：別の場所に描き、直線で 0 まで下げて足す
+            for (int done = 0; done < n && v.isActive();)
+            {
+                const int m = juce::jmin(n - done, fadeScratch.getNumSamples(), v.fadeRemaining());
+                fadeScratch.clear(0, m);
+                v.renderAdd(fadeScratch, 0, m);
+                for (int c = 0; c < juce::jmin(out.getNumChannels(), fadeScratch.getNumChannels()); ++c)
+                {
+                    const float* src = fadeScratch.getReadPointer(c);
+                    float* dst = out.getWritePointer(c, start + done);
+                    for (int i = 0; i < m; ++i)
+                        dst[i] += src[i] * v.fadeGain(i);
+                }
+                v.advanceFade(m);
+                done += m;
+            }
+        }
         start += n;
         count -= n;
     }
@@ -420,7 +501,10 @@ const AdsrSettings& Engine::envelopeFor(const RegionSpec& r) const
 void Engine::handle(const juce::MidiMessage& m)
 {
     if (m.isNoteOn())
+    {
+        currentNoteSerial = nextNoteSerial++;   // レイヤーをまたいで、このノートのボイスは同じ番号
         noteOn(m.getNoteNumber(), m.getFloatVelocity());
+    }
     else if (m.isNoteOff())
         noteOff(m.getNoteNumber());
     else if (m.isPitchWheel())
@@ -553,6 +637,7 @@ void Engine::sequenceNoteOn(int note, float velocity)
 void Engine::startVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote)
 {
     const int count = juce::jlimit(1, 16, at(layer).unison.voices);
+    limitNotes(count);
     if (count == 1)
     {
         startOneVoice(layer, note, velocity, material, region, pitchNote, 0.0f, random.nextFloat());   // RAND は 1 つでも効く
@@ -568,24 +653,11 @@ void Engine::startVoice(int layer, int note, float velocity, MaterialPtr materia
 void Engine::startOneVoice(int layer, int note, float velocity, MaterialPtr material, const RegionSpec& region, int pitchNote,
                            float unisonPosition, float startDraw)
 {
-    SamplerVoice* target = nullptr;
-    if (activeVoiceCount() < maxVoices)
-        for (auto& v : voices)
-            if (!v.isActive())
-            {
-                target = &v;
-                break;
-            }
+    // 同時発音数（ノートの数）は startVoice が limitNotes で守る。ここは置き場から 1 つ取るだけ
+    SamplerVoice* target = claimVoice();
     if (target == nullptr)
-    {
-        // 上限に達していたら一番古いボイスを奪う（05 §3.4。上限は全レイヤーの合計）
-        for (auto& v : voices)
-            if (v.isActive() && (target == nullptr || v.order() < target->order()))
-                target = &v;
-        if (target == nullptr)
-            return;
-        target->kill();
-    }
+        return;
+    target->setNoteSerial(currentNoteSerial);
     const auto& l = at(layer);
     if (l.playback.method == PlaybackMethod::resample && l.playback.stretch && ! l.playback.grain.on)
     {

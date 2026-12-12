@@ -741,6 +741,50 @@ TEST_CASE("oldest voice is stolen when the limit is reached", "[core]")
     REQUIRE(e.activeVoiceCount() == 2);   // 60 はもう鳴っていないので、62 と 64 が残る
 }
 
+TEST_CASE("unison voices do not count toward the voice limit", "[core]")
+{
+    // 同時発音数はノートの数（2026-12-12 夜の指摘：UNI 16 で続けて鳴らすと前のノートがいきなり切れた）
+    Engine e;
+    prepareEngine(e, sineMaterial());
+    e.setMaxVoices(16);
+    e.setUnison({ 16, 0.3f, 0.5f, 0.0f });
+    run(e, 512, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    REQUIRE(e.activeVoiceCount() == 16);
+    run(e, 512, midiOf({ juce::MidiMessage::noteOn(1, 64, (juce::uint8) 100) }));
+    REQUIRE(e.activeVoiceCount() == 32);   // 前のノートの 16 ボイスも鳴り続ける
+}
+
+TEST_CASE("a stolen note fades out instead of stopping at once", "[core]")
+{
+    // 上限を超えて奪われたノートは 5 ms で消す。新しいノートだけの音との差が、跳ばずに 0 まで下がる
+    Engine stolen, alone;
+    prepareEngine(stolen, sineMaterial());
+    prepareEngine(alone, sineMaterial());
+    stolen.setMaxVoices(1);
+    stolen.setUnison({ 16, 0.3f, 0.5f, 0.0f });
+    alone.setUnison({ 16, 0.3f, 0.5f, 0.0f });
+    const auto before = run(stolen, 4800, midiOf({ juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100) }));
+    const auto mixed = run(stolen, 2400, midiOf({ juce::MidiMessage::noteOn(1, 72, (juce::uint8) 100) }));
+    REQUIRE(stolen.activeVoiceCount() == 16);
+    const auto fresh = run(alone, 2400, midiOf({ juce::MidiMessage::noteOn(1, 72, (juce::uint8) 100) }));
+    float previous = before.getSample(0, 4799), maxStep = 0.0f, peak = 0.0f, tail = 0.0f;
+    const int fade = (int) (0.005 * hostSr);
+    for (int i = 0; i < 2400; ++i)
+    {
+        const float r = mixed.getSample(0, i) - fresh.getSample(0, i);   // 奪われたノートの残り
+        maxStep = juce::jmax(maxStep, std::abs(r - previous));
+        previous = r;
+        if (i < fade / 2)
+            peak = juce::jmax(peak, std::abs(r));
+        if (i > fade)
+            tail = juce::jmax(tail, std::abs(r));
+    }
+    INFO("peak " << peak << ", max step " << maxStep << ", tail " << tail);
+    REQUIRE(peak > 0.05f);       // 奪った直後は、前のノートがまだ聞こえる
+    REQUIRE(maxStep < 0.15f);    // いきなり止めると前のノートの振れ幅ぶん跳ぶ
+    REQUIRE(tail < 1e-6f);       // 5 ms で消え切る
+}
+
 TEST_CASE("note off for a note that is not playing does nothing", "[core]")
 {
     Engine e;

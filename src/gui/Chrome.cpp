@@ -202,7 +202,7 @@ BottomBar::BottomBar(juce::MidiKeyboardState& state) : keyboard(state)
     glide->setModTarget("glide");
     for (int n : { 1, 2, 4, 8, 16, 32, 64 })
         voices.addItem(juce::String(n) + " V", n); // 同時発音数
-    voices.setTooltip("Voices");
+    voices.setTooltip("Voices: notes that can sound at once (unison voices are not counted)");
     voices.setSelectedId(16, juce::dontSendNotification);
     voiceMode.addItemList({ "Poly", "Mono", "Legato" }, 1);
     voiceMode.setSelectedItemIndex(0, juce::dontSendNotification);
