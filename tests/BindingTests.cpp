@@ -556,3 +556,26 @@ TEST_CASE("the GRAIN page sets the layer's grain parameters and disables STRETCH
     REQUIRE_FALSE(panel.knob("grainsize").isEnabled());
     REQUIRE_FALSE(panel.getGrain().isEnabled());
 }
+
+TEST_CASE("a snapshot saved before widgets were added does not shift values into other widgets (2026-12-12)", "[binding]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& lfoRate = editor.getMainPage().getLayerPanel().knob("vol").getSlider();   // つまみの値の代わり
+    auto state = editor.captureState();
+    // 同じ数の写しはそのまま戻る
+    const double before = lfoRate.getValue();
+    lfoRate.setValue(-12.0, juce::sendNotificationSync);
+    editor.applyState(state, false);
+    REQUIRE(lfoRate.getValue() == Approx(before));
+    // 値が 1 つ少ない写し（部品を足す前に保存したもの）は当てない：ずれた値が入らない
+    auto* values = state["values"].getArray();
+    REQUIRE(values != nullptr);
+    juce::Array<juce::var> shorter(*values);
+    shorter.remove(0);
+    state.getDynamicObject()->setProperty("values", shorter);
+    lfoRate.setValue(-6.0, juce::sendNotificationSync);
+    editor.applyState(state, false);
+    REQUIRE(lfoRate.getValue() == Approx(-6.0));
+}

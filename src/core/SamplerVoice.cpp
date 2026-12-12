@@ -318,8 +318,10 @@ int SamplerVoice::activeGrainCount() const
 
 void SamplerVoice::spawnGrain(int cap)
 {
-    if (activeGrainCount() >= cap)
+    if (activeGrainCount() >= cap || (grainBudget != nullptr && *grainBudget <= 0))
         return;   // 上限なら作らない（鳴っている粒は止めない。Bencina 2006 の Limiting Grain Polyphony）
+    if (grainBudget != nullptr)
+        --*grainBudget;
     for (auto& g : grains)
     {
         if (g.active)
@@ -332,6 +334,11 @@ void SamplerVoice::spawnGrain(int cap)
         g.rate = ratio * std::pow(2.0, cents / 1200.0);
         g.length = juce::jmax(2, (int) std::lround((double) s.sizeMs * 0.001 * hostRate));
         g.age = 0;
+        const double step = juce::MathConstants<double>::twoPi / (double) g.length;
+        g.cosStep = std::cos(step);
+        g.sinStep = std::sin(step);
+        g.cosPhase = std::cos(0.5 * step);   // 窓は (age + 0.5) / length の位置
+        g.sinPhase = std::sin(0.5 * step);
         // 左右のばらつき（等パワー。0 で中央）
         const double side = (double) s.pan * (2.0 * grainRandom.nextDouble() - 1.0);
         const double angle = (side + 1.0) * juce::MathConstants<double>::pi * 0.25;
@@ -352,9 +359,9 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
     const double step = stepPerSample();
     const double density = juce::jmax(0.1, (double) s.density);
     const double interval = hostRate / density;   // 粒の間隔の平均（出力のサンプル数）
-    // 粒の重なりの数（平均）で割る：粒どうしは位相がそろわないので、大きさは √(重なり) で増える（Beads と同じ考え方）
-    const float norm = (float) (1.0 / std::sqrt(juce::jmax(1.0, density * (double) s.sizeMs * 0.001)));
-    const double pi = juce::MathConstants<double>::pi;
+    // 粒の重なりの数（平均）で割る：粒どうしは位相がそろわないので、大きさは √(重なり) で増える（Beads と同じ考え方）。
+    // ハン窓の 2 乗の平均 3/8 も割り、GRAIN のオン・オフで大きさをそろえる。重なりが 1 より少ないまばらな粒は、それ以上は上げない
+    const float norm = (float) (1.0 / std::sqrt(0.375 * juce::jmax(1.0, density * (double) s.sizeMs * 0.001)));
     for (int t = startSample; t < startSample + numSamples; ++t)
     {
         if (! playheadEnded && (position > last || position < 0.0))
@@ -377,7 +384,10 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
         {
             if (! g.active)
                 continue;
-            const float w = 0.5f * (1.0f - (float) std::cos(2.0 * pi * ((double) g.age + 0.5) / (double) g.length));
+            const float w = 0.5f * (1.0f - (float) g.cosPhase);
+            const double c = g.cosPhase * g.cosStep - g.sinPhase * g.sinStep;
+            g.sinPhase = g.sinPhase * g.cosStep + g.cosPhase * g.sinStep;
+            g.cosPhase = c;
             if (g.position >= startPosition && g.position < endPosition)
             {
                 const float l = readChannel(0, g.position);

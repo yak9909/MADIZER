@@ -170,14 +170,18 @@ private:
         double position = 0.0, rate = 1.0;   // 素材の読む位置と、出力 1 サンプルでの進み
         int age = 0, length = 1;             // 出力のサンプル数
         float left = 1.0f, right = 1.0f;     // 左右の倍率（PAN のばらつき）
+        // ハン窓 0.5 × (1 − cos θ) の cos θ・sin θ を、1 サンプルごとに回して求める（粒ごと・サンプルごとに cos を呼ばない）
+        double cosPhase = 1.0, sinPhase = 0.0, cosStep = 1.0, sinStep = 0.0;
     };
 public:
     static constexpr int maxGrains = 32;     // ボイス 1 つの粒の上限（ユニゾンでは数で割る）
     int activeGrainCount() const;
     void setGrainCap(int cap) { grainCap = juce::jlimit(1, maxGrains, cap); }
+    void setGrainBudget(int* budget) { grainBudget = budget; }   // 全体の上限の残り（エンジンが持つ。なければ全体の上限なし）
 private:
     std::array<Grain, maxGrains> grains;
     int grainCap = maxGrains;
+    int* grainBudget = nullptr;
     double nextOnset = 0.0;           // 次の粒までの出力のサンプル数
     bool playheadEnded = false;       // 再生位置が範囲の終わりを過ぎた（新しい粒を作らない）
     juce::Random grainRandom;

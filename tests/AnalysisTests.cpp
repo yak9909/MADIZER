@@ -439,8 +439,8 @@ TEST_CASE("PSOLA output repeats cleanly at the target period (no roughness, 2026
             REQUIRE(r > 0.999);   // 2026-12-12 より前の形（2 周期の窓）は 0.996
             REQUIRE(ripple < 0.05);
         }
-        // 基本波が一番強いのこぎり波は、フォルマントを保って高くすると倍音が減るぶん下がる（+12 半音で約 −4 dB）。
-        // 声に近い音（フォルマントの山が強い）でそろえる補正にしたため（下のテスト）
+        // 基本波が一番強いのこぎり波は、フォルマントを保って高くすると倍音が減るぶん下がる（+12 半音で約 −4 dB。補正の前は約 −1 dB）。
+        // 声に近い音（フォルマントの山が強い）でそろえる補正にしたため（下のテスト。補正の前は +12 半音で約 +2 dB）
         REQUIRE(std::abs(db) < 5.0);
     }
 }
@@ -1092,4 +1092,57 @@ TEST_CASE("grains respect the cap and PAN spreads them", "[grain]")
     REQUIRE(diff > 1.0);   // 左右がそろわない
     const auto unison = runGrain(g, 60, 1.0f, 0.5, 4);
     REQUIRE(unison.maxGrains <= SamplerVoice::maxGrains);   // ユニゾンでもノート 1 つで上限まで
+}
+
+TEST_CASE("turning GRAIN on keeps about the same loudness as plain Resample", "[grain]")
+{
+    GrainSettings g;   // 初期値（80 ms・25 粒/秒・SPRAY 10 ms）
+    g.sprayMs = 10.0f;
+    const auto grains = runGrain(g, 60, 1.0f, 1.0);
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaterial(pool.get(id));
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+    std::vector<float> plain;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; b < 80; ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        plain.insert(plain.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+    }
+    const double diff = 20.0 * std::log10(rmsOf(grains.left, 4410, 35000) / rmsOf(plain, 4410, 35000));
+    std::cout << "GRAIN on vs off: " << diff << " dB\n";
+    REQUIRE(std::abs(diff) < 2.0);
+}
+
+TEST_CASE("all voices together play at most Engine::maxGrainsTotal grains", "[grain]")
+{
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaxVoices(64);
+    engine.setMaterial(pool.get(id));
+    PlaybackSettings p;
+    p.grain.on = true;
+    p.grain.sizeMs = 500.0f;
+    p.grain.density = 200.0f;
+    engine.setPlayback(p);
+    juce::MidiBuffer midi;
+    for (int k = 0; k < 16; ++k)
+        midi.addEvent(juce::MidiMessage::noteOn(1, 40 + k, 1.0f), 0);
+    juce::AudioBuffer<float> block(2, 512);
+    int most = 0;
+    for (int b = 0; b < 40; ++b)
+    {
+        engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+        most = std::max(most, engine.activeGrainCount());
+    }
+    REQUIRE(most <= Engine::maxGrainsTotal);
+    REQUIRE(most >= Engine::maxGrainsTotal - 16);
 }

@@ -550,13 +550,20 @@ void MadizerAudioProcessorEditor::applyState(const juce::var& state, bool setPar
                         }
     // 先に部品の中の状態を戻し（スライスの数・出しているレイヤーが決まる）、そのあとで部品の値を戻す
     // PRE は MAIN のあと：分け直しの回数を MAIN の区切りと合わせて戻してから、スライスのチェーンを戻す
-    int index = 0;
+    // 部品の中の状態と部品の値は並び順で当てるので、数が今の画面と違う写し（部品を足す前に保存したもの）は当てない。
+    // 当てると、足した所より後ろの部品に 1 つずつずれた値が入る（2026-12-12）。音に効く値はパラメータ（APVTS と layers.params）で戻る
+    juce::Array<juce::var> currentHolders, currentValues;
     for (auto* root : abRoots())
-        loadHolders(*root, *holders, index);
+        collectState(*root, currentHolders, currentValues);
+    int index = 0;
+    if (holders->size() == currentHolders.size())
+        for (auto* root : abRoots())
+            loadHolders(*root, *holders, index);
     preStates[(size_t) shownLayer()] = juce::var();
     index = 0;
-    for (auto* root : abRoots())
-        loadValues(*root, *values, index);
+    if (values->size() == currentValues.size())
+        for (auto* root : abRoots())
+            loadValues(*root, *values, index);
     // A/B の切り替え・貼り付け：出しているレイヤーのつまみをつなぐ（値はさきほどパラメータに入れた）。
     // 写しを戻すとき（画面を開く・DAW がプロジェクトを開く）は、このあと attachParameters がつなぐ
     if (setParameters)

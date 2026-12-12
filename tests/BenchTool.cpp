@@ -280,8 +280,8 @@ TEST_CASE("measure playback methods", "[.][bench]")
                      { (madizer::ModSource) ((int) madizer::ModSource::env1 + 1), madizer::ModTarget::crs, 0.1f, false },
                      { madizer::ModSource::macro1, madizer::lfoTarget(0, 0), 0.3f, false } };
     for (const bool withLinks : { false, true })
-    for (const int method : { 0, 1, 2, 3, 4, 5 })   // 4 はリサンプル再生 ＋ STRETCH、5 は ＋ GRAIN（80 ms・50 粒/秒＝重なり 4）
-        for (const auto [notes, unison] : { std::pair { 8, 1 }, std::pair { 1, 16 }, std::pair { 8, 16 } })
+    for (const int method : { 0, 1, 2, 3, 4, 5, 6 })   // 4 はリサンプル再生 ＋ STRETCH、5 は ＋ GRAIN（80 ms・50 粒/秒＝重なり 4）、6 は GRAIN の上限（500 ms・200 粒/秒）
+        for (const auto [notes, unison] : { std::pair { 8, 1 }, std::pair { 16, 1 }, std::pair { 1, 16 }, std::pair { 8, 16 } })
         {
             madizer::Engine engine;
             engine.prepare(fs, 512);
@@ -292,8 +292,9 @@ TEST_CASE("measure playback methods", "[.][bench]")
             madizer::PlaybackSettings p;
             p.method = method >= 4 ? madizer::PlaybackMethod::resample : (madizer::PlaybackMethod) method;
             p.stretch = method == 4;
-            p.grain.on = method == 5;
-            p.grain.density = 50.0f;
+            p.grain.on = method >= 5;
+            p.grain.density = method == 6 ? 200.0f : 50.0f;
+            p.grain.sizeMs = method == 6 ? 500.0f : 80.0f;
             p.grain.sprayMs = 10.0f;
             engine.setPlayback(p);
             engine.setUnison({ unison, 0.3f, 0.5f, 0.0f });
@@ -320,7 +321,7 @@ TEST_CASE("measure playback methods", "[.][bench]")
                         worstMs = std::max(worstMs, blockMs);
                 }
             });
-            std::cout << (withLinks ? "[4 links] " : "") << (method == 4 ? juce::String ("Resample+STRETCH") : method == 5 ? juce::String ("Resample+GRAIN") : madizer::params::playbackNames[method]) << " " << notes << " notes x UNI " << unison << ": " << ms
+            std::cout << (withLinks ? "[4 links] " : "") << (method == 4 ? juce::String ("Resample+STRETCH") : method == 5 ? juce::String ("Resample+GRAIN") : method == 6 ? juce::String ("Resample+GRAIN max") : madizer::params::playbackNames[method]) << " " << notes << " notes x UNI " << unison << ": " << ms
                       << " ms per second (" << ms / 10.0 << " % of real time), first block " << firstMs << " ms, worst later block " << worstMs << " ms\n";
         }
 }

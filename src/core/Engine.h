@@ -48,8 +48,13 @@ public:
     {
         layers[0].enabled = true;
         for (auto& v : voices)
+        {
             v.setStretchPool(&stretchPool);
+            v.setGrainBudget(&grainBudget);
+        }
     }
+    // 粒の全体の上限（全ボイスの合計。ノート 1 つの上限 SamplerVoice::maxGrains とは別。CPU の計測で決めた。D-095）
+    static constexpr int maxGrainsTotal = 256;
 
     void prepare(double hostSampleRate, int maxBlockSize);
     void setMaterial(MaterialPtr material, int layer = 0);   // メッセージスレッドから
@@ -145,6 +150,7 @@ private:
     void render(juce::AudioBuffer<float>& out, int start, int count);
 
     StretchPool stretchPool;   // voices より前に作り、あとで壊す
+    int grainBudget = maxGrainsTotal;   // この区切りで、あといくつ粒を作れるか（オーディオスレッドだけ）
     std::array<SamplerVoice, kMaxVoices> voices;
 
     // レイヤー 1 つ（M6）。atomic の 4 つはメッセージスレッドから、ほかはオーディオスレッドから

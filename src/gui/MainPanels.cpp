@@ -225,6 +225,7 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     // グラニュラー（2026-12-12）：見出しの右の SOUND / GRAIN で、ピッチ〜ユニゾンの段と入れ替えて出す（ENV・LFO の番号の切り替えと同じ形）。
     // 並びは Serum 2 の Granular と同じく、上の段に粒の作り方（SIZE・DENSITY）、下の段に粒ごとのばらつき（SPRAY・PITCH・PAN）
     pageTabs.fontHeight = 10.5f;
+    pageTabs.getProperties().set("ab-skip", true);   // 表示の選択なので A/B に入れない
     pageTabs.onChange = [this](int index) { showPage(index); };
     addAndMakeVisible(pageTabs);
     grainSize = std::make_unique<Knob>("SIZE", 5.0, 1000.0, 80.0, " ms");
