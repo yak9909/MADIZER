@@ -44,7 +44,12 @@ class Engine
 public:
     static constexpr int kMaxVoices = 64;
     static constexpr int numLayers = 4;
-    Engine() { layers[0].enabled = true; }
+    Engine()
+    {
+        layers[0].enabled = true;
+        for (auto& v : voices)
+            v.setStretchPool(&stretchPool);
+    }
 
     void prepare(double hostSampleRate, int maxBlockSize);
     void setMaterial(MaterialPtr material, int layer = 0);   // メッセージスレッドから
@@ -91,6 +96,13 @@ public:
     void process(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi);   // out を消してから描く
     int activeVoiceCount() const;
 
+    // タイムストレッチ（2026-12-12）：同時に鳴らせる STRETCH のボイスは StretchPool::size まで（超えたら一番古いものを奪う）。
+    // 鳴らし始めの計算を裏のスレッドで行うには、メッセージスレッドで startStretchWorkers を呼び、
+    // オーディオスレッドで setRealtime(true) にする（書き出しのときは false：その場で計算してサンプル単位でそろえる）
+    void startStretchWorkers(int threads) { stretchPool.startWorkers(threads); }
+    void setRealtime(bool realtime) { stretchPool.setAsync(realtime); }
+    int stretchSlotsInUse() const { return stretchPool.inUse(); }
+
 private:
     void handle(const juce::MidiMessage& m);
     void noteOn(int note, float velocity);
@@ -125,6 +137,7 @@ private:
     std::int64_t lastStepTime = 0, eventTime = 0, blockTime = 0;
     void render(juce::AudioBuffer<float>& out, int start, int count);
 
+    StretchPool stretchPool;   // voices より前に作り、あとで壊す
     std::array<SamplerVoice, kMaxVoices> voices;
 
     // レイヤー 1 つ（M6）。atomic の 4 つはメッセージスレッドから、ほかはオーディオスレッドから

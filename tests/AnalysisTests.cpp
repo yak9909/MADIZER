@@ -652,3 +652,99 @@ TEST_CASE("time stretch keeps the formant by KEEP when the pitch changes")
     REQUIRE(keptCentroid < 1500.0);    // 元の山（1000 Hz）の近く
     REQUIRE(movedCentroid > 1700.0);   // 高さと一緒に 2000 Hz の方へ
 }
+
+namespace
+{
+// 実時間の速さでブロックを描き（ブロックごとに眠る）、ノートを押してから最初に音が出たサンプルを返す
+struct LiveStretch
+{
+    MaterialPool pool;
+    Engine engine;
+    explicit LiveStretch(int unison = 1)
+    {
+        const double fs = 44100.0;
+        const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+        engine.prepare(fs, 512);
+        engine.setMaxVoices(64);
+        engine.setMaterial(pool.get(id));
+        PlaybackSettings p;
+        p.stretch = true;
+        engine.setPlayback(p);
+        engine.setUnison({ unison, 0.3f, 0.5f, 0.0f });
+        engine.startStretchWorkers(3);
+        engine.setRealtime(true);
+    }
+    // 返すのは最初に音が出たサンプル（出なければ -1）。out に左を足していく
+    int play(const juce::MidiBuffer& midi, int blocks, std::vector<float>* out = nullptr)
+    {
+        juce::AudioBuffer<float> block(2, 512);
+        int first = -1;
+        for (int b = 0; b < blocks; ++b)
+        {
+            engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+            for (int i = 0; i < 512 && first < 0; ++i)
+                if (std::abs(block.getSample(0, i)) > 1e-6f)
+                    first = b * 512 + i;
+            if (out != nullptr)
+                out->insert(out->end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+            juce::Thread::sleep(11);   // 512 サンプル ≒ 11.6 ms
+        }
+        return first;
+    }
+};
+} // namespace
+
+TEST_CASE("time stretch starts on worker threads within a few blocks", "[stretch][threads]")
+{
+    for (const auto [notes, unison] : { std::pair { 1, 1 }, std::pair { 8, 1 }, std::pair { 1, 4 } })
+    {
+        LiveStretch live(unison);
+        juce::MidiBuffer midi;
+        for (int k = 0; k < notes; ++k)
+            midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
+        const int first = live.play(midi, 12);
+        INFO(notes << " notes x UNI " << unison << ": first sound at sample " << first);
+        REQUIRE(first >= 512);          // 最初のブロックは計算を待って無音
+        REQUIRE(first < 4 * 512);       // 1〜3 ブロックで鳴り出す
+        UNSCOPED_INFO("stretch start latency " << notes << "x" << unison << ": " << first);
+        REQUIRE(live.engine.stretchSlotsInUse() == notes * unison);
+    }
+}
+
+TEST_CASE("stealing a voice while its stretch is being computed plays only the new note", "[stretch][threads]")
+{
+    LiveStretch live;
+    live.engine.setMaxVoices(1);
+    juce::MidiBuffer first, second;
+    first.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+    second.addEvent(juce::MidiMessage::noteOn(1, 72, 1.0f), 0);
+    juce::AudioBuffer<float> block(2, 512);
+    live.engine.process(block, first);    // 60 の計算を頼んだところで
+    live.engine.process(block, second);   // 同じボイスを 72 に奪う
+    std::vector<float> out;
+    live.play({}, 40, &out);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, slice(out, 0.05, 0.4, 44100.0), 44100.0)) == Catch::Approx(440.0).epsilon(0.02));
+    REQUIRE(live.engine.activeVoiceCount() == 1);
+    REQUIRE(live.engine.stretchSlotsInUse() == 1);   // 奪われた計算の置き場は、終わったところで空いた
+}
+
+TEST_CASE("at most StretchPool::size voices time-stretch at once; the oldest is stolen", "[stretch]")
+{
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+    Engine engine;
+    engine.prepare(fs, 512);
+    engine.setMaxVoices(64);
+    engine.setMaterial(pool.get(id));
+    PlaybackSettings p;
+    p.stretch = true;
+    engine.setPlayback(p);
+    juce::MidiBuffer midi;
+    for (int k = 0; k < StretchPool::size + 4; ++k)
+        midi.addEvent(juce::MidiMessage::noteOn(1, 40 + k, 1.0f), 0);
+    juce::AudioBuffer<float> block(2, 512);
+    engine.process(block, midi);
+    REQUIRE(engine.stretchSlotsInUse() == StretchPool::size);
+    REQUIRE(engine.activeVoiceCount() == StretchPool::size);
+}

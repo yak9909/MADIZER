@@ -9,7 +9,6 @@ void SamplerVoice::setSampleRate(double hostSampleRate)
     hostRate = hostSampleRate;
     adsr.setSampleRate(hostSampleRate);
     gainLeft.reset(hostSampleRate, 0.02);
-    stretcher.prepare(hostSampleRate);
     gainRight.reset(hostSampleRate, 0.02);
 }
 
@@ -37,7 +36,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     released = releaseAtLoop = skipLoop = false;
     psola.reset();
     resynth.reset();
-    stretchStarted = sourceEnded = false;
+    stretchStarted = sourceEnded = stretchWaiting = false;
     stretchDebt = 0.0;
     tailLeft = 0;
     wavePhase = 0.0;
@@ -51,6 +50,11 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     gainLeft.setCurrentAndTargetValue(gainLeft.getTargetValue());
     gainRight.setCurrentAndTargetValue(gainRight.getTargetValue());
     active = material != nullptr && end > start;
+    if (! active && stretchSlot >= 0 && stretchPool != nullptr)   // 鳴らせないなら借りた置き場を返す
+    {
+        stretchPool->release(stretchSlot);
+        stretchSlot = -1;
+    }
 }
 
 void SamplerVoice::moveStart(double newPosition)
@@ -118,6 +122,10 @@ void SamplerVoice::noteOff()
 void SamplerVoice::kill()
 {
     active = false;
+    stretchWaiting = false;
+    if (stretchSlot >= 0 && stretchPool != nullptr)   // 置き場を返す（計算中なら、裏が終わったところで空く）
+        stretchPool->release(stretchSlot);
+    stretchSlot = -1;
     adsr.reset();
     for (auto& e : modEnvs)
         e.reset();
@@ -197,7 +205,7 @@ void SamplerVoice::advanceLoop()
     }
 }
 
-int SamplerVoice::gatherStretchInput(int count)
+int SamplerVoice::gatherStretchInput(Stretcher& stretcher, int count)
 {
     count = juce::jlimit(0, Stretcher::maxInput, count);
     float* left = stretcher.input(0);
@@ -231,7 +239,17 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     const double sourcePerHost = material->sampleRate / hostRate;
     // 出力 1 に対する入力（素材のサンプル）の数。素材とホストのサンプルレートが違っても、SPEED 100% で元の長さ
     const double rate = juce::jmax(0.0, (double) playback.speed) * sourcePerHost;
+    auto& stretcher = stretchPool->at(stretchSlot);
+    // 裏で鳴らし始めの計算を待っている間は、置き場に触らず無音（ENV も進めない。立ち上がりを削らないため）
+    if (stretchWaiting)
+    {
+        if (! stretchPool->takeReady(stretchSlot))
+            return;
+        stretchWaiting = false;
+    }
     const double pitchScale = ratio / sourcePerHost;
+    if (! stretchStarted)
+        stretcher.setStereo(material->audio.getNumChannels() > 1);   // モノラルの素材は 1 チャンネルで計算する
     stretcher.setTranspose(ratio);
     // compensate で高さを変えてもフォルマントを保ち、そこから (高さ)^(1 − KEEP) と SHIFT だけ動かす。
     // サンプルレートの違いの分（入力をホストのサンプルレートの音として扱う）も戻す
@@ -242,7 +260,11 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     {
         stretchStarted = true;
         const int n = stretcher.startLength(juce::jmax(0.01, rate));
-        stretcher.start(gatherStretchInput(n));
+        if (stretchPool->requestStart(stretchSlot, gatherStretchInput(stretcher, n)))
+        {
+            stretchWaiting = true;   // 次のブロックから、計算が終わっていれば鳴らす
+            return;
+        }
     }
     const int outputChannels = out.getNumChannels();
     int done = 0;
@@ -252,7 +274,7 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
         stretchDebt += rate * (double) n;
         const int inputs = juce::jmin(Stretcher::maxInput, (int) stretchDebt);
         stretchDebt -= inputs;
-        stretcher.process(gatherStretchInput(inputs), n);
+        stretcher.process(gatherStretchInput(stretcher, inputs), n);
         if (sourceEnded && tailLeft == 0)
             tailLeft = stretcher.outputLatency() + (int) (0.05 * hostRate);
         const float* l = stretcher.output(0);

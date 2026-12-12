@@ -6,7 +6,7 @@
 #include "core/Psola.h"
 #include "core/Resynth.h"
 #include "core/Wavetable.h"
-#include "core/Stretcher.h"
+#include "core/StretchPool.h"
 #include "core/RegionMap.h"
 
 #include <array>
@@ -54,7 +54,12 @@ public:
     void setPlayback(const PlaybackSettings& s) { playback = s; }
     void setAnalysis(AnalysisPtr a) { analysis = std::move(a); }
     void setWavetable(WavetablePtr w) { wavetable = std::move(w); }
-    void setStretch(RegionMapPtr map) { stretchMap = std::move(map); }   // 伸び縮みの印（PSOLA・再合成だけ。D-076）
+    void setStretch(RegionMapPtr map) { stretchMap = std::move(map); }   // 伸び縮みの印（PSOLA・再合成・タイムストレッチ。D-076）
+    // タイムストレッチの置き場（エンジンが持つ）と、鳴らし始めに借りた置き場の番号（noteOn の前に。kill で返す）
+    void setStretchPool(StretchPool* pool) { stretchPool = pool; }
+    void attachStretchSlot(int slot) { stretchSlot = slot; }
+    int stretchSlotIndex() const { return stretchSlot; }
+    bool isWaitingForStretch() const { return stretchWaiting; }
     // pitchNote は高さを決めるノート（分けないときは押したノート、分けたときは基準の 60）
     void noteOn(int midiNote, float velocity, MaterialPtr material, double ratio, const AdsrSettings& env, std::uint64_t order,
                 const RegionSpec& region = {}, int pitchNote = -1);
@@ -138,11 +143,16 @@ private:
     void advanceLoop();      // 進めたあと、ループ・抜け方・Trigger の決まりを当てはめる
 
     double stepPerSample() const;   // 出力 1 サンプルで読む位置が進む量（向きを除く）
-    // タイムストレッチ（リサンプル再生で STRETCH がオンのとき）。入力は素材を 1 サンプルずつ詰める
-    bool usesStretch() const { return playback.method == PlaybackMethod::resample && playback.stretch && material != nullptr; }
-    int gatherStretchInput(int count);   // 素材から count 個を詰める（ループ・抜け方・Trigger の決まりは advanceLoop）。終わりのあとは 0
+    // タイムストレッチ（リサンプル再生で STRETCH がオンで、置き場から借りられたとき）。入力は素材を 1 サンプルずつ詰める
+    bool usesStretch() const
+    {
+        return playback.method == PlaybackMethod::resample && playback.stretch && material != nullptr && stretchSlot >= 0;
+    }
+    int gatherStretchInput(Stretcher& st, int count);   // 素材から count 個を詰める（ループ・抜け方・Trigger の決まりは advanceLoop）。終わりのあとは 0
     void renderStretch(juce::AudioBuffer<float>& out, int startSample, int numSamples);
-    Stretcher stretcher;
+    StretchPool* stretchPool = nullptr;
+    int stretchSlot = -1;          // 借りている置き場（なければ -1）
+    bool stretchWaiting = false;   // 鳴らし始めの計算を裏で待っている（そのあいだ無音で、ENV も進めない）
     bool stretchStarted = false, sourceEnded = false;
     double stretchDebt = 0.0;   // 詰める入力の端数
     int tailLeft = 0;           // 素材が終わってから鳴らす残り（出力の遅れのぶん）

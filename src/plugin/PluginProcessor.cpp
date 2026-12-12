@@ -31,6 +31,8 @@ MadizerAudioProcessor::MadizerAudioProcessor()
 void MadizerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     engine.prepare(sampleRate, samplesPerBlock);
+    // タイムストレッチの鳴らし始めを計算する裏のスレッド（3 本。コアが少なければ減らす）
+    engine.startStretchWorkers(juce::jlimit(1, 3, juce::SystemStats::getNumCpus() - 1));
     guiMidi.reset(sampleRate);
     guiBlock.ensureSize(4096);
     combined.ensureSize(8192);
@@ -106,6 +108,7 @@ void MadizerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     keyboardState.processNextMidiBuffer(combined, 0, n, true);
 
     applyParameters();
+    engine.setRealtime(! isNonRealtime());   // 書き出しのときは鳴らし始めをその場で計算する（遅れなし）
     engine.process(buffer, combined);
 }
 

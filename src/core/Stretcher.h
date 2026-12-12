@@ -16,6 +16,9 @@ public:
     Stretcher(Stretcher&&) noexcept;   // ボイスを値で動かせるように（テストの startedVoice など）
     Stretcher& operator=(Stretcher&&) noexcept;
     void prepare(double hostRate);   // メッセージスレッド（Engine::prepare）
+    // モノラル（1 チャンネルで計算し、右も左と同じ）かステレオか。鳴らし始め（start の前）に決める。初期はステレオ
+    void setStereo(bool stereo);
+    bool isStereo() const;
     static constexpr int maxInput = 1 << 15;   // 1 回に詰められる入力の数（チャンネルごと）
 
     float* input(int channel);                 // 入力を詰める所（2 チャンネル）

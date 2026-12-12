@@ -52,6 +52,7 @@ void Engine::prepare(double hostSampleRate, int)
         v.kill();
         v.setSampleRate(hostSampleRate);
     }
+    stretchPool.prepare(hostSampleRate);
     masterGain.reset(hostSampleRate, 0.02);
     masterGain.setCurrentAndTargetValue(masterGain.getTargetValue());
 }
@@ -555,6 +556,27 @@ void Engine::startOneVoice(int layer, int note, float velocity, MaterialPtr mate
         target->kill();
     }
     const auto& l = at(layer);
+    if (l.playback.method == PlaybackMethod::resample && l.playback.stretch)
+    {
+        // タイムストレッチの置き場を借りる。空きがなければ、計算を待っていない STRETCH のボイスのうち一番古いものを奪う
+        int slot = stretchPool.acquire();
+        if (slot < 0)
+        {
+            SamplerVoice* oldest = nullptr;
+            for (auto& v : voices)
+                if (&v != target && v.isActive() && v.stretchSlotIndex() >= 0 && ! stretchPool.isBusy(v.stretchSlotIndex())
+                    && (oldest == nullptr || v.order() < oldest->order()))
+                    oldest = &v;
+            if (oldest != nullptr)
+            {
+                oldest->kill();
+                slot = stretchPool.acquire();
+            }
+        }
+        if (slot < 0)
+            return;   // 全部が鳴らし始めの計算を待っている：このボイスは鳴らさない
+        target->attachStretchSlot(slot);
+    }
     PitchSettings p = l.pitch;
     const double ratio = playbackRatio(computeSemitoneOffset(p, pitchNote, pitchBend) + region.tuneSemitones,
                                        material->sampleRate, hostRate);

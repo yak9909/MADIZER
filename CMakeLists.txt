@@ -54,6 +54,7 @@ target_sources(MADIZER PRIVATE
     src/core/Resynth.cpp
     src/core/Modulation.cpp
     src/core/Stretcher.cpp
+    src/core/StretchPool.cpp
     src/plugin/Parameters.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp

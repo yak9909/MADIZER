@@ -304,7 +304,7 @@ TEST_CASE("measure playback methods", "[.][bench]")
                 midi.addEvent(juce::MidiMessage::noteOn(1, 48 + k * 3, 1.0f), 0);
             juce::AudioBuffer<float> block(2, 512);
             // 平均のほかに、最初のブロック（鳴らし始め）と一番重いブロックの時間。512 サンプルは 11.6 ms
-            double firstMs = 0.0, worstMs = 0.0;
+            double firstMs = 0.0, worstMs = 0.0;   // worstMs は最初のブロックを除く
             const auto ms = averageMs(1, [&] {
                 for (int b = 0; b < (int) (fs / 512); ++b)
                 {
@@ -313,11 +313,12 @@ TEST_CASE("measure playback methods", "[.][bench]")
                     const double blockMs = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - t0) * 1000.0;
                     if (b == 0)
                         firstMs = blockMs;
-                    worstMs = std::max(worstMs, blockMs);
+                    else
+                        worstMs = std::max(worstMs, blockMs);
                 }
             });
             std::cout << (withLinks ? "[4 links] " : "") << (method == 4 ? juce::String ("Resample+STRETCH") : madizer::params::playbackNames[method]) << " " << notes << " notes x UNI " << unison << ": " << ms
-                      << " ms per second (" << ms / 10.0 << " % of real time), first block " << firstMs << " ms, worst block " << worstMs << " ms\n";
+                      << " ms per second (" << ms / 10.0 << " % of real time), first block " << firstMs << " ms, worst later block " << worstMs << " ms\n";
         }
 }
 
@@ -349,3 +350,22 @@ TEST_CASE("measure one stretcher", "[.][bench]")
                   << " inputs, latency " << s.outputLatency() << "), steady 512 samples " << blockMs << " ms\n";
     }
 }
+
+#if JUCE_WINDOWS
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
+TEST_CASE("measure stretcher memory", "[.][bench]")
+{
+    auto privateBytes = [] {
+        PROCESS_MEMORY_COUNTERS_EX pmc {};
+        GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*) &pmc, sizeof(pmc));
+        return (double) pmc.PrivateUsage;
+    };
+    const double before = privateBytes();
+    std::vector<madizer::Stretcher> many(64);
+    for (auto& s : many)
+        s.prepare(44100.0);
+    std::cout << "stretcher memory: " << (privateBytes() - before) / 64.0 / 1024.0 << " KB each (44.1 kHz)\n";
+}
+#endif
