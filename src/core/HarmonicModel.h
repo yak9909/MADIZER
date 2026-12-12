@@ -75,6 +75,9 @@ public:
     };
     // 刻み frame の 1 周期（table は tableSize）。倍音がなければ 0 で埋めて false
     bool build(const HarmonicModel& m, int frame, const Params& p, float* table);
+    // build と同じ式で、倍音 k（1〜返り値）の大きさと位相を出す（read で読んだ値が Σ amps[k−1]·cos(k·φ + phases[k−1]) になる）。
+    // 倍音の少ない高い音で、逆 FFT の代わりに直接足すため（GRAIN の PERIOD の粒。2026-12-13）。maxCount は tableSize / 2 あれば足りる
+    static int partials(const HarmonicModel& m, int frame, const Params& p, float* amps, float* phases, int maxCount);
     static float read(const float* table, double phase);   // phase はラジアン（4 点のエルミート補間）
 
 private:

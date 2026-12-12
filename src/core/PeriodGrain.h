@@ -106,11 +106,8 @@ private:
     int untilBreath = 0;
     std::vector<float> breathWindow;
     std::uint32_t rng = 1;
-    // Resynth の GRAIN：流れごとの倍音の表と、作ったときの刻みと設定（同じなら作り直さない）
+    // Resynth の GRAIN：倍音から 1 周期を作る。倍音が少ない（高い音）ときは直接足し、多いときは逆 FFT の表から読む
     HarmonicTableBuilder harmonicBuilder;
-    std::array<std::vector<float>, maxLayers> harmonicTables;
-    std::array<int, maxLayers> harmonicFrame {};
-    std::array<HarmonicTableBuilder::Params, maxLayers> harmonicParams {};
-    std::array<bool, maxLayers> harmonicVoiced {};
+    std::vector<float> harmonicTable, harmonicWave, partialAmps, partialPhases;
 };
 } // namespace madizer

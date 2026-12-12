@@ -1485,6 +1485,83 @@ TEST_CASE("GRAIN works with PSOLA and Resynth: the lead-in uses the method, the 
     }
 }
 
+TEST_CASE("GRAIN PERIOD on a real voice: the level does not jump where the lead-in hands over to the zone", "[grain][period]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    REQUIRE(reader != nullptr);
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    MaterialPool pool;
+    const auto id = pool.add("voice", {}, fs, audio);
+    AnalysisSettings settings;
+    auto a = analyse(pool.get(id)->audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &pool.get(id)->audio);
+    REQUIRE(a != nullptr);
+    PeriodGrain probe;
+    probe.prepare();
+    PeriodGrain::Source src { &pool.get(id)->audio, a.get(), fs, 0.0, 0.0 };
+    REQUIRE(probe.start(src, 0.0, 1));
+    // 自動のゾーンは有声の始まりからなので、その前は無音に近い。ゾーンを母音の途中（自動のゾーンの頭から 0.3 秒）からにする
+    const double zoneFrom = probe.zoneFirstMark() + 0.3 * fs, zoneTo = probe.zoneLastMark();
+    PeriodGrain::Source zoned { &pool.get(id)->audio, a.get(), fs, zoneFrom, zoneTo };
+    REQUIRE(probe.start(zoned, 0.0, 1));
+    const double first = probe.zoneFirstMark();   // ここで粒に切り替わる
+    // 元の音そのものの、同じ所の大きさの変わり方（比べる基準）
+    {
+        const std::vector<float> x(audio.getReadPointer(0), audio.getReadPointer(0) + audio.getNumSamples());
+        const auto at = [&](double sec) { return (size_t) std::lround(first + sec * fs); };
+        std::cout << "PERIOD hand-over, source itself: " << 20.0 * std::log10(rmsOf(x, at(0.015), at(0.055)) / rmsOf(x, at(-0.045), at(-0.005)))
+                  << " dB\n";
+    }
+    double worst = 0.0;
+    for (const auto method : { PlaybackMethod::resample, PlaybackMethod::psola, PlaybackMethod::resynth })
+        for (const double semis : { 0.0, 7.0, -7.0 })
+        {
+            Engine engine;
+            engine.prepare(fs, 512);
+            engine.setMaterial(pool.get(id));
+            engine.setAnalysis(a);
+            PlaybackSettings p;
+            p.method = method;
+            p.grain.on = true;
+            p.grain.periodSettings.random = 0.0f;   // 最初の粒だけ（切り替えの段差だけを見る）
+            engine.setPlayback(p);
+            auto map = std::make_shared<RegionMap>();
+            map->regions.push_back({});
+            map->grainZoneStart = zoneFrom;
+            map->grainZoneEnd = zoneTo;
+            engine.setRegionMap(map);
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60 + (int) semis, 1.0f), 0);
+            const double ratio = std::pow(2.0, semis / 12.0);
+            // 切り替わる時刻：Resample は高さの倍率で進み、PSOLA・Resynth は SPEED 100%
+            const double switchAt = method == PlaybackMethod::resample ? first / ratio : first;
+            std::vector<float> out;
+            juce::AudioBuffer<float> block(2, 512);
+            for (int b = 0; b < (int) ((switchAt + 0.3 * fs) / 512); ++b)
+            {
+                engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+                out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+            }
+            const auto at = [&](double sec) { return (size_t) std::lround(switchAt + sec * fs); };
+            const double before = rmsOf(out, at(-0.045), at(-0.005)), after = rmsOf(out, at(0.015), at(0.055));
+            const double step = 20.0 * std::log10(after / before);
+            std::cout << "PERIOD hand-over, " << (method == PlaybackMethod::resample ? "Resample" : method == PlaybackMethod::psola ? "PSOLA" : "Resynth")
+                      << " " << semis << " st: " << step << " dB\n";
+            worst = std::max(worst, std::abs(step));
+        }
+    std::cout << "PERIOD hand-over worst step: " << worst << " dB\n";
+    // 2026-12-13 の値（元の音そのものは −1.8 dB）：Resample 0/+7/−7 半音 −4.0/−1.3/−5.0、PSOLA −4.0/+1.4/−4.0、Resynth −2.5/+1.4/−1.4 dB。
+    // 0 半音で元の音より約 2 dB 下がるのは Resample の PERIOD から（前からある粒の音量の問題）。悪くならないことだけを見る
+    REQUIRE(worst < 6.0);
+}
+
 TEST_CASE("Resynth PERIOD grains are built from harmonics: HARM 1 leaves a sine, the formant moves with KEEP", "[grain][period]")
 {
     const double fs = 44100.0;

@@ -173,10 +173,11 @@ void SamplerVoice::prepareLoopFade()
     if (fade < 2.0)
         return;
     loopFadeLength = fade;
-    // 相関：出ていく側 [loopEnd − F, loopEnd) と入ってくる側 [loopStart − F, loopStart) を、多くても 4096 点に間引いて比べる
+    // 相関：出ていく側 [loopEnd − F, loopEnd) と入ってくる側 [loopStart − F, loopStart) を、多くても 1024 点に間引いて比べる
+    // （鳴らし始めにオーディオスレッドで、ボイスごとに計算する。UNI 16 × 8 音でも軽く済むよう少なく）
     const auto& audio = material->audio;
     const int channels = audio.getNumChannels();
-    const int step = juce::jmax(1, (int) (fade / 4096.0));
+    const int step = juce::jmax(1, (int) (fade / 1024.0));
     double ab = 0.0, aa = 0.0, bb = 0.0;
     for (double d = 0.0; d < fade; d += step)
     {

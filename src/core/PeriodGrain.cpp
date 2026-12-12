@@ -38,8 +38,10 @@ void PeriodGrain::prepare()
     for (auto* t : { &current, &held, &fresh })
         for (auto& c : *t)
             c.assign((size_t) tableSize, 0.0f);
-    for (auto& t : harmonicTables)
-        t.assign((size_t) HarmonicTableBuilder::tableSize, 0.0f);
+    harmonicTable.assign((size_t) HarmonicTableBuilder::tableSize, 0.0f);
+    harmonicWave.assign((size_t) tableSize, 0.0f);
+    partialAmps.assign((size_t) HarmonicTableBuilder::tableSize / 2, 0.0f);
+    partialPhases.assign((size_t) HarmonicTableBuilder::tableSize / 2, 0.0f);
     breathWindow.resize((size_t) breathLength);
     for (int i = 0; i < breathLength; ++i)
         breathWindow[(size_t) i] = 0.5f - 0.5f * (float) std::cos(2.0 * pi * i / breathLength);
@@ -176,7 +178,6 @@ bool PeriodGrain::start(const Source& source, double startPosition, std::uint32_
     for (auto& g : breathGrains)
         g.age = -1;
     untilBreath = 0;
-    harmonicFrame.fill(-1);
     ready = true;
     return true;
 }
@@ -299,24 +300,44 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
                 p.nyquistHz = 0.5 * hostRate;
                 p.align = true;   // 表の頭（位相 0）を印の波形に（倍音ごとに、借りる元の倍音の印での位相）
                 p.alignPhase = model->phaseAt(centre);
-                auto& table = harmonicTables[(size_t) st];
-                if (frame != harmonicFrame[(size_t) st] || ! (p == harmonicParams[(size_t) st]))
+                const int count = HarmonicTableBuilder::partials(*model, frame, p, partialAmps.data(), partialPhases.data(),
+                                                                 (int) partialAmps.size());
+                if (count > 0)
                 {
-                    harmonicVoiced[(size_t) st] = harmonicBuilder.build(*model, frame, p, table.data());
-                    harmonicFrame[(size_t) st] = frame;
-                    harmonicParams[(size_t) st] = p;
-                }
-                if (harmonicVoiced[(size_t) st])
-                {
-                    const double phi = 0.0;   // 表の頭が印（p.align）
+                    // 点 i の位相 x = 2π(i − half) / half（印が 0）。倍音の数 × 点の数が逆 FFT（2048 点）より軽ければ直接足す
+                    // （高い音は倍音が少なく、周期が短いので表を作る回数が多い。2 オクターブ上の 16 音で逆 FFT だと実時間を超えた）
                     const double twoPi = 2.0 * pi;
+                    auto* wave = harmonicWave.data();
+                    if ((long long) count * (to - from + 1) <= 24000)
+                    {
+                        std::fill(wave + from, wave + to + 1, 0.0f);
+                        const double dx = twoPi / half;
+                        for (int k = 1; k <= count; ++k)
+                        {
+                            // 1 点ずつ e^{j·k·dx} を掛けて回す（cos を点ごとに呼ばない）
+                            const double a = partialAmps[(size_t) k - 1];
+                            const double start = partialPhases[(size_t) k - 1] + k * dx * (from - half);
+                            double re = a * std::cos(start), im = a * std::sin(start);
+                            const double c = std::cos(k * dx), s = std::sin(k * dx);
+                            for (int i = from; i <= to; ++i)
+                            {
+                                wave[i] += (float) re;
+                                const double r2 = re * c - im * s;
+                                im = re * s + im * c;
+                                re = r2;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        harmonicBuilder.build(*model, frame, p, harmonicTable.data());
+                        for (int i = from; i <= to; ++i)
+                            wave[i] = HarmonicTableBuilder::read(harmonicTable.data(), twoPi * (double) (i - half) / half);
+                    }
                     double hp = 0.0;
                     int hn = 0;
                     for (int i = half; i < 2 * half; i += 4, ++hn)
-                    {
-                        const float v = HarmonicTableBuilder::read(table.data(), phi + twoPi * (double) (i - half) / half);
-                        hp += (double) v * v;
-                    }
+                        hp += (double) wave[i] * wave[i];
                     const double hrms = std::sqrt(hp / juce::jmax(1, hn));
                     double w = 1.0 / streams;
                     if (human < 0.0 && hrms > 1e-9 && medianRms > 1e-9)
@@ -327,9 +348,8 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
                     float* right = fresh[1].data();
                     for (int i = from; i <= to; ++i)
                     {
-                        const float v = HarmonicTableBuilder::read(table.data(), phi + twoPi * (double) (i - half) / half);
-                        left[i] += gLeft * v;
-                        right[i] += gRight * v;
+                        left[i] += gLeft * wave[i];
+                        right[i] += gRight * wave[i];
                     }
                     continue;
                 }

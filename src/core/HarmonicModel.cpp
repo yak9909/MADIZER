@@ -2,6 +2,7 @@
 
 #include "core/Analysis.h"
 
+#include <array>
 #include <cmath>
 #include <complex>
 
@@ -105,15 +106,28 @@ HarmonicTableBuilder::HarmonicTableBuilder() : bins((size_t) tableSize / 2)
 
 bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params& p, float* table)
 {
-    const int count = frame >= 0 && frame < m.frames() ? m.count(frame) : 0;
-    const float hz = count > 0 ? m.f0[(size_t) frame] : 0.0f;
-    const double outHz = hz * p.pitchScale;
-    const int limit = outHz > 0.0 ? juce::jmin(p.harmonics, tableSize / 2 - 1, (int) std::floor(p.nyquistHz / outHz - 1e-9)) : 0;
-    if (count == 0 || limit < 1)
+    std::array<float, tableSize / 2> amps {}, phases {};
+    const int n = partials(m, frame, p, amps.data(), phases.data(), tableSize / 2);
+    if (n < 1)
     {
         std::fill(table, table + tableSize, 0.0f);
         return false;
     }
+    std::fill(bins.begin(), bins.end(), std::complex<float> {});
+    for (int k = 1; k <= n; ++k)
+        bins[(size_t) k] = std::polar(amps[(size_t) k - 1] * scale, phases[(size_t) k - 1] * phaseSign);
+    fft.ifft(bins.data(), table);
+    return true;
+}
+
+int HarmonicTableBuilder::partials(const HarmonicModel& m, int frame, const Params& p, float* amps, float* phases, int maxCount)
+{
+    const int count = frame >= 0 && frame < m.frames() ? m.count(frame) : 0;
+    const float hz = count > 0 ? m.f0[(size_t) frame] : 0.0f;
+    const double outHz = hz * p.pitchScale;
+    const int limit = outHz > 0.0 ? juce::jmin(p.harmonics, juce::jmin(tableSize / 2 - 1, maxCount), (int) std::floor(p.nyquistHz / outHz - 1e-9)) : 0;
+    if (count == 0 || limit < 1)
+        return 0;
     const float* amp = m.amp.data() + m.first[(size_t) frame];
     const float* logAmp = m.logAmp.data() + m.first[(size_t) frame];
     const float* rel = m.rel.data() + m.first[(size_t) frame];
@@ -122,7 +136,7 @@ bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params
     // 高さで包絡の下の倍音の数が変わるので、大きさを √(高さ ÷ フォルマント) 倍してそろえる（PSOLA と同じ考え。D-094）
     const double step = p.pitchScale / p.formant;
     const float gain = (float) std::sqrt(juce::jlimit(0.25, 4.0, step));
-    std::fill(bins.begin(), bins.end(), std::complex<float> {});
+    int written = 0;
     for (int k = 1; k <= limit; ++k)
     {
         const double idx = k * step;
@@ -148,10 +162,11 @@ bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params
         float theta = rel[source - 1];
         if (p.align)   // 借りる元の倍音の、alignPhase での位相（GRAIN の PERIOD の粒）
             theta = (float) std::fmod((double) theta + (double) source * p.alignPhase, twoPi);
-        bins[(size_t) k] = std::polar(a * gain * scale, theta * phaseSign);
+        amps[k - 1] = a * gain;
+        phases[k - 1] = theta;
+        written = k;
     }
-    fft.ifft(bins.data(), table);
-    return true;
+    return written;
 }
 
 float HarmonicTableBuilder::read(const float* table, double phase)
