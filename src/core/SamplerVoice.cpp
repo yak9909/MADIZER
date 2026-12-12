@@ -36,6 +36,8 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     looping = region.loop != RegionSpec::Loop::off && loopEnd - loopStart >= 2.0 && position < loopEnd;
     direction = 1;
     released = releaseAtLoop = skipLoop = false;
+    fadeExitLeft = 0;
+    prepareLoopFade();
     psola.reset();
     resynth.reset();
     resynthStarted = false;
@@ -44,6 +46,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     for (auto& g : grains)
         g.active = false;
     nextOnset = 0.0;   // 最初の粒は鳴らし始めにすぐ作る
+    streamWritten = 0;   // CLOUD の流れ（PSOLA・Resynth）は空から
     playheadEnded = false;
     grainRandom.setSeed((juce::int64) order * 7919 + note);   // ボイスごとに種を決める（テストの結果をそろえる）
     stretchDebt = 0.0;
@@ -105,6 +108,7 @@ void SamplerVoice::noteOff()
         release();
         if (spec.exitLoopOnRelease)
         {
+            beginLoopFadeExit();
             looping = false;
             direction = 1;
         }
@@ -117,6 +121,7 @@ void SamplerVoice::noteOff()
         // ループを抜けて（頭なら飛ばして）残りを最後まで
         if (inLoopPart)
         {
+            beginLoopFadeExit();
             looping = false;
             direction = 1;
         }
@@ -146,6 +151,95 @@ void SamplerVoice::setGain(float linearLeft, float linearRight)
 {
     gainLeft.setTargetValue(linearLeft);
     gainRight.setTargetValue(linearRight);
+}
+
+// ---- ループのクロスフェード（2026-12-13 の要望「LOOP はフェードを設定できるように。フェードアウトに入ったら、先にまた再生を
+// フェードインから重ねて、切れ目なく自然に」） ----
+// SFZ の loop_crossfade（sfizz・OpenMPT）と同じく、ループの終わりの手前 F で、ループの開始の F 手前から読んだ音を重ねる。
+// 入ってくる側はループの終わりでちょうど開始に着くので、そこで今まで通り開始へ戻ると切れ目がない（ループの長さは変わらない）。
+// 曲線は 2 つの音の相関 r に合わせる（Fink・Holters・Zölzer, DAFx 2016「Signal-matched power-complementary cross-fading」と
+// music-dsp のスレッド「Algorithms for finding seamless loops in audio」の式）：入る側 gIn、出る側 gOut を偶の部分 e と奇の部分 o に分け、
+// gIn = e + o、gOut = e − o、gIn² + gOut² + 2r·gIn·gOut = 1 になるよう e を決める。r = 1（周期に合わせた候補）なら和が 1 の線形に近く、
+// r = 0（無関係）なら等パワー。o は 0.5·sin(π(t − 0.5))（両端で傾き 0）
+void SamplerVoice::prepareLoopFade()
+{
+    loopFadeLength = 0.0;
+    loopFadeCorrelation = 1.0f;
+    if (material == nullptr || spec.loop != RegionSpec::Loop::forward || spec.loopFade <= 0.0f)
+        return;
+    const double length = loopEnd - loopStart;
+    // 入ってくる側はループの開始の F 手前から読むので、素材の頭より前は使えない（その分だけ短くする）
+    const double fade = juce::jmin((double) juce::jlimit(0.0f, 1.0f, spec.loopFade) * length, loopStart);
+    if (fade < 2.0)
+        return;
+    loopFadeLength = fade;
+    // 相関：出ていく側 [loopEnd − F, loopEnd) と入ってくる側 [loopStart − F, loopStart) を、多くても 4096 点に間引いて比べる
+    const auto& audio = material->audio;
+    const int channels = audio.getNumChannels();
+    const int step = juce::jmax(1, (int) (fade / 4096.0));
+    double ab = 0.0, aa = 0.0, bb = 0.0;
+    for (double d = 0.0; d < fade; d += step)
+    {
+        float a = 0.0f, b = 0.0f;
+        for (int c = 0; c < channels; ++c)
+        {
+            a += readChannel(c, loopEnd - fade + d);
+            b += readChannel(c, loopStart - fade + d);
+        }
+        ab += (double) a * b;
+        aa += (double) a * a;
+        bb += (double) b * b;
+    }
+    // 負の相関は 0 として扱う（等パワー。負のまま式に入れると e が大きくなりすぎる）
+    loopFadeCorrelation = aa > 1e-12 && bb > 1e-12 ? (float) juce::jlimit(0.0, 1.0, ab / std::sqrt(aa * bb)) : 0.0f;
+}
+
+bool SamplerVoice::loopFadeGains(double pos, float& out, float& in) const
+{
+    if (loopFadeLength <= 0.0 || ! looping || direction < 0 || pos < loopEnd - loopFadeLength || pos >= loopEnd)
+        return false;
+    const double t = (pos - (loopEnd - loopFadeLength)) / loopFadeLength;
+    const double r = (double) loopFadeCorrelation;
+    const double o = 0.5 * std::sin(juce::MathConstants<double>::pi * (t - 0.5));
+    const double e = std::sqrt(juce::jmax(0.0, (1.0 - 2.0 * o * o * (1.0 - r)) / (2.0 * (1.0 + r))));
+    out = (float) (e - o);
+    in = (float) (e + o);
+    return true;
+}
+
+void SamplerVoice::beginLoopFadeExit()
+{
+    float out = 1.0f, in = 0.0f;
+    if (! loopFadeGains(position, out, in))
+        return;
+    fadeExitOut = out;
+    fadeExitIn = in;
+    fadeExitOffset = loopEnd - loopStart;
+    fadeExitTotal = fadeExitLeft = juce::jmax(1, (int) (0.005 * (material != nullptr ? material->sampleRate : hostRate)));
+}
+
+void SamplerVoice::readSource(double pos, float& left, float& right)
+{
+    const int channels = material->audio.getNumChannels();
+    left = readChannel(0, pos);
+    right = channels > 1 ? readChannel(1, pos) : left;
+    float out = 1.0f, in = 0.0f;
+    double offset = loopEnd - loopStart;
+    if (fadeExitLeft > 0)
+    {
+        // ループを抜けた：入ってくる側を 5 ms で消し、出ていく側を 1 へ戻す
+        const float k = (float) fadeExitLeft / (float) fadeExitTotal;
+        out = 1.0f + (fadeExitOut - 1.0f) * k;
+        in = fadeExitIn * k;
+        offset = fadeExitOffset;
+        --fadeExitLeft;
+    }
+    else if (! loopFadeGains(pos, out, in))
+        return;
+    const float l2 = readChannel(0, pos - offset);
+    const float r2 = channels > 1 ? readChannel(1, pos - offset) : l2;
+    left = out * left + in * l2;
+    right = out * right + in * r2;
 }
 
 float SamplerVoice::readChannel(int channel, double pos) const
@@ -221,7 +315,6 @@ int SamplerVoice::gatherStretchInput(Stretcher& stretcher, int count)
     count = juce::jlimit(0, Stretcher::maxInput, count);
     float* left = stretcher.input(0);
     float* right = stretcher.input(1);
-    const int channels = material->audio.getNumChannels();
     const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
     for (int i = 0; i < count; ++i)
     {
@@ -231,8 +324,7 @@ int SamplerVoice::gatherStretchInput(Stretcher& stretcher, int count)
             left[i] = right[i] = 0.0f;
             continue;
         }
-        left[i] = readChannel(0, position);
-        right[i] = channels > 1 ? readChannel(1, position) : left[i];
+        readSource(position, left[i], right[i]);   // ループのクロスフェードを含む
         // 伸び縮みの印：今いる区間の倍率で、素材を読む速さを割る（D-076。出力の長さが伸びる）
         double advance = 1.0;
         if (stretchMap != nullptr && ! stretchMap->stretch.empty())
@@ -323,6 +415,52 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     }
 }
 
+void SamplerVoice::methodSample(double advance, double pitchScale, double formant, float& left, float& right)
+{
+    const double sourcePerHost = material->sampleRate / hostRate;
+    if (playback.method == PlaybackMethod::psola)
+    {
+        const Psola::Source source { &material->audio, analysis.get(), 1.0 / sourcePerHost };
+        psola.next(source, position, advance, pitchScale, formant, left, right);
+        return;
+    }
+    const HarmonicModel* model = analysis->harmonic.get();
+    if (model == nullptr)   // 倍音のモデルがまだない（解析中）：元の音を読む（renderAdd と同じ）
+    {
+        readSource(position, left, right);
+        return;
+    }
+    if (! resynthStarted)
+    {
+        resynth.start(*model, position, advance >= 0.0 ? 1 : -1);
+        resynthStarted = true;
+    }
+    Resynth::Settings s;
+    s.pitchScale = pitchScale;
+    s.formant = formant;
+    s.sourcePerHost = sourcePerHost;
+    s.harmonics = playback.harmonics;
+    s.noise = playback.noise;
+    resynth.next(*model, position, advance, s, left, right);
+}
+
+float SamplerVoice::readStream(int channel, double at) const
+{
+    // 書いた所より前（リングに残っている所）だけを読む（4 点のエルミート補間）
+    const auto& ring = streamRing[(size_t) channel];
+    const auto i = (std::int64_t) std::floor(at);
+    if (i - 1 < 0 || i + 2 >= streamWritten || streamWritten - (i - 1) > streamRingSize)
+        return 0.0f;
+    const float t = (float) (at - (double) i);
+    constexpr std::int64_t mask = streamRingSize - 1;
+    const float y0 = ring[(size_t) ((i - 1) & mask)], y1 = ring[(size_t) (i & mask)], y2 = ring[(size_t) ((i + 1) & mask)],
+                y3 = ring[(size_t) ((i + 2) & mask)];
+    const float c1 = 0.5f * (y2 - y0);
+    const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * t + c2) * t + c1) * t + y1;
+}
+
 int SamplerVoice::activeGrainCount() const
 {
     int n = 0;
@@ -343,11 +481,33 @@ void SamplerVoice::spawnGrain(int cap)
             continue;
         const auto& s = playback.grain;
         const double sourceRate = material->sampleRate;
-        const double spray = (double) s.sprayMs * 0.001 * sourceRate * (2.0 * grainRandom.nextDouble() - 1.0);
-        g.position = juce::jlimit(startPosition, juce::jmax(startPosition, endPosition - 1.0), position + spray);
-        const double cents = (double) s.pitchCents * (2.0 * grainRandom.nextDouble() - 1.0);
-        g.rate = ratio * std::pow(2.0, cents / 1200.0);
         g.length = juce::jmax(2, (int) std::lround((double) s.sizeMs * 0.001 * hostRate));
+        if (grainUsesMethod())
+        {
+            const double cents = (double) s.pitchCents * (2.0 * grainRandom.nextDouble() - 1.0);
+            // PSOLA・Resynth（2026-12-13）：粒は、ボイスが鳴らした流れ（高さ・フォルマントは方式が決めたもの）から読む。
+            // 流れはまだ先が書かれていないので、SPRAY は過去の側だけ（0〜SPRAY 前）。PITCH は流れを読む速さ。
+            // 速く読む粒は書く所に追いつかないよう、その分だけ前から読み始める。リングに収まらなければ粒を短くする
+            g.rate = std::pow(2.0, cents / 1200.0);
+            const double room = (double) streamRingSize - 16.0;
+            double delay = (double) s.sprayMs * 0.001 * hostRate * grainRandom.nextDouble();
+            const auto need = [&g](double d) { return d + 4.0 + (double) g.length * std::abs(g.rate - 1.0); };
+            if (need(delay) > room)
+                delay = juce::jmax(0.0, room - need(0.0));
+            if (need(delay) > room)
+                g.length = juce::jmax(2, (int) ((room - 4.0) / juce::jmax(1e-6, std::abs(g.rate - 1.0))));
+            if (g.rate > 1.0)
+                delay += (double) g.length * (g.rate - 1.0);
+            g.position = (double) streamWritten - 4.0 - delay;
+        }
+        else
+        {
+            // 乱数を引く順番は前と同じ（SPRAY、PITCH）。同じ種で同じ粒になる
+            const double spray = (double) s.sprayMs * 0.001 * sourceRate * (2.0 * grainRandom.nextDouble() - 1.0);
+            g.position = juce::jlimit(startPosition, juce::jmax(startPosition, endPosition - 1.0), position + spray);
+            const double cents = (double) s.pitchCents * (2.0 * grainRandom.nextDouble() - 1.0);
+            g.rate = ratio * std::pow(2.0, cents / 1200.0);
+        }
         g.age = 0;
         const double step = juce::MathConstants<double>::twoPi / (double) g.length;
         g.cosStep = std::cos(step);
@@ -377,10 +537,30 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
     // 粒の重なりの数（平均）で割る：粒どうしは位相がそろわないので、大きさは √(重なり) で増える（Beads と同じ考え方）。
     // ハン窓の 2 乗の平均 3/8 も割り、GRAIN のオン・オフで大きさをそろえる。重なりが 1 より少ないまばらな粒は、それ以上は上げない
     const float norm = (float) (1.0 / std::sqrt(0.375 * juce::jmax(1.0, density * (double) s.sizeMs * 0.001)));
+    // PSOLA・Resynth（2026-12-13）：再生位置をその方式で鳴らして流れに書き、粒は流れから読む
+    const bool stream = grainUsesMethod();
+    const double sourcePerHost = material->sampleRate / hostRate;
+    const double pitchScale = ratio / sourcePerHost;
+    const double formant = std::pow(2.0, ((double) playback.formantShift
+                                          + (1.0 - (double) playback.formantKeep) * 12.0 * std::log2(juce::jmax(1e-6, pitchScale))) / 12.0);
+    constexpr std::int64_t ringMask = streamRingSize - 1;
     for (int t = startSample; t < startSample + numSamples; ++t)
     {
         if (! playheadEnded && (position > last || position < 0.0))
             playheadEnded = true;
+        // 再生位置の進み：伸び縮みの印は今いる区間の倍率で割る（長さが伸びる。D-076）
+        double advance = step;
+        if (stretchMap != nullptr && ! stretchMap->stretch.empty())
+            advance = step / juce::jmax(1e-3, stretchMap->stretchRate(position));
+        if (stream)
+        {
+            float sl = 0.0f, sr = 0.0f;
+            if (! playheadEnded)
+                methodSample(advance * direction, pitchScale, formant, sl, sr);
+            streamRing[0][(size_t) (streamWritten & ringMask)] = sl;
+            streamRing[1][(size_t) (streamWritten & ringMask)] = sr;
+            ++streamWritten;
+        }
         if (! playheadEnded)
         {
             nextOnset -= 1.0;
@@ -403,7 +583,12 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
             const double c = g.cosPhase * g.cosStep - g.sinPhase * g.sinStep;
             g.sinPhase = g.sinPhase * g.cosStep + g.cosPhase * g.sinStep;
             g.cosPhase = c;
-            if (g.position >= startPosition && g.position < endPosition)
+            if (stream)
+            {
+                left += w * g.left * readStream(0, g.position);
+                right += w * g.right * readStream(1, g.position);
+            }
+            else if (g.position >= startPosition && g.position < endPosition)
             {
                 const float l = readChannel(0, g.position);
                 const float r = sourceChannels > 1 ? readChannel(1, g.position) : l;
@@ -422,12 +607,8 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
             out.addSample(0, t, left * level * gl);
         if (outChannels > 1)
             out.addSample(1, t, right * level * gr);
-        // 再生位置：伸び縮みの印は今いる区間の倍率で割る（長さが伸びる。D-076）
         if (! playheadEnded)
         {
-            double advance = step;
-            if (stretchMap != nullptr && ! stretchMap->stretch.empty())
-                advance = step / juce::jmax(1e-3, stretchMap->stretchRate(position));
             position += advance * direction;
             advanceLoop();
         }
@@ -446,6 +627,9 @@ void SamplerVoice::renderPeriodGrain(juce::AudioBuffer<float>& out, int startSam
     source.audio = &material->audio;
     source.analysis = analysis.get();
     source.hostRate = hostRate;
+    // Resynth：粒の 1 周期を倍音の表から作る（HARM が効く。2026-12-13）
+    source.harmonic = playback.method == PlaybackMethod::resynth;
+    source.harmonics = playback.harmonics;
     if (stretchMap != nullptr)
     {
         source.zoneStart = stretchMap->grainZoneStart;
@@ -471,7 +655,26 @@ void SamplerVoice::renderPeriodGrain(juce::AudioBuffer<float>& out, int startSam
     const int outChannels = out.getNumChannels();
     const int sourceChannels = material->audio.getNumChannels();
     const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
-    const double step = ratio;   // ゾーンまでは普通のリサンプル再生（高さの倍率で進む。SPEED は使わない）
+    // ゾーンまでの再生：Resample は普通のリサンプル再生（高さの倍率で進む）。PSOLA・Resynth はその方式で、SPEED で進み、
+    // 高さはキー、フォルマントは KEEP・SHIFT（ゾーンの粒と同じ。2026-12-13）
+    const bool viaMethod = grainUsesMethod();
+    const double methodStep = viaMethod ? juce::jmax(0.0, (double) playback.speed) * sourcePerHost : 0.0;
+    const auto leadStep = [&] {
+        if (! viaMethod)
+            return ratio;
+        if (stretchMap != nullptr && ! stretchMap->stretch.empty())
+            return methodStep / juce::jmax(1e-3, stretchMap->stretchRate(position));
+        return methodStep;
+    };
+    const auto leadSample = [&](double advance, float& l, float& r) {
+        if (viaMethod)
+            methodSample(advance, pitchScale, formant, l, r);
+        else
+        {
+            l = readChannel(0, position);
+            r = sourceChannels > 1 ? readChannel(1, position) : l;
+        }
+    };
     const int crossLength = juce::jmax(1, (int) (0.01 * hostRate));   // 普通の再生から粒へ 10 ms で入れ替える
     for (int t = startSample; t < startSample + numSamples; ++t)
     {
@@ -483,8 +686,8 @@ void SamplerVoice::renderPeriodGrain(juce::AudioBuffer<float>& out, int startSam
                 kill();
                 return;
             }
-            left = readChannel(0, position);
-            right = sourceChannels > 1 ? readChannel(1, position) : left;
+            const double step = leadStep();
+            leadSample(step, left, right);
             position += step;
             if (position >= periodLeadEnd)
             {
@@ -499,9 +702,10 @@ void SamplerVoice::renderPeriodGrain(juce::AudioBuffer<float>& out, int startSam
             {
                 // 粒の最初の周期はゾーンの最初の印から読むので、±0 では普通の再生とほぼ同じ波形。念のため 10 ms で入れ替える
                 const float c = 1.0f - (float) periodCross / (float) crossLength;
-                const bool inside = position <= last;
-                const float l = inside ? readChannel(0, position) : 0.0f;
-                const float r = inside ? (sourceChannels > 1 ? readChannel(1, position) : l) : 0.0f;
+                float l = 0.0f, r = 0.0f;
+                const double step = leadStep();
+                if (position <= last)
+                    leadSample(step, l, r);
                 left = c * left + (1.0f - c) * l;
                 right = c * right + (1.0f - c) * r;
                 position += step;
@@ -543,7 +747,6 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
         renderStretch(out, startSample, numSamples);
         return;
     }
-    const int sourceChannels = material->audio.getNumChannels();
     const int outChannels = out.getNumChannels();
     const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
     const double sourcePerHost = material->sampleRate / hostRate;
@@ -600,10 +803,7 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
         else if (harmonicModel != nullptr)
             resynth.next(*harmonicModel, position, advance * direction, resynthSettings, left, right);
         else
-        {
-            left = readChannel(0, position);
-            right = sourceChannels > 1 ? readChannel(1, position) : left;
-        }
+            readSource(position, left, right);   // ループのクロスフェードを含む
         if (outChannels > 0)
             out.addSample(0, s, left * level * gl);
         if (outChannels > 1)

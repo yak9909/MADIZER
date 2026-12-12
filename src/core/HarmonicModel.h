@@ -62,9 +62,15 @@ public:
         double formant = 1.0;      // フォルマントを動かす倍率（1 で元の位置。高さと一緒に動かすなら pitchScale）
         int harmonics = HarmonicModel::maxHarmonics;   // 鳴らす倍音の数の上限
         double nyquistHz = 22050.0;   // 出す側のナイキスト周波数
+        // 位相をそろえる位置（GRAIN の PERIOD の粒。2026-12-13）：align なら、倍音 k の位相を「借りる元の倍音 k' の、基本波の位相 alignPhase
+        // での位相」（k'·alignPhase + θ_k'）にし、表の頭（位相 0）がその位置の波形になる。高さを変えると k と k' が違うので、
+        // Φ で読むと粒ごとに形が変わる（印の Φ がそろっていない）。これで粒どうしが同じ形でつながる
+        bool align = false;
+        double alignPhase = 0.0;
         bool operator==(const Params& o) const
         {
-            return pitchScale == o.pitchScale && formant == o.formant && harmonics == o.harmonics && nyquistHz == o.nyquistHz;
+            return pitchScale == o.pitchScale && formant == o.formant && harmonics == o.harmonics && nyquistHz == o.nyquistHz
+                   && align == o.align && alignPhase == o.alignPhase;
         }
     };
     // 刻み frame の 1 周期（table は tableSize）。倍音がなければ 0 で埋めて false

@@ -43,6 +43,10 @@ public:
         const Analysis* analysis = nullptr;   // 周期の位置（pitchMarkTimes）と、あれば残り（harmonic）
         double hostRate = 44100.0;
         double zoneStart = 0.0, zoneEnd = 0.0;   // 素材のサンプル
+        // Resynth の GRAIN（2026-12-13）：粒の 1 周期を、素材から切り出す代わりに倍音の表（HarmonicModel）から作る。
+        // フォルマントは包絡で動かし（読む速さは変えない）、倍音は harmonics まで。表がない刻み（無声）は素材から切り出す
+        bool harmonic = false;
+        int harmonics = HarmonicModel::maxHarmonics;
     };
 
     void prepare();
@@ -102,5 +106,11 @@ private:
     int untilBreath = 0;
     std::vector<float> breathWindow;
     std::uint32_t rng = 1;
+    // Resynth の GRAIN：流れごとの倍音の表と、作ったときの刻みと設定（同じなら作り直さない）
+    HarmonicTableBuilder harmonicBuilder;
+    std::array<std::vector<float>, maxLayers> harmonicTables;
+    std::array<int, maxLayers> harmonicFrame {};
+    std::array<HarmonicTableBuilder::Params, maxLayers> harmonicParams {};
+    std::array<bool, maxLayers> harmonicVoiced {};
 };
 } // namespace madizer

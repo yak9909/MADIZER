@@ -18,6 +18,9 @@ struct RegionSpec
     juce::int64 playStart = 0;
     juce::int64 loopStart = 0, loopEnd = 0;
     Loop loop = Loop::off;
+    // ループのクロスフェード（ループの長さに対する 0〜1。前向きのループだけ。2026-12-13）。ループの終わりの手前 F で、
+    // ループの開始の F 手前から読んだ音をフェードインで重ね、終わりでちょうど開始に入れ替わる（ループの長さは変わらない）
+    float loopFade = 0.0f;
     bool trigger = false;             // Trigger（最後まで鳴らす。D-022）。false は Gate
     bool exitLoopOnRelease = false;   // 離したらループを抜ける（D-028）
     int key = 60;                     // 割り当てるキー（分けたとき。§3.2.3）

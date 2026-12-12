@@ -144,7 +144,10 @@ bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params
                 a = std::exp(l0 + (l1 - l0) * (float) fr);
             }
         }
-        const float theta = rel[juce::jlimit(1, count, (int) std::lround(idx)) - 1];
+        const int source = juce::jlimit(1, count, (int) std::lround(idx));
+        float theta = rel[source - 1];
+        if (p.align)   // 借りる元の倍音の、alignPhase での位相（GRAIN の PERIOD の粒）
+            theta = (float) std::fmod((double) theta + (double) source * p.alignPhase, twoPi);
         bins[(size_t) k] = std::polar(a * gain * scale, theta * phaseSign);
     }
     fft.ifft(bins.data(), table);

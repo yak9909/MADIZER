@@ -26,6 +26,7 @@ struct SliceSettings
     int key = 0;           // C3 からの半音
     float loopStart = 0.0f, loopEnd = 0.0f;
     int candidate = 0;     // 使っているループ候補の番号（0 が一番よいもの）。-1 は両端を手で動かしたループ
+    float loopFade = 0.0f; // ループのクロスフェード（ループの長さに対する 0〜1。0 で切れ目をそのままつなぐ。2026-12-13）
     // ループを探す範囲（D-067）。人が Ctrl ＋ドラッグで引く。引くまでは空（候補を出さない。最初から解析しない）
     float searchStart = 0.0f, searchEnd = 0.0f;
     bool hasSearchRange() const { return searchEnd > searchStart; }
@@ -489,7 +490,7 @@ public:
             const auto& s = r.settings;
             list.add(juce::Array<juce::var> { r.start, r.end, r.playStart, s.envSet, s.end, s.loop, s.loopDir,
                                               s.noteOff, s.key, s.loopStart, s.loopEnd, s.candidate,
-                                              s.searchStart, s.searchEnd, s.tune, s.volume, s.pan });
+                                              s.searchStart, s.searchEnd, s.tune, s.volume, s.pan, s.loopFade });
         }
         juce::Array<juce::var> stretches;   // 印の source, position を平らに並べる
         for (auto& m : stretchMarkers)
@@ -559,6 +560,8 @@ public:
                 s.volume = (float) item[15];
                 s.pan = (float) item[16];
             }
+            if (item.size() > 17)   // 2026-12-13 より前の保存データにはない
+                s.loopFade = juce::jlimit(0.0f, 1.0f, (float) item[17]);
             regions.push_back(r);
         }
         stretchMarkers.clear();

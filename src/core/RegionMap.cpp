@@ -81,7 +81,7 @@ juce::var toVar(const RegionMap& map)
     for (const auto& r : map.regions)
         list.add(juce::Array<juce::var> { r.start, r.end, r.playStart, r.loopStart, r.loopEnd, (int) r.loop, r.trigger,
                                           r.exitLoopOnRelease, r.key, r.tuneSemitones, r.volumeDb, r.pan, r.envSet,
-                                          r.pitchHz });
+                                          r.pitchHz, r.loopFade });
     juce::Array<juce::var> steps;
     for (const auto& step : map.steps)
     {
@@ -131,6 +131,8 @@ RegionMap regionMapFromVar(const juce::var& v)
             r.envSet = item[12];
             if (item.size() > 13)
                 r.pitchHz = item[13];
+            if (item.size() > 14)   // 2026-12-13 より前の保存データにはない
+                r.loopFade = juce::jlimit(0.0f, 1.0f, (float) item[14]);
             map.regions.push_back(r);
         }
     map.mode = (PlayMode) juce::jlimit(0, 2, (int) v.getProperty("mode", 0));

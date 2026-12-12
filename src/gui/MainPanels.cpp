@@ -242,7 +242,8 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
         b->setClickingTogglesState(true);
         addChildComponent(b);
     }
-    grainButton.setTooltip("Granular: play grains from the playhead (SPEED sets the length, the key sets the pitch)");
+    grainButton.setTooltip("Granular: play grains from the playhead (SPEED sets the length, the key sets the pitch). "
+                           "With PSOLA / Resynth the grains come from that method's sound");
     grainSyncButton.setTooltip("SYNC: grains at a steady rate. Off: random intervals around the rate");
     grainButton.onStateChange = [this] {
         if (grainShown != grainButton.getToggleState())
@@ -281,7 +282,7 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
     for (auto* k : { grainRandom.get(), grainMelt.get(), grainBreath.get(), grainHuman.get(), grainSeamWidth.get(), grainLayers.get(),
                      grainWidth.get() })
         addChildComponent(k);
-    grainNote.setText("GRAIN works with Resample", juce::dontSendNotification);
+    grainNote.setText("GRAIN works with Resample, PSOLA and Resynth", juce::dontSendNotification);
     grainNote.setFont(uiFont(10.5f));
     grainNote.setColour(juce::Label::textColourId, palette::textDim());
     grainNote.setJustificationType(juce::Justification::centred);
@@ -300,7 +301,9 @@ LayerPanel::LayerPanel() : Panel("layer", "LAYER 1")
 void LayerPanel::showMethodKnobs()
 {
     const int method = playback.getSelectedItemIndex();   // 0 Resample, 1 PSOLA, 2 Resynth, 3 Wavetable
-    const bool granular = method == 0 && grainButton.getToggleState();
+    // GRAIN は Resample・PSOLA・Resynth で使える（PSOLA・Resynth は 2026-12-13。波形テーブルでは使えない）
+    const bool grainUsable = method == 0 || method == 1 || method == 2;
+    const bool granular = grainUsable && grainButton.getToggleState();
     const bool stretching = method == 0 && stretchButton.getToggleState() && ! granular;
     stretchShown = stretchButton.getToggleState();
     grainShown = grainButton.getToggleState();
@@ -318,21 +321,21 @@ void LayerPanel::showMethodKnobs()
     frame->setVisible(false);   // 波形テーブルの位置は START で決める（2026-12-12）。FRAME はモジュレーションの先（WT POS）だけ
     wave.setVisible(method == 3);
     methodNote.setVisible(false);
-    // GRAIN のページ：Resample のときだけ使える
+    // GRAIN のページ：波形テーブルでは使えない
     for (auto* k : { grainSize.get(), grainDensity.get(), grainSpray.get(), grainPitch.get(), grainPan.get(), grainRandom.get(),
                      grainMelt.get(), grainBreath.get(), grainHuman.get(), grainSeamWidth.get(), grainLayers.get(), grainWidth.get() })
-        k->setEnabled(method == 0);
-    grainButton.setEnabled(method == 0);
-    grainSyncButton.setEnabled(method == 0);
-    grainPeriodButton.setEnabled(method == 0);
-    grainSeamButton.setEnabled(method == 0);
+        k->setEnabled(grainUsable);
+    grainButton.setEnabled(grainUsable);
+    grainSyncButton.setEnabled(grainUsable);
+    grainPeriodButton.setEnabled(grainUsable);
+    grainSeamButton.setEnabled(grainUsable);
     // PERIOD ではフォルマントが効く（粒を読む速さ。KEEP 100% で保つ）
     if (granular && grainPeriodButton.getToggleState())
     {
         keep->setEnabled(true);
         shift->setEnabled(true);
     }
-    grainNote.setVisible(page == 1 && method != 0);
+    grainNote.setVisible(page == 1 && ! grainUsable);
     resized();
 }
 
@@ -556,6 +559,26 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     prevLoop.onClick = [this] { stepCandidate(-1); };
     nextLoop.onClick = [this] { stepCandidate(+1); };
 
+    // ループのクロスフェード（2026-12-13 の要望「LOOP はフェードを設定できるように。フェードアウトに入ったら、先にまた再生を
+    // フェードインから重ねて、切れ目なく自然に」）。ループ候補の左に置く（選んでいるスライスのループの設定）
+    loopFade = std::make_unique<Knob>("FADE", 0.0, 100.0, 0.0, " %");
+    loopFade->getSlider().setComponentID("loop-fade");
+    loopFade->getSlider().setTooltip("Loop crossfade, as a share of the loop: before the loop end, the sound leading into the loop "
+                                     "start fades in over it, so the loop joins without a seam (forward loops)");
+    loopFade->onChange = [this] {
+        const int i = model.getSelected();
+        auto& s = model.region(i).settings;
+        const float value = (float) loopFade->getSlider().getValue() / 100.0f;
+        if (std::abs(value - s.loopFade) < 1e-5f)
+            return;   // 画面を合わせ直しただけ
+        s.loopFade = value;
+        if (onRegionEdited)
+            onRegionEdited();
+    };
+    // 値はスライスの設定（SampleModel）が持ち、A/B と保存もそちらで行う。部品の値の並びには入れない（前の保存の並びを崩さない）
+    loopFade->getProperties().set("ab-skip", true);
+    addAndMakeVisible(*loopFade);
+
     sliceMethod.onChange = [this] { reslice(); };
     resliceButton.onClick = [this] { reslice(); };
     // SENS を動かすとすぐ区切りが変わる（04 §3.2.1。解析はやり直さない）。分けない・手で分けるときは何もしない
@@ -657,6 +680,9 @@ void WaveformView::updateCandidateLabel()
     const bool usable = s.loop != SliceSettings::loopOff && !list.empty();
     prevLoop.setEnabled(usable && model.neighbourCandidate(i, -1) >= 0);
     nextLoop.setEnabled(usable && model.neighbourCandidate(i, +1) >= 0);
+    // FADE：選んでいるスライスの値。前向きのループがあるときだけ効く（往復・ループなしは灰色）
+    loopFade->getSlider().setValue(100.0 * s.loopFade, juce::sendNotificationSync);
+    loopFade->setEnabled(s.loop != SliceSettings::loopOff && s.loopEnd > s.loopStart && s.loopDir == 0);
 }
 
 void WaveformView::setLayerName(const juce::String& name)
@@ -1199,6 +1225,8 @@ void WaveformView::resized()
     candidateLabel.setBounds(stepper);
     bar.removeFromRight(space);
     place(autoLoopButton, bar.getRight() - 144, 144);
+    bar.removeFromRight(144 + space);
+    loopFade->setBounds(bar.removeFromRight(knobW));   // ループのクロスフェード（AUTO LOOP ALL の左）
 }
 
 void WaveformView::mouseDown(const juce::MouseEvent& e)

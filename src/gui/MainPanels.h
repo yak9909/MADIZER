@@ -259,6 +259,11 @@ private:
     float scrollStartView = 0.0f;                  // ミドルクリックでスクロールを始めたときの viewStart
     juce::ComboBox sliceMethod;
     std::unique_ptr<Knob> sensitivity;
+    // ループのクロスフェード（選んでいるスライスのループの長さに対する %。前向きのループだけ効く。2026-12-13）
+    std::unique_ptr<Knob> loopFade;
+public:
+    Knob& getLoopFade() { return *loopFade; }
+private:
     juce::TextButton resliceButton { "RE-SLICE" }, autoLoopButton { "AUTO LOOP ALL" };
     IconButton prevLoop { "previous loop", IconButton::Icon::chevronLeft }, nextLoop { "next loop", IconButton::Icon::chevronRight };
     ClickLabel sourceLabel;

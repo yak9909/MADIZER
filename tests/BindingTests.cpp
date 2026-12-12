@@ -563,8 +563,13 @@ TEST_CASE("the GRAIN page sets the layer's grain parameters and disables STRETCH
     REQUIRE(paramValue(processor, params::layerId(params::grainSize, 1).toRawUTF8()) == Approx(200.0f).margin(1.0f));
     REQUIRE(paramValue(processor, params::grainSize) == Approx(80.0f).margin(0.5f));
 
-    // PSOLA では使えない
+    // PSOLA・Resynth でも使える（D-104、2026-12-13）。波形テーブルでは使えない
     panel.getPlayback().setSelectedItemIndex(1, juce::sendNotificationSync);
+    REQUIRE(panel.knob("grainsize").isEnabled());
+    REQUIRE(panel.getGrain().isEnabled());
+    panel.getPlayback().setSelectedItemIndex(2, juce::sendNotificationSync);
+    REQUIRE(panel.getGrain().isEnabled());
+    panel.getPlayback().setSelectedItemIndex(3, juce::sendNotificationSync);
     REQUIRE_FALSE(panel.knob("grainsize").isEnabled());
     REQUIRE_FALSE(panel.getGrain().isEnabled());
 }

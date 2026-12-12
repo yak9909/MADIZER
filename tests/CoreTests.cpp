@@ -253,6 +253,101 @@ TEST_CASE("note off follows the Gate / Trigger and loop exit table (04 section 3
     }
 }
 
+// ---- ループのクロスフェード（2026-12-13） ----
+TEST_CASE("a loop crossfade fades in the sound before the loop start over the loop end", "[core]")
+{
+    auto material = test::makeMaterial(counting(1000), 48000.0);
+    RegionSpec r;
+    r.loop = RegionSpec::Loop::forward;
+    r.playStart = 120;
+    r.loopStart = 200;
+    r.loopEnd = 300;
+    r.loopFade = 0.5f;   // 50 サンプル
+    SamplerVoice v;
+    v.setSampleRate(48000.0);
+    v.noteOn(60, 1.0f, material, 1.0, flatEnv(), 1, r);
+    const auto out = voicePositions(v, 400);
+    REQUIRE(out[129] == Approx(249.0f));   // フェードの前はそのまま
+    REQUIRE(out[180] == Approx(200.0f));   // ループの長さは変わらない（終わりでちょうど開始へ）
+    // フェードの終わりは入ってくる側（開始の手前）になっていて、開始へ戻るところに段差がない
+    REQUIRE(std::abs(out[180] - out[179]) < 2.0f);
+    // フェードの途中は 2 つの間（出ていく側 pos、入ってくる側 pos − 100）
+    REQUIRE(out[155] < 275.0f);
+    REQUIRE(out[155] > 175.0f);
+}
+
+namespace
+{
+// 出力の 2 乗の平均を、ループの中のフェードの所 [loopEnd − F, loopEnd) とそれ以外に分けて比べる（dB）。
+// 鳴らし始めのフェードの前は数えない
+double fadeLevelDifferenceDb(const juce::AudioBuffer<float>& audio, float fade, int loopStart, int loopEnd, int samples)
+{
+    auto material = test::makeMaterial(audio, 48000.0);
+    RegionSpec r;
+    r.loop = RegionSpec::Loop::forward;
+    r.playStart = loopStart;
+    r.loopStart = loopStart;
+    r.loopEnd = loopEnd;
+    r.loopFade = fade;
+    SamplerVoice v;
+    v.setSampleRate(48000.0);
+    v.noteOn(60, 1.0f, material, 1.0, flatEnv(), 1, r);
+    const auto out = voicePositions(v, samples);
+    const int length = loopEnd - loopStart, f = (int) (fade * (float) length);
+    double inFade = 0.0, outside = 0.0;
+    int nIn = 0, nOut = 0;
+    for (int i = 0; i < samples; ++i)
+    {
+        const int pos = i % length;   // ループの開始からの位置
+        const double p = (double) out[(size_t) i] * out[(size_t) i];
+        if (pos >= length - f)
+            inFade += p, ++nIn;
+        else
+            outside += p, ++nOut;
+    }
+    return 10.0 * std::log10((inFade / nIn) / (outside / nOut));
+}
+} // namespace
+
+TEST_CASE("the loop crossfade keeps the level for matched loops and for unrelated noise", "[core]")
+{
+    // 周期に合わせたループ（相関がほぼ 1）：等パワーなら真ん中で +3 dB 膨らむ。相関に合わせた曲線なら 0 dB に近い
+    const auto sine = test::sine(480.0, 48000.0, 48000);   // 1 周期 100 サンプル
+    const double matched = fadeLevelDifferenceDb(sine, 0.5f, 10000, 12000, 40000);
+    // 無関係なノイズ（相関がほぼ 0）：線形なら真ん中で −3 dB へこむ。相関に合わせた曲線なら 0 dB に近い
+    juce::AudioBuffer<float> noise(1, 48000);
+    juce::Random random(42);
+    for (int i = 0; i < noise.getNumSamples(); ++i)
+        noise.setSample(0, i, random.nextFloat() * 2.0f - 1.0f);
+    const double unrelated = fadeLevelDifferenceDb(noise, 0.5f, 10000, 12000, 40000);
+    std::printf("loop fade level, in the fade - outside: matched sine %.2f dB, noise %.2f dB\n", matched, unrelated);
+    REQUIRE(std::abs(matched) < 0.3);
+    REQUIRE(std::abs(unrelated) < 0.5);
+}
+
+TEST_CASE("leaving the loop in the middle of a crossfade does not click", "[core]")
+{
+    const auto sine = test::sine(480.0, 48000.0, 48000);
+    auto material = test::makeMaterial(sine, 48000.0);
+    RegionSpec r;
+    r.loop = RegionSpec::Loop::forward;
+    r.playStart = 10000;
+    r.loopStart = 10000;
+    r.loopEnd = 12050;   // 周期に合わない長さ（入ってくる側と位相がずれる）
+    r.loopFade = 0.5f;
+    r.exitLoopOnRelease = true;
+    SamplerVoice v;
+    v.setSampleRate(48000.0);
+    v.noteOn(60, 1.0f, material, 1.0, flatEnv(1.0f), 1, r);
+    const auto before = voicePositions(v, 1500);   // フェードの真ん中（開始から 1500。フェードは 1025〜2050）
+    v.noteOff();
+    const auto after = voicePositions(v, 2000);
+    // 正弦波の 1 サンプルの変化の最大は 2π × 480 / 48000 ≒ 0.063。段差があればそれより大きく跳ぶ
+    REQUIRE(std::abs(after[0] - before.back()) < 0.1f);
+    for (size_t i = 1; i < after.size(); ++i)
+        REQUIRE(std::abs(after[i] - after[i - 1]) < 0.1f);
+}
+
 TEST_CASE("sliced region maps play the slice on its key at the original pitch", "[core]")
 {
     MaterialPool pool;

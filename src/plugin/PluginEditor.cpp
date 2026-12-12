@@ -155,7 +155,8 @@ void MadizerAudioProcessorEditor::updatePlaybackOverlay()
     Overlay o;
     const auto analysis = owner.getAnalysis(layer);
     const double n = (double) owner.getMaterialLength(layer);
-    if (method == 0 && value(params::grain) >= 0.5f && value(params::grainPeriod) >= 0.5f && n > 0.0)
+    const bool grainUsable = method >= 0 && method <= 2;   // GRAIN は Resample・PSOLA・Resynth（2026-12-13）
+    if (grainUsable && value(params::grain) >= 0.5f && value(params::grainPeriod) >= 0.5f && n > 0.0)
     {
         // GRAIN の PERIOD：ゾーン（決めていなければ、鳴らすときと同じく一番長い有声の区間）
         o.mode = Overlay::grainZone;
@@ -173,7 +174,7 @@ void MadizerAudioProcessorEditor::updatePlaybackOverlay()
             o.zoneAuto = true;
         }
     }
-    else if (method == 0 && value(params::grain) >= 0.5f && n > 0.0)
+    else if (grainUsable && value(params::grain) >= 0.5f && n > 0.0)
     {
         o.mode = Overlay::grain;
         const double rate = analysis != nullptr ? analysis->sampleRate : 44100.0;
@@ -234,6 +235,7 @@ void MadizerAudioProcessorEditor::pushRegionMap()
                           : (s.loopDir == 1 ? madizer::RegionSpec::Loop::pingPong : madizer::RegionSpec::Loop::forward);
         r.loopStart = at(s.loopStart);
         r.loopEnd = at(s.loopEnd);
+        r.loopFade = s.loopFade;
         r.trigger = s.end == 1;
         r.exitLoopOnRelease = s.noteOff == 1;
         r.key = 60 + s.key;

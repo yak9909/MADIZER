@@ -1426,6 +1426,174 @@ TEST_CASE("PERIOD grain keeps its level with LAYERS and MELT", "[grain][period]"
     }
 }
 
+TEST_CASE("GRAIN works with PSOLA and Resynth: the lead-in uses the method, the zone plays at the key (2026-12-13)", "[grain][period]")
+{
+    // 前半 220 Hz、後半 330 Hz。ゾーンを後半に置き、G3（+7 半音）で鳴らす
+    const double fs = 44100.0;
+    auto x = sawtooth(220.0, 0.5, fs);
+    const auto high = sawtooth(330.0, 0.5, fs);
+    x.insert(x.end(), high.begin(), high.end());
+    MaterialPool pool;
+    const auto id = pool.add("two", {}, fs, bufferOf(x));
+    AnalysisSettings settings;
+    auto a = analyse(pool.get(id)->audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &pool.get(id)->audio);   // 倍音のモデル（Resynth）も作る
+    REQUIRE(a != nullptr);
+    REQUIRE(a->harmonic != nullptr);
+    const double fifth = std::pow(2.0, 7.0 / 12.0);
+    for (const auto method : { PlaybackMethod::psola, PlaybackMethod::resynth })
+    {
+        INFO((method == PlaybackMethod::psola ? "PSOLA" : "Resynth"));
+        Engine engine;
+        engine.prepare(fs, 512);
+        engine.setMaterial(pool.get(id));
+        engine.setAnalysis(a);
+        PlaybackSettings p;
+        p.method = method;
+        p.grain.on = true;   // PERIOD（初期値）
+        engine.setPlayback(p);
+        auto map = std::make_shared<RegionMap>();
+        map->regions.push_back({});
+        map->grainZoneStart = 0.55 * fs;
+        map->grainZoneEnd = 0.95 * fs;
+        engine.setRegionMap(map);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 67, 1.0f), 0);
+        std::vector<float> out, heads;
+        juce::AudioBuffer<float> block(2, 512);
+        for (int b = 0; b < (int) (2.0 * fs / 512); ++b)
+        {
+            engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+            out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+            heads.push_back(engine.playhead(0));
+        }
+        REQUIRE(engine.activeVoiceCount() == 1);
+        // ゾーンまでは方式で鳴らす：高さはキー、長さは SPEED 100%（リサンプル再生なら 1.5 倍の速さで進み、0.4 秒で 0.6 に着く）
+        const size_t at04 = (size_t) (0.4 * fs / 512);
+        std::cout << "GRAIN PERIOD lead-in playhead at 0.4 s: " << heads[at04] << "\n";
+        REQUIRE(heads[at04] == Catch::Approx(0.4).margin(0.03));
+        const std::vector<float> head(out.begin() + 4000, out.begin() + (long) (0.4 * fs));
+        REQUIRE(voicedMedian(track(PitchMethod::yin, head, fs)) == Catch::Approx(220.0 * fifth).epsilon(0.03));
+        // ゾーンの粒：ゾーンの高さ（330 Hz）× キー
+        const std::vector<float> tail(out.end() - (long) (0.5 * fs), out.end());
+        REQUIRE(voicedMedian(track(PitchMethod::yin, tail, fs)) == Catch::Approx(330.0 * fifth).epsilon(0.03));
+        // 粒の大きさは、ゾーンまでの方式の音と同じくらい（±4 dB。のこぎり波はフォルマントを保って上げると倍音が減って小さくなるので、
+        // 元の音ではなく同じ高さの方式の音と比べる）
+        const double level = 20.0 * std::log10(rmsOf(tail, 0, tail.size()) / rmsOf(head, 0, head.size()));
+        std::cout << "GRAIN PERIOD zone level vs lead-in: " << level << " dB\n";
+        REQUIRE(std::abs(level) < 4.0);
+    }
+}
+
+TEST_CASE("Resynth PERIOD grains are built from harmonics: HARM 1 leaves a sine, the formant moves with KEEP", "[grain][period]")
+{
+    const double fs = 44100.0;
+    const auto x = vowelLike(1.0, fs);
+    const auto buffer = bufferOf(x);
+    AnalysisSettings settings;
+    auto a = analyse(buffer, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &buffer);
+    REQUIRE(a->harmonic != nullptr);
+    const auto render = [&](int harmonics, double scale, double formant) {
+        PeriodGrain g;
+        g.prepare();
+        PeriodGrain::Source source { &buffer, a.get(), fs, 0.1 * fs, 0.9 * fs };
+        source.harmonic = true;
+        source.harmonics = harmonics;
+        REQUIRE(g.start(source, 0.0, 3));
+        PeriodGrain::Settings s;
+        s.breath = 0.0f;   // 倍音だけ
+        std::vector<float> out((size_t) fs);
+        for (auto& v : out)
+        {
+            float l = 0.0f, r = 0.0f;
+            g.next(source, s, scale, formant, l, r);
+            v = l;
+        }
+        return out;
+    };
+    const auto full = render(512, 1.0, 1.0);
+    REQUIRE(voicedMedian(track(PitchMethod::yin, full, fs)) == Catch::Approx(220.0).epsilon(0.02));
+    const auto up = render(512, 1.5, 1.0);
+    // 粒どうしが同じ形でつながる（1 周期ずらした自己相関。倍音の位相を印にそろえる前は、高さを変えると 0.66 だった）
+    {
+        const int k = (int) std::lround(fs / 330.0);
+        double xy = 0.0, xx = 0.0, yy = 0.0;
+        for (size_t i = 2000; i + (size_t) k < up.size(); ++i)
+        {
+            xy += (double) up[i] * up[i + (size_t) k];
+            xx += (double) up[i] * up[i];
+            yy += (double) up[i + (size_t) k] * up[i + (size_t) k];
+        }
+        const double c = xy / std::sqrt(xx * yy + 1e-30);
+        std::cout << "Resynth PERIOD +7 st: correlation one period apart " << c << "\n";
+        REQUIRE(c > 0.9);
+    }
+    REQUIRE(voicedMedian(track(PitchMethod::yin, up, fs)) == Catch::Approx(330.0).epsilon(0.02));
+    // HARM 1：基本波だけ。1 周期の中の 2 階差分（とがり）が、全部の倍音よりずっと小さい
+    const auto sharpness = [](const std::vector<float>& y) {
+        double s = 0.0, e = 0.0;
+        for (size_t i = 2000; i + 1 < y.size(); ++i)
+        {
+            s += std::pow((double) y[i + 1] - 2.0 * y[i] + y[i - 1], 2.0);
+            e += (double) y[i] * y[i];
+        }
+        return s / e;
+    };
+    const auto one = render(1, 1.0, 1.0);
+    std::cout << "Resynth PERIOD sharpness HARM 1 / 512: " << sharpness(one) << " / " << sharpness(full) << "\n";
+    REQUIRE(sharpness(one) < 0.1 * sharpness(full));
+    // フォルマント：高さと一緒に動かす（formant = 高さの倍率）と、保つ（1）より明るい（とがりが大きい）
+    const auto moved = render(512, 1.5, 1.5);
+    REQUIRE(sharpness(moved) > sharpness(up));
+}
+
+TEST_CASE("CLOUD grains with PSOLA and Resynth come from the method's sound at the key pitch, the length follows SPEED", "[grain]")
+{
+    const double fs = 44100.0;
+    MaterialPool pool;
+    const auto id = pool.add("saw", {}, fs, bufferOf(sawtooth(220.0, 1.0, fs)));
+    AnalysisSettings settings;
+    auto a = analyse(pool.get(id)->audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &pool.get(id)->audio);
+    for (const auto method : { PlaybackMethod::psola, PlaybackMethod::resynth })
+    {
+        INFO((method == PlaybackMethod::psola ? "PSOLA" : "Resynth"));
+        Engine engine;
+        engine.prepare(fs, 512);
+        engine.setMaterial(pool.get(id));
+        engine.setAnalysis(a);
+        PlaybackSettings p;
+        p.method = method;
+        p.grain.on = true;
+        p.grain.period = false;   // CLOUD
+        p.grain.sizeMs = 60.0f;
+        p.grain.density = 40.0f;
+        p.grain.sprayMs = 30.0f;
+        engine.setPlayback(p);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 72, 1.0f), 0);
+        std::vector<float> out;
+        double stoppedAt = -1.0;
+        juce::AudioBuffer<float> block(2, 512);
+        for (int b = 0; b < (int) (2.0 * fs / 512); ++b)
+        {
+            engine.process(block, b == 0 ? midi : juce::MidiBuffer {});
+            out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+            if (engine.activeVoiceCount() == 0)
+            {
+                stoppedAt = (double) (b + 1) * 512.0 / fs;
+                break;
+            }
+        }
+        REQUIRE(voicedMedian(track(PitchMethod::yin, slice(out, 0.15, 0.8, fs), fs)) == Catch::Approx(440.0).epsilon(0.03));
+        std::cout << "CLOUD stops at " << stoppedAt << " s, level " << 20.0 * std::log10(rmsOf(out, 6000, 30000)) << " dBFS\n";
+        REQUIRE(stoppedAt > 0.95);   // SPEED 100% で 1 秒の素材（リサンプル再生なら 0.5 秒）
+        REQUIRE(stoppedAt < 1.3);
+        REQUIRE(rmsOf(out, 6000, 30000) > 0.05);
+    }
+}
+
 // ---- グラニュラー（2026-12-12、設計書 2026-12-12-granular-design.md） ----
 namespace
 {

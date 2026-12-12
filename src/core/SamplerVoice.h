@@ -66,6 +66,8 @@ public:
         psola.prepare();
         periodGrain.prepare();
         resynth.prepare(44100.0);
+        for (auto& r : streamRing)
+            r.assign((size_t) streamRingSize, 0.0f);
     }
     void setSampleRate(double hostSampleRate);
     // 鳴らし方（ブロックの頭で毎回）。解析がない・素材と合わないときは、PSOLA でもリサンプル再生で鳴らす
@@ -177,6 +179,18 @@ public:
 
 private:
     float readChannel(int channel, double pos) const;
+    // ループのクロスフェード（2026-12-13）を含めて素材を読む（Resample とタイムストレッチの入力）。
+    // 前向きのループで [loopEnd − F, loopEnd) にいる間、pos から読む音（出ていく）と pos − ループの長さから読む音（入ってくる）を、
+    // 2 つの相関に合わせた曲線で混ぜる。ループを抜けたら入ってくる側を 5 ms で消す
+    void readSource(double pos, float& left, float& right);
+    bool loopFadeGains(double pos, float& out, float& in) const;   // フェードの中なら true
+    void prepareLoopFade();      // フェードの長さと、2 つの音の相関を決める（鳴らし始め）
+    void beginLoopFadeExit();    // ループを抜けるとき、フェードの途中なら入ってくる側を消し始める
+    double loopFadeLength = 0.0;     // F（素材のサンプル。0 ならフェードしない）
+    float loopFadeCorrelation = 1.0f;
+    int fadeExitLeft = 0, fadeExitTotal = 1;
+    float fadeExitIn = 0.0f, fadeExitOut = 1.0f;
+    double fadeExitOffset = 0.0;
     void release();          // ENV のリリースに入る（1 回だけ）
     void advanceLoop();      // 進めたあと、ループ・抜け方・Trigger の決まりを当てはめる
 
@@ -188,7 +202,17 @@ private:
                && stretchSlot >= 0;
     }
     // グラニュラー（Resample で GRAIN がオン）。粒はボイスの中の固定の配列に持つ（確保しない）
-    bool usesGrain() const { return playback.method == PlaybackMethod::resample && playback.grain.on && material != nullptr; }
+    // PSOLA・Resynth でも使える（2026-12-13）。波形テーブルでは使えない
+    bool usesGrain() const { return playback.method != PlaybackMethod::wavetable && playback.grain.on && material != nullptr; }
+    // GRAIN で、粒の元（START からゾーンまでの音・CLOUD の流れ）を PSOLA・Resynth で鳴らす（解析が素材と合うとき）
+    bool grainUsesMethod() const { return usesAnalysis() && (playback.method == PlaybackMethod::psola || playback.method == PlaybackMethod::resynth); }
+    // PSOLA・Resynth で、素材の position から 1 サンプル鳴らす（advance は向きを含む進み。CLOUD の流れと PERIOD のゾーンまで）
+    void methodSample(double advance, double pitchScale, double formant, float& left, float& right);
+    // CLOUD の流れ（PSOLA・Resynth）：ボイスが鳴らした音を書いておき、粒はここから読む（出力のサンプルの番号で数える）
+    static constexpr int streamRingSize = 1 << 15;
+    std::array<std::vector<float>, 2> streamRing;
+    std::int64_t streamWritten = 0;
+    float readStream(int channel, double at) const;
     void renderGrain(juce::AudioBuffer<float>& out, int startSample, int numSamples);
     // PERIOD（1 周期の粒）：解析（周期の位置）があり素材と合うときだけ。なければ CLOUD で鳴らす
     bool usesPeriodGrain() const { return usesGrain() && playback.grain.period && matchingAnalysis() != nullptr; }

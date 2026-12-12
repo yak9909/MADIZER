@@ -38,6 +38,8 @@ void PeriodGrain::prepare()
     for (auto* t : { &current, &held, &fresh })
         for (auto& c : *t)
             c.assign((size_t) tableSize, 0.0f);
+    for (auto& t : harmonicTables)
+        t.assign((size_t) HarmonicTableBuilder::tableSize, 0.0f);
     breathWindow.resize((size_t) breathLength);
     for (int i = 0; i < breathLength; ++i)
         breathWindow[(size_t) i] = 0.5f - 0.5f * (float) std::cos(2.0 * pi * i / breathLength);
@@ -174,6 +176,7 @@ bool PeriodGrain::start(const Source& source, double startPosition, std::uint32_
     for (auto& g : breathGrains)
         g.age = -1;
     untilBreath = 0;
+    harmonicFrame.fill(-1);
     ready = true;
     return true;
 }
@@ -277,6 +280,60 @@ void PeriodGrain::buildNext(const Source& source, const Settings& s, double pitc
             const double p = (double) s.width * (2.0 * st / (streams - 1) - 1.0);
             gl = std::cos((p + 1.0) * pi / 4.0) * std::sqrt(2.0);
             gr = std::sin((p + 1.0) * pi / 4.0) * std::sqrt(2.0);
+        }
+        // Resynth の GRAIN（2026-12-13）：1 周期を倍音の表から作る。印に一番近い刻みの表を、印の基本波の位相 Φ から 1 周期ぶん読む
+        // （表は Φ で並んでいるので、隣の粒どうしも同じ形の所でつながる）。高さは出す周期、フォルマントは包絡で動かす
+        if (source.harmonic && model != nullptr && model->frames() > 0)
+        {
+            double alpha = 0.0;
+            int frame = model->frameFor(centre, alpha);
+            if (alpha >= 0.5 && frame + 1 < model->frames())
+                ++frame;
+            const float hz = frame >= 0 && frame < model->frames() && model->count(frame) > 0 ? model->f0[(size_t) frame] : 0.0f;
+            if (hz > 0.0f)
+            {
+                HarmonicTableBuilder::Params p;
+                p.pitchScale = hostRate / (length * (double) hz);
+                p.formant = juce::jlimit(0.125, 8.0, formant);
+                p.harmonics = source.harmonics;
+                p.nyquistHz = 0.5 * hostRate;
+                p.align = true;   // 表の頭（位相 0）を印の波形に（倍音ごとに、借りる元の倍音の印での位相）
+                p.alignPhase = model->phaseAt(centre);
+                auto& table = harmonicTables[(size_t) st];
+                if (frame != harmonicFrame[(size_t) st] || ! (p == harmonicParams[(size_t) st]))
+                {
+                    harmonicVoiced[(size_t) st] = harmonicBuilder.build(*model, frame, p, table.data());
+                    harmonicFrame[(size_t) st] = frame;
+                    harmonicParams[(size_t) st] = p;
+                }
+                if (harmonicVoiced[(size_t) st])
+                {
+                    const double phi = 0.0;   // 表の頭が印（p.align）
+                    const double twoPi = 2.0 * pi;
+                    double hp = 0.0;
+                    int hn = 0;
+                    for (int i = half; i < 2 * half; i += 4, ++hn)
+                    {
+                        const float v = HarmonicTableBuilder::read(table.data(), phi + twoPi * (double) (i - half) / half);
+                        hp += (double) v * v;
+                    }
+                    const double hrms = std::sqrt(hp / juce::jmax(1, hn));
+                    double w = 1.0 / streams;
+                    if (human < 0.0 && hrms > 1e-9 && medianRms > 1e-9)
+                        w *= juce::jlimit(0.25, 4.0, std::pow(medianRms / hrms, -human));
+                    singlePower += w * w * streams * hrms * hrms;
+                    const float gLeft = (float) (w * gl), gRight = (float) (w * gr);
+                    float* left = fresh[0].data();
+                    float* right = fresh[1].data();
+                    for (int i = from; i <= to; ++i)
+                    {
+                        const float v = HarmonicTableBuilder::read(table.data(), phi + twoPi * (double) (i - half) / half);
+                        left[i] += gLeft * v;
+                        right[i] += gRight * v;
+                    }
+                    continue;
+                }
+            }
         }
         // 粒の大きさ（印から次の印までを間引いて測る）。HUMAN が負なら中央値にならす
         double power = 0.0;
