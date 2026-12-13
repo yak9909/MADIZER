@@ -145,7 +145,7 @@ public:
             auto note = bodyBounds().withTrimmedTop(layout::knobH + layout::space).withHeight(flattenNoteLines * layout::label);
             g.setColour(palette::textDim());
             g.setFont(uiFont(11.0f));
-            g.drawFittedText("CENTER pulls the pitch toward the slice's mean.\n"
+            g.drawFittedText("CENTER pulls the pitch toward the slice's median.\n"
                              "DRIFT evens out slow wandering and keeps the vibrato.\n"
                              "The result is drawn in ANALYSIS.",
                              note, juce::Justification::topLeft, flattenNoteLines);
