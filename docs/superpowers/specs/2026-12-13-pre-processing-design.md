@@ -20,6 +20,15 @@
 4. Harmonic EQ と Breath（HarmonicModel の倍音の大きさと残りを書き換えて、Resynth を SPEED 100%・±0 で書き出す）。
 5. Harmonic Morph は目標（07）がないので後回し。
 
+## 段階 4 の 3：Pitch Flatten（D-111。私が決めたこと）
+調べたもの：Melodyne 5 のヘルプ（`~/research/formant-preservation/sources/melodyne5-help.txt` 3077・3566 行：drift はゆっくりした意図しない揺れ、modulation（ビブラート・トリル）は速い揺れで、drift を減らしてもビブラートは残る）。Praat の Manipulation（`~/research/psola/sources/praat-sound-to-pitch-ppd.md`：PitchTier を目標にした TD-PSOLA。今の `core/Psola` がこれを元にしている）。ビブラートの速さは 4〜7 Hz が多い（5.5〜6 Hz が普通、遅くて 4 Hz。[Lester-Smith 2021](https://www.colorado.edu/lab/motor-speech/sites/default/files/attached-files/lester_smith_2021.pdf)、[Rhythmic aspects of vibrato](https://mcg.uva.nl/mcg-2023/papers/dhat-2/dhat-2.html)）。
+- 置けるのはスライスのチェーンだけ（`PreChain.h`）。前に Reverse があることもあるので、元の素材の解析は使わず、**この段でその時点のスライスの範囲（前後 50 ms の余りつき）を Harvest で測り、周期の位置を求める**（`analysePitchMarks`。包絡と倍音のモデルは作らない）。
+- 曲線は半音（log）。代表ピッチ T ＝ 有声の F0 の中央値（`representativePitch` と同じ）。無声の刻みは前後の有声から直線でつなぎ（平滑化のためだけ）、ゆっくりした成分 slow をガウス（σ 66 ms ＝ およそ 2 Hz で −3 dB、5 Hz で 0.11 倍）で求める。fine ＝ 元 − slow。
+- 目標 ＝ lerp(lerp(slow, T, DRIFT) + fine, T, CENTER)。CENTER 100% で一定の T（見本の決まりどおり）、DRIFT はビブラートを残す。T から 7 半音より離れた刻み（オクターブの誤りらしいもの）は寄せない。
+- 音：`Psola` を advance 1・フォルマント 1 で、刻みごとの「目標 ÷ 元」を高さの倍率に渡して書き出す。差し替えるのは有声の区間だけで、境目は 5 ms で元と混ぜる（子音を乱数の粒で濁らせない）。CENTER と DRIFT が両方 0 なら何もしない（元とサンプル単位で一致）。
+- **やめた案：WORLD で作り直す**（Harvest・CheapTrick・D4C → F0 を替えて Synthesis）。D4C がまだなく、量 0 でも合成の音になる。PSOLA は比が 1 なら元の音に戻る。ほかの案：CENTER を最寄りの半音に寄せる（Melodyne の Correct Pitch の 1 本目）。代表ピッチがずれ、Nearest Pitch のキーの割り当てが変わるのでやめた。
+- テスト：0% で一致、CENTER 100% で測り直した F0 のばらつきが減る、代表ピッチが変わらない、範囲の外と長さが変わらない。
+
 ## 画面
 - 処理ごとのつまみは FX と同じ一覧（`fxparams`）に足す。事前処理のつまみはモジュレーションのつなぐ先を持たない（マスター R-1）。
 - SAMPLE の見出しに、作り直している間は PROCESSING を出す。
