@@ -831,6 +831,11 @@ void WaveformView::setHoveredSlice(int index)
 void WaveformView::mouseExit(const juce::MouseEvent&)
 {
     setHoveredSlice(-1);
+    if (hoveredBoundary >= 0)
+    {
+        hoveredBoundary = -1;
+        repaint(waveBounds());
+    }
 }
 
 void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
@@ -849,6 +854,20 @@ void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
             drag = Drag::none;
             draggedMarker = -1;
             stretchChanged();
+            return;
+        }
+    // スライスの区切り（線か番号の札）のダブルクリックで区切りを消す（2026-12-13 の指摘「SLICE マーカーの削除」。伸び縮みの印と同じ操作）
+    if (e.mods.isLeftButtonDown() && ! e.mods.isCtrlDown())
+        if (const int boundary = boundaryAtPoint(e.getPosition()); boundary >= 0 && model.removeBoundary(boundary))
+        {
+            drag = Drag::none;
+            draggedBoundary = -1;
+            hoveredBoundary = -1;
+            sliceMethod.setSelectedItemIndex(model.getMethod(), juce::dontSendNotification);
+            clearSelection();
+            refresh();
+            if (onSliceSelected)
+                onSliceSelected(model.getSelected());
         }
 }
 
@@ -901,7 +920,9 @@ void WaveformView::paint(juce::Graphics& g)
     // 操作のヒント（見出しの行。以前は下の行に置いていた）
     g.setColour(palette::textDim().withAlpha(0.45f));
     g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.06f));
-    g.drawText("TOP: START   DRAG: SELECT   RIGHT CLICK: MENU", getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
+    // 区切りの上にカーソルがあるときは、区切りの操作を出す（2026-12-13 の指摘「SLICE マーカーの削除やドラッグでの移動」）
+    g.drawText(hoveredBoundary >= 0 ? "SLICE: DRAG TO MOVE   DOUBLE CLICK: REMOVE" : "TOP: START   DRAG: SELECT   RIGHT CLICK: MENU",
+               getTitleRow().withTrimmedLeft(getTitleTextWidth() + layout::space),
                juce::Justification::centredLeft);
 
     const auto area = waveBounds();
@@ -1130,10 +1151,23 @@ void WaveformView::paint(juce::Graphics& g)
         {
             const float x = toX(model.region(i).start);
             const bool isSel = i == sel;
+            const bool hot = i > 0 && (i == hoveredBoundary || (drag == Drag::boundary && i == draggedBoundary));
             g.setColour(isSel ? palette::accent : palette::text.withAlpha(0.35f));
             g.drawVerticalLine(juce::roundToInt(x), waveTop, (float) area.getBottom());
+            if (hot)
+            {
+                // つかめる区切り：線を太く光らせる（ドラッグで動かす、ダブルクリック・右クリックで消す）
+                juce::Path line;
+                line.addRectangle(x - 1.0f, waveTop, 2.0f, (float) area.getBottom() - waveTop);
+                skin::fillGlow(g, line, palette::modulation, 6.0f);
+            }
             const auto tag = juce::Rectangle<float>(x, waveTop + 4.0f, 22.0f, 16.0f);
-            if (isSel)
+            if (hot && ! isSel)
+            {
+                g.setColour(palette::modulation.withAlpha(0.55f));
+                g.fillRoundedRectangle(tag, 3.0f);
+            }
+            else if (isSel)
             {
                 juce::Path tagShape;
                 tagShape.addRoundedRectangle(tag, 3.0f);
@@ -1251,11 +1285,11 @@ void WaveformView::mouseDown(const juce::MouseEvent& e)
     {
         if (cursorLane().contains(e.getPosition()))
             return;
-        auto menu = stretchMenu(e.x);
+        auto menu = stretchMenu(e.x, e.y);
         if (menu.getNumItems() > 0)
-            menu.showMenuAsync(menuAtMouse(*this), [safe = juce::Component::SafePointer<WaveformView>(this), x = e.x](int result) {
+            menu.showMenuAsync(menuAtMouse(*this), [safe = juce::Component::SafePointer<WaveformView>(this), x = e.x, y = e.y](int result) {
                 if (safe != nullptr && result > 0)
-                    safe->runStretchMenu(x, result);
+                    safe->runStretchMenu(x, result, y);
             });
         return;
     }
@@ -1553,7 +1587,7 @@ void WaveformView::clearSelection()
     repaint(waveBounds());
 }
 
-juce::PopupMenu WaveformView::stretchMenu(int x)
+juce::PopupMenu WaveformView::stretchMenu(int x, int pointY)
 {
     const auto id = [](StretchMenuItem item) { return (int) item; };
     juce::PopupMenu menu;
@@ -1576,7 +1610,7 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
         menu.addItem(id(StretchMenuItem::addMarker), "Add Stretch Marker", model.canAddStretchMarker(t));
     // スライスの区切りを手で足す・消す（04 §3.2.1「手で分ける」。M1）
     menu.addSeparator();
-    if (boundaryAt(x) >= 0)
+    if (boundaryForMenu(x, pointY) >= 0)   // 線の近くか、番号の札の上（2026-12-13 の指摘「SLICE マーカーの削除」）
         menu.addItem(id(StretchMenuItem::removeSlice), "Remove Slice Boundary");
     else
         menu.addItem(id(StretchMenuItem::addSlice), "Add Slice Here", model.size() < SampleModel::maxSlices);
@@ -1585,7 +1619,7 @@ juce::PopupMenu WaveformView::stretchMenu(int x)
     return menu;
 }
 
-void WaveformView::runStretchMenu(int x, int result)
+void WaveformView::runStretchMenu(int x, int result, int pointY)
 {
     const float t = toTime(x);
     if ((StretchMenuItem) result == StretchMenuItem::cropSample)
@@ -1597,7 +1631,7 @@ void WaveformView::runStretchMenu(int x, int result)
     if ((StretchMenuItem) result == StretchMenuItem::addSlice || (StretchMenuItem) result == StretchMenuItem::removeSlice)
     {
         const bool changed = (StretchMenuItem) result == StretchMenuItem::addSlice ? model.addSplit(t)
-                                                                                   : model.removeBoundary(boundaryAt(x));
+                                                                                   : model.removeBoundary(boundaryForMenu(x, pointY));
         if (changed)
         {
             sliceMethod.setSelectedItemIndex(model.getMethod(), juce::dontSendNotification);
@@ -1709,6 +1743,13 @@ void WaveformView::setSearchRange(float a, float b)
 void WaveformView::mouseMove(const juce::MouseEvent& e)
 {
     setHoveredSlice(sliceAt(e.getPosition()));
+    // 区切りの線か札の上なら、その区切りを光らせる（つかめる・ダブルクリックで消せることを見せる。2026-12-13）
+    if (const int b = hitTest(e.getPosition()) == Drag::none && stretchMarkerAt(e.getPosition()) < 0 ? boundaryAtPoint(e.getPosition()) : -1;
+        b != hoveredBoundary)
+    {
+        hoveredBoundary = b;
+        repaint();   // 波形と見出しのヒント
+    }
     if (candidateAt(e.getPosition()) >= 0)
     {
         setMouseCursor(juce::MouseCursor::PointingHandCursor);

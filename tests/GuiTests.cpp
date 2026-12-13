@@ -1982,6 +1982,50 @@ TEST_CASE("the selection stays when the waveform refreshes (loop candidates, SLI
     REQUIRE(wave.hasSelection());
 }
 
+TEST_CASE("slice boundaries: drag the line or the number tag, remove by double-click or the right-click menu on the tag (2026-12-13)")
+{
+    using namespace madizer::gui;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto& wave = waveformOf(editor);
+    auto& model = mainPageOf(editor).getModel();
+    model.reslice(SampleModel::equal);
+    wave.refresh();
+    const int count = model.size();
+    REQUIRE(count > 3);
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+    // 札をつかんで右へドラッグすると、区切りが動く
+    const float before = model.region(2).start;
+    const auto tag = wave.sliceTag(2).getCentre().roundToInt();
+    REQUIRE(wave.boundaryAtPoint(tag) == 2);
+    wave.mouseDown(mouseAt(wave, tag, left));
+    wave.mouseDrag(mouseAt(wave, tag.translated(30, 0), left, tag));
+    wave.mouseUp(mouseAt(wave, tag.translated(30, 0), {}, tag));
+    REQUIRE(model.region(2).start > before + 0.005f);
+    REQUIRE(model.region(1).end == Catch::Approx(model.region(2).start));
+    // 線の上でも同じ
+    const juce::Point<int> line { wave.xOf(model.region(3).start), wave.getHeight() / 2 };
+    const float lineBefore = model.region(3).start;
+    wave.mouseDown(mouseAt(wave, line, left));
+    wave.mouseDrag(mouseAt(wave, line.translated(-20, 0), left, line));
+    wave.mouseUp(mouseAt(wave, line.translated(-20, 0), {}, line));
+    REQUIRE(model.region(3).start < lineBefore - 0.005f);
+    // カーソルを乗せると光る
+    wave.mouseMove(mouseAt(wave, wave.sliceTag(3).getCentre().roundToInt(), {}));
+    REQUIRE(wave.getHoveredBoundary() == 3);
+    // 札の上の右クリックのメニューに Remove Slice Boundary があり、選ぶと消える
+    const auto tag3 = wave.sliceTag(3).getCentre().roundToInt();
+    auto menu = wave.stretchMenu(tag3.x, tag3.y);
+    bool hasRemove = false;
+    for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+        hasRemove = hasRemove || it.getItem().text == "Remove Slice Boundary";
+    REQUIRE(hasRemove);
+    // ダブルクリックで消える
+    wave.mouseDoubleClick(mouseAt(wave, wave.sliceTag(2).getCentre().roundToInt(), left));
+    REQUIRE(model.size() == count - 1);
+}
+
 TEST_CASE("double-clicking a stretch marker removes it")
 {
     using namespace madizer::gui;

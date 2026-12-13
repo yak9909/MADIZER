@@ -200,8 +200,10 @@ public:
     void clearSelection();
     // 右クリックのメニュー（x は波形の上の位置）：印の上なら Remove Stretch Marker、範囲の中なら Add Stretch Markers、
     // ほかは Add Stretch Marker（その位置に 1 つ）
-    juce::PopupMenu stretchMenu(int x);
-    void runStretchMenu(int x, int result);
+    // y を渡すと、その点がスライスの区切りの札の上でも Remove Slice Boundary を出す（2026-12-13）。-1 なら x だけで見る
+    juce::PopupMenu stretchMenu(int x, int y = -1);
+    void runStretchMenu(int x, int result, int y = -1);
+    int getHoveredBoundary() const { return hoveredBoundary; }
     int stretchMarkerAt(juce::Point<int> p) const;   // 印の縦の線の上（左右 5 px）なら印の番号、なければ -1
     int stretchMarkerX(int index) const;             // 印の x
 
@@ -247,6 +249,8 @@ private:
     void setHoveredSlice(int index);
     void updateCandidateLabel();
     int hoveredSlice = -1;
+    int hoveredBoundary = -1;   // カーソルの下のスライスの区切り（線か札。光らせる）
+    int boundaryForMenu(int x, int y) const { return y >= 0 ? boundaryAtPoint({ x, y }) : boundaryAt(x); }
 
     SampleModel& model;
     juce::String layerName { "Voice" };
