@@ -84,6 +84,7 @@ public:
     bool isMaterialLoaded(int layer = 0) const { return slot(layer).loaded; }   // 素材を鳴らせる状態か（見つからないときは false）
     // 素材の波形：bins 個の区間ごとの絶対値の最大（全チャンネル。0〜1 に収める）。素材がなければ空
     std::vector<float> getMaterialPeaks(int bins, int layer = 0) const;
+    madizer::MaterialPtr getMaterial(int layer = 0) const;   // 切り取ったあとの素材（SAMPLE の波形の表を作る。D-109）。なければ nullptr
     std::function<void(int layer)> onMaterialChanged;   // 素材が変わったあと（メッセージスレッドで呼ぶ）
 
     // ---- 画面からの演奏（下段の鍵盤と PITCH ホイール）----

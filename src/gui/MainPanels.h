@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/HarmonicModel.h"
+#include "core/WaveformPyramid.h"
 #include "gui/EnvScale.h"
 #include "gui/LfoShape.h"
 #include "gui/SampleModel.h"
@@ -156,10 +158,24 @@ public:
     void setPlayhead(float t);
     float getPlayhead() const { return playhead; }
     // 再生方式に合わせて波形に重ねるもの（⑦、設計書 2026-12-12-playback-rework-design.md §1-7）。位置はすべて素材の長さに対する 0〜1
+    // 素材の波形（拡大に合わせた最小・最大。D-109）。なければ見本の山（peaks）で描く
+    void setWaveSource(madizer::WaveformPyramidPtr source)
+    {
+        if (source == waveSource)
+            return;
+        waveSource = std::move(source);
+        harmonicImageKey = {};
+        repaint();
+    }
+    bool hasWaveSource() const { return waveSource != nullptr; }
+
     struct PlaybackOverlay
     {
-        enum Mode { none, psola, wavetable, grain, grainZone };
+        // 再生方式ごとの見え方（D-109）：resample・stretch は波形、psola は周期の位置とピッチ、resynth は倍音の動き、
+        // wavetable はフレーム、grain・grainZone は粒を取る所
+        enum Mode { none, psola, wavetable, grain, grainZone, resynth, stretch };
         Mode mode = none;
+        std::shared_ptr<const madizer::HarmonicModel> harmonics;   // Resynth：倍音の動き（なければ波形だけ）
         float zoneStart = 0.0f, zoneEnd = 0.0f;   // GRAIN の PERIOD：ゾーン（決めていなければ一番長い有声の区間）
         bool zoneAuto = false;                    // 決めていない（自動の区間）
         std::vector<float> marks;           // PSOLA：周期の位置
@@ -171,7 +187,8 @@ public:
         {
             // 中身まで比べる（素材を読み直しても数は同じことが多い：声の波形テーブルはほぼいつも 64 フレーム）
             return mode == o.mode && marks == o.marks && pitchHz == o.pitchHz && frames == o.frames && spray == o.spray
-                   && frameStep == o.frameStep && zoneStart == o.zoneStart && zoneEnd == o.zoneEnd && zoneAuto == o.zoneAuto;
+                   && frameStep == o.frameStep && zoneStart == o.zoneStart && zoneEnd == o.zoneEnd && zoneAuto == o.zoneAuto
+                   && harmonics == o.harmonics;
         }
     };
     void setPlaybackOverlay(PlaybackOverlay o);
@@ -209,6 +226,17 @@ public:
 
 private:
     PlaybackOverlay overlay;
+    madizer::WaveformPyramidPtr waveSource;
+    void paintWave(juce::Graphics& g, juce::Rectangle<int> area, float waveTop, float midY, float half, const Region& region);
+    void paintHarmonics(juce::Graphics& g, juce::Rectangle<int> area, float waveTop);
+    juce::Image harmonicImage;   // Resynth の倍音の動き（表示の範囲・大きさが変わったときだけ作り直す）
+    struct HarmonicImageKey
+    {
+        const void* model = nullptr;
+        float viewStart = 0.0f, viewLength = 0.0f, stretched = 0.0f;
+        int width = 0, height = 0;
+        bool operator==(const HarmonicImageKey&) const = default;
+    } harmonicImageKey;
     enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker, boundary, loopFade };
 public:
     // ループのフェードのつまみ（フェードの始まり。波形の上の方。前向きのループのときだけ。2026-12-13）。なければ {-1, -1}

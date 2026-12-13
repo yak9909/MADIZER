@@ -373,6 +373,12 @@ std::vector<float> MadizerAudioProcessor::getMaterialPeaks(int bins, int layer) 
     return madizer::peaksOf(material->audio, 0, material->audio.getNumSamples(), bins);
 }
 
+madizer::MaterialPtr MadizerAudioProcessor::getMaterial(int layer) const
+{
+    const auto& s = slot(layer);
+    return s.loaded ? pool.get(s.materialId) : nullptr;
+}
+
 juce::File MadizerAudioProcessor::getMaterialFile(int layer) const
 {
     const juce::ScopedLock lock(snapshotLock);

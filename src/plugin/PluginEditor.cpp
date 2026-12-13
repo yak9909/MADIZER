@@ -180,6 +180,15 @@ void MadizerAudioProcessorEditor::updatePlaybackOverlay()
         const double rate = analysis != nullptr ? analysis->sampleRate : 44100.0;
         o.spray = (float) ((double) value(params::grainSpray) * 0.001 * rate / n);
     }
+    else if (method == 2)
+    {
+        // Resynth：倍音の動き（D-109。解析が届くまではなし）
+        o.mode = Overlay::resynth;
+        if (analysis != nullptr && analysis->harmonic != nullptr && analysis->numSamples == (int) n)
+            o.harmonics = analysis->harmonic;
+    }
+    else if (method == 0 && value(params::stretch) >= 0.5f)
+        o.mode = Overlay::stretch;
     else if (method == 1 && analysis != nullptr && analysis->numSamples > 0)
     {
         o.mode = Overlay::psola;
@@ -472,6 +481,14 @@ void MadizerAudioProcessorEditor::showMaterial()
         name = "NO FILE - CLICK TO LOAD";
     mainPage.showMaterial(owner.getMaterialPeaks(900, layer), name);
     mainPage.getWaveform().setCropAvailable(owner.isMaterialLoaded(layer));
+    // 拡大に合わせて描く波形の表（D-109）。素材が同じなら作り直さない
+    const auto material = owner.getMaterial(layer);
+    auto& waveform = mainPage.getWaveform();
+    if (material == nullptr)
+        waveform.setWaveSource(nullptr);
+    else if (! waveform.hasWaveSource() || waveSourceMaterial != material.get())
+        waveform.setWaveSource(std::make_shared<const madizer::WaveformPyramid>(material));
+    waveSourceMaterial = material.get();
     prePage.repaint();
 }
 

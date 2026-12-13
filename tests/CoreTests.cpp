@@ -253,6 +253,29 @@ TEST_CASE("note off follows the Gate / Trigger and loop exit table (04 section 3
     }
 }
 
+// ---- SAMPLE の波形の表（D-109） ----
+#include "core/WaveformPyramid.h"
+TEST_CASE("the waveform pyramid gives the true signed min and max of any span, from the table or the raw samples", "[core]")
+{
+    auto material = test::makeMaterial(test::sine(100.0, 48000.0, 48000), 48000.0);
+    WaveformPyramid p(material);
+    REQUIRE(p.numSamples() == 48000);
+    REQUIRE(p.peak() == Approx(1.0f).margin(1e-3));
+    const float* x = material->audio.getReadPointer(0);
+    // 表を使う広い区間と、そのまま読む狭い区間の両方で、素材を全部見たときと同じ値
+    for (const auto [from, to] : { std::pair { 0.0, 48000.0 }, std::pair { 1000.0, 1300.0 }, std::pair { 1234.5, 1251.2 }, std::pair { 5000.0, 9000.0 } })
+    {
+        float lo = 0.0f, hi = 0.0f;
+        p.query(from, to, 1, &lo, &hi);
+        float rlo = 1e9f, rhi = -1e9f;
+        for (int i = (int) std::floor(from); i < (int) std::ceil(to); ++i)
+            rlo = std::min(rlo, x[i]), rhi = std::max(rhi, x[i]);
+        REQUIRE(lo == Approx(rlo));
+        REQUIRE(hi == Approx(rhi));
+    }
+    REQUIRE(p.valueAt(240.0) == Approx(x[240]).margin(1e-6));
+}
+
 // ---- ループのクロスフェード（2026-12-13） ----
 TEST_CASE("a loop crossfade fades in the sound before the loop start over the loop end", "[core]")
 {

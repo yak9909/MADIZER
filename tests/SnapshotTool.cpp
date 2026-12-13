@@ -3,6 +3,53 @@
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 
+#include "plugin/Parameters.h"
+#include "NativePump.h"
+
+// 本物の声を読み込んで、再生方式ごとの SAMPLE の見え方を書き出す（D-109）。ふだんは実行しない
+TEST_CASE("write SAMPLE snapshots per playback method with a real voice", "[.][snapshot]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    editor.setSize(editor.getWidth(), editor.getHeight());
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        return;
+    const auto dir = juce::File(juce::SystemStats::getEnvironmentVariable("MADIZER_SNAPSHOT_DIR",
+                                                                         juce::File::getCurrentWorkingDirectory().getFullPathName()));
+    dir.createDirectory();
+    processor.loadMaterialFile(file, true, 0);
+    processor.getAnalysisWorker().waitUntilIdle(60000);
+    madizer::test::pumpMessages(40);
+    auto& state = processor.getState();
+    const auto set = [&](const char* id, float normalised) {
+        if (auto* p = state.getParameter(madizer::params::layerId(id, 0)))
+            p->setValueNotifyingHost(normalised);
+    };
+    auto& wave = editor.getMainPage().getWaveform();
+    const auto write = [&](const juce::String& name) {
+        madizer::test::pumpMessages(60);   // 画面の時計（方式ごとの重ね物を更新する。50 ms ごと）
+        const auto image = wave.createComponentSnapshot(wave.getLocalBounds(), true, 1.0f);
+        juce::FileOutputStream out(dir.getChildFile(name + ".png"));
+        out.setPosition(0);
+        out.truncate();
+        juce::PNGImageFormat().writeImageToStream(image, out);
+    };
+    const char* names[] { "resample", "psola", "resynth", "wavetable" };
+    for (int method = 0; method < 4; ++method)
+    {
+        set(madizer::params::playback, (float) method / 3.0f);
+        write(juce::String("sample-") + names[method]);
+    }
+    set(madizer::params::playback, 0.0f);
+    wave.setView(0.30f, 1.0f / 32.0f);
+    write("sample-zoom-32");
+    wave.setView(0.30f, 1.0f / 32.0f);
+    wave.setView(0.30f, 0.004f);
+    write("sample-zoom-max");
+}
+
 // 画面を PNG に書き出す道具。ふだんは実行しない（[.] のタグ）。
 // 使い方：madizer_tests "[snapshot]"  → 環境変数 MADIZER_SNAPSHOT_DIR のフォルダに page-*.png を書く
 TEST_CASE("write editor snapshots", "[.][snapshot]")

@@ -1130,12 +1130,17 @@ void WaveformView::paint(juce::Graphics& g)
     // 中心線と波形（選んでいるスライスの中は明るく）
     g.setColour(palette::outline.withAlpha(0.6f));
     g.drawHorizontalLine((int) midY, (float) area.getX(), (float) area.getRight());
-    // 縦線を 1 本ずつ描くと遅い（約 900 回の描画）ので、色ごとに長方形の一覧にまとめて 1 回で塗る
+    // Resynth：倍音の動きを後ろに（D-109）
+    if (overlay.mode == PlaybackOverlay::resynth && overlay.harmonics != nullptr && waveSource != nullptr)
+        paintHarmonics(g, area, waveTop);
+    if (waveSource != nullptr)
+        paintWave(g, area, waveTop, midY, half, region);
+    // 素材がないとき：見本の山。縦線を 1 本ずつ描くと遅い（約 900 回の描画）ので、色ごとに長方形の一覧にまとめて 1 回で塗る
     // 拡大しているときは、1 つの山の幅を広げ（隙間なく並べる）、見えていない山は描かない
     juce::RectangleList<float> inside, outside;
     inside.ensureStorageAllocated((int) peaks.size());
     // 山の幅は伸び縮みに合わせて 1 つずつ求める（伸ばした区間では広く、縮めた区間では狭く）
-    for (size_t i = 0; i < peaks.size(); ++i)
+    for (size_t i = 0; waveSource == nullptr && i < peaks.size(); ++i)
     {
         const float t = (float) i / (float) peaks.size();
         const float x = (float) juce::roundToInt(toX(t));
@@ -1557,6 +1562,139 @@ void WaveformView::setPlaybackOverlay(PlaybackOverlay o)
     repaint();
 }
 
+// 素材の波形（D-109、2026-12-13 の指摘「今の解像度の低いやつはやめて、再生方式ごとの見え方に」）：画面の 1 列ごとに、
+// その列に入る素材のサンプルの最小・最大を正負つきで描く（前は素材全体を 900 点の絶対値の山にして引き伸ばしていた）。
+// 1 列が 1 サンプルより細かくなるまで拡大したら、サンプルを結ぶ線（4 点のエルミート）と、サンプルの点を描く。
+// PSOLA・Resynth では、方式の情報（周期の位置・倍音）が主役なので波形を薄くする
+void WaveformView::paintWave(juce::Graphics& g, juce::Rectangle<int> area, float, float midY, float half, const Region& region)
+{
+    const auto& w = *waveSource;
+    const double n = (double) w.numSamples();
+    if (n <= 0.0)
+        return;
+    const bool dim = overlay.mode == PlaybackOverlay::psola || overlay.mode == PlaybackOverlay::resynth;
+    const auto inColour = palette::line.brighter(0.15f).withAlpha(dim ? 0.45f : 1.0f);
+    const auto outColour = palette::line.withAlpha(dim ? 0.25f : 0.55f);
+    const float scale = half * 0.95f / juce::jmax(0.05f, w.peak());
+    const int x0 = area.getX(), x1 = area.getRight();
+    // 1 列あたりのサンプル数は欄全体の平均で測る（端の列は表示の範囲の外で位置が端にそろえられ、0 になる）
+    const double samplesPerColumn = (toTime(x1) - toTime(x0)) * n / juce::jmax(1, x1 - x0);
+    const auto inside = [&](double s) { return model.isWhole() || (s >= region.start * n && s < region.end * n); };
+    if (std::abs(samplesPerColumn) < 1.0)
+    {
+        // サンプルが見えるほど拡大：線と点
+        juce::Path in, out;
+        bool startedIn = false, startedOut = false;
+        for (int x = x0; x <= x1; ++x)
+        {
+            const double s = toTime(x) * n;
+            const float y = midY - w.valueAt(s) * scale;
+            auto& path = inside(s) ? in : out;
+            bool& started = inside(s) ? startedIn : startedOut;
+            if (! started)
+                path.startNewSubPath((float) x, y), started = true;
+            else
+                path.lineTo((float) x, y);
+        }
+        g.setColour(inColour);
+        g.strokePath(in, juce::PathStrokeType(1.2f));
+        g.setColour(outColour);
+        g.strokePath(out, juce::PathStrokeType(1.0f));
+        if (std::abs(samplesPerColumn) < 0.2)
+        {
+            const double first = std::ceil(toTime(x0) * n), last = toTime(x1) * n;
+            g.setColour(inColour);
+            for (double s = first; s <= last; s += 1.0)
+            {
+                const float x = toX((float) (s / n)), y = midY - w.valueAt(s) * scale;
+                g.fillEllipse(x - 1.5f, y - 1.5f, 3.0f, 3.0f);
+            }
+        }
+        return;
+    }
+    // 2 層で描く（DAW の波形と同じ考え方）：後ろに外形（列のまわり ±envelopeHalf サンプル。声の 1 周期より広く取り、
+    // 1 列が 1 周期より短い拡大でも面として見える）を薄く、上に列ごとの正確な最小・最大（前後の列と 1 サンプル重ねて線をつなぐ）
+    constexpr double envelopeHalf = 160.0;
+    juce::RectangleList<float> envIn, envOut, ins, outs;
+    ins.ensureStorageAllocated(x1 - x0);
+    envIn.ensureStorageAllocated(x1 - x0);
+    for (int x = x0; x < x1; ++x)
+    {
+        const double a = juce::jmin(toTime(x), toTime(x + 1)) * n, b = juce::jmax(toTime(x), toTime(x + 1)) * n;
+        float lo = 0.0f, hi = 0.0f, elo = 0.0f, ehi = 0.0f;
+        w.query(a - 1.0, b + 1.0, 1, &lo, &hi);
+        w.query(a - envelopeHalf, b + envelopeHalf, 1, &elo, &ehi);
+        const bool in = inside(a);
+        const float top = midY - hi * scale, bottomY = midY - lo * scale;
+        (in ? ins : outs).addWithoutMerging({ (float) x, top, 1.0f, juce::jmax(1.0f, bottomY - top) });
+        const float etop = midY - ehi * scale, ebottom = midY - elo * scale;
+        (in ? envIn : envOut).addWithoutMerging({ (float) x, etop, 1.0f, juce::jmax(1.0f, ebottom - etop) });
+    }
+    g.setColour(inColour.withMultipliedAlpha(0.35f));
+    g.fillRectList(envIn);
+    g.setColour(outColour.withMultipliedAlpha(0.35f));
+    g.fillRectList(envOut);
+    g.setColour(inColour);
+    g.fillRectList(ins);
+    g.setColour(outColour);
+    g.fillRectList(outs);
+}
+
+// Resynth の倍音の動き（D-109。Alchemy の Additive の表示・Harmor の再合成の画面に学んだ）：横が時間、縦が周波数（60 Hz〜12 kHz の対数）、
+// 明るさが倍音の大きさ（一番大きい倍音から −60 dB まで）。表示の範囲・大きさが変わったときだけ画像を作り直す
+void WaveformView::paintHarmonics(juce::Graphics& g, juce::Rectangle<int> area, float waveTop)
+{
+    const auto& m = *overlay.harmonics;
+    const int width = area.getWidth(), height = (int) ((float) area.getBottom() - waveTop);
+    if (width <= 0 || height <= 0 || m.frames() == 0 || waveSource == nullptr)
+        return;
+    const HarmonicImageKey key { &m, viewStart, viewLength, model.stretchedLength(), width, height };
+    if (! (key == harmonicImageKey) || ! harmonicImage.isValid())
+    {
+        harmonicImageKey = key;
+        harmonicImage = juce::Image(juce::Image::ARGB, width, height, true);
+        float maxAmp = 1e-9f;
+        for (float a : m.amp)
+            maxAmp = juce::jmax(maxAmp, a);
+        const double n = (double) m.numSamples;
+        const double lowHz = 60.0, highHz = 12000.0, span = std::log(highHz / lowHz);
+        const auto colour = palette::modulation;
+        juce::Image::BitmapData bits(harmonicImage, juce::Image::BitmapData::writeOnly);
+        for (int x = 0; x < width; ++x)
+        {
+            const double s = toTime(area.getX() + x) * n;
+            double alpha = 0.0;
+            int frame = m.frameFor(s, alpha);
+            if (alpha >= 0.5 && frame + 1 < m.frames())
+                ++frame;
+            if (frame < 0 || frame >= m.frames() || m.f0[(size_t) frame] <= 0.0f)
+                continue;
+            const float hz = m.f0[(size_t) frame];
+            const int count = m.count(frame);
+            const float* amp = m.amp.data() + m.first[(size_t) frame];
+            for (int k = 1; k <= count; ++k)
+            {
+                const double f = (double) hz * k;
+                if (f < lowHz || f > highHz)
+                    continue;
+                const float db = 20.0f * std::log10(juce::jmax(1e-9f, amp[k - 1] / maxAmp));
+                const float level = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
+                if (level <= 0.0f)
+                    continue;
+                const int y = height - 1 - (int) std::lround(std::log(f / lowHz) / span * (height - 1));
+                for (int dy = -1; dy <= 1; ++dy)
+                    if (y + dy >= 0 && y + dy < height)
+                    {
+                        const float a = level * (dy == 0 ? 0.9f : 0.35f);
+                        const auto old = bits.getPixelColour(x, y + dy);
+                        bits.setPixelColour(x, y + dy, colour.withAlpha(juce::jmax(old.getFloatAlpha(), a)));
+                    }
+            }
+        }
+    }
+    g.drawImageAt(harmonicImage, area.getX(), (int) waveTop);
+}
+
 void WaveformView::paintOverlay(juce::Graphics& g, juce::Rectangle<int> area, float waveTop, float midY, float half)
 {
     const float bottom = (float) area.getBottom();
@@ -1611,6 +1749,12 @@ void WaveformView::paintOverlay(juce::Graphics& g, juce::Rectangle<int> area, fl
             caption("PSOLA  PITCH MARKS", palette::modulation.withAlpha(0.8f));
             break;
         }
+        case PlaybackOverlay::resynth:
+            caption(overlay.harmonics != nullptr ? "RESYNTH  HARMONICS" : "RESYNTH  ANALYZING", palette::modulation.withAlpha(0.8f));
+            break;
+        case PlaybackOverlay::stretch:
+            caption("TIME STRETCH", palette::textDim());
+            break;
         case PlaybackOverlay::wavetable:
         {
             // フレームの区切り（点線）
