@@ -365,6 +365,9 @@ public:
     // ---- 順番のステップ列（04 §3.4.0。M2、M6c）：ステップごとに鳴らす（レイヤー, スライス）。分け直しても残す（D-035）。
     // 全体で 1 本（D-038）なので、レイヤーを替えてもモデルから外さない（MainPage::selectLayer） ----
     madizer::StepList steps;
+    // 順番の高さ（D-112）：false は C3 で元の高さ（分けないときと同じ）、true は声のあるスライスの代表ピッチを押したキーに合わせる。
+    // ステップ列と同じく全体で 1 つ
+    bool sequenceToKey = false;
     void makeStepsFromSlices(int layer = 0)   // AUTO：ステップ N ＝ そのレイヤーのスライス N（D-040。手で直したステップ列は残さない）
     {
         steps.clear();
@@ -551,6 +554,7 @@ public:
             stepList.add(slices);
         }
         o->setProperty("steps", stepList);
+        o->setProperty("sequenceToKey", sequenceToKey);
         o->setProperty("selected", selected);
         o->setProperty("generation", generation);
         o->setProperty("regions", list);
@@ -575,6 +579,8 @@ public:
                                                      : madizer::StepSlice { (int) s, 0 });
                 steps.push_back(slices);
             }
+        // D-112 より前の保存にはない。前は代表ピッチをキーに合わせていたが、初期値は元の高さ（2026-12-13 の指摘）
+        sequenceToKey = (bool) v.getProperty("sequenceToKey", false);
         generation = (int) v.getProperty("generation", generation);
         regions.clear();
         for (auto& item : *list)

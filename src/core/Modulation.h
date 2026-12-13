@@ -100,6 +100,7 @@ struct ModMap
     bool hasPlayMode = false;
     PlayMode mode = PlayMode::keyMap;
     StepList steps;
+    bool sequenceToKey = false;   // 順番の高さ（D-112）：false で C3 が元の高さ、true で代表ピッチを押したキーに合わせる
     bool operator==(const ModMap&) const = default;
 };
 

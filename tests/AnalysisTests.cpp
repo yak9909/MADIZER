@@ -2012,6 +2012,158 @@ std::pair<double, double> bestLag(const std::vector<float>& a, const std::vector
 }
 } // namespace
 
+// 2026-12-13 の指摘「再生位置がズレる。STRETCH が有効の時に発生」：カーソルは素材を読む位置を出していたが、STRETCH は鳴らし始めに
+// 遅れのぶん（Signalsmith の入力と出力の遅れ。100 ms ほど）を先に読むので、カーソルが聞こえている所より先に進んでいた
+TEST_CASE("the playhead follows what is heard with STRETCH", "[onset]")
+{
+    const double fs = 44100.0, host = 48000.0;
+    juce::AudioBuffer<float> audio(1, (int) (2.0 * fs));
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+        audio.setSample(0, i, 0.3f * (float) std::sin(juce::MathConstants<double>::twoPi * 220.0 * i / fs));
+    MaterialPool pool;
+    const auto material = pool.get(pool.add("tone", {}, fs, audio));
+    for (const float speed : { 1.0f, 0.5f })
+        for (const bool stretch : { false, true })
+        {
+            PlaybackSettings p;
+            p.stretch = stretch;
+            p.speed = speed;
+            Engine engine;
+            engine.prepare(host, 512);
+            engine.setMaterial(material);
+            engine.setPlayback(p);
+            auto map = std::make_shared<RegionMap>();
+            RegionSpec r;
+            r.end = audio.getNumSamples();
+            r.playStart = (juce::int64) (0.2 * fs);
+            map->regions.push_back(r);
+            engine.setRegionMap(map);
+            juce::AudioBuffer<float> block(2, 512);
+            int rendered = 0;
+            for (int b = 0; b < 30; ++b)   // 30 × 512 = 0.32 秒
+            {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+                engine.process(block, midi);
+                rendered += 512;
+            }
+            const double heardSec = 0.2 + (stretch ? speed : 1.0f) * rendered / host;   // 鳴った所（素材の秒。Resample に SPEED は効かない）
+            const double cursorSec = engine.playhead(0) * audio.getNumSamples() / fs;
+            INFO("speed " << speed << (stretch ? " STRETCH" : " Resample") << ": cursor " << cursorSec << " s, heard " << heardSec << " s");
+            REQUIRE(std::abs(cursorSec - heardSec) < 0.015);
+        }
+}
+
+// 調べ用：100 ms ごとの短い音の粒（1 kHz、4 ms）を STRETCH で鳴らし、出力の中の粒の時刻を測る
+TEST_CASE("STRETCH click timing (diagnostic)", "[.][compare]")
+{
+    for (const double fs : { 44100.0, 22050.0 })
+    {
+        juce::AudioBuffer<float> audio(1, (int) (1.2 * fs));
+        audio.clear();
+        for (int c = 0; c < 12; ++c)
+            for (int i = 0; i < (int) (0.004 * fs); ++i)
+                audio.setSample(0, (int) ((0.05 + 0.1 * c) * fs) + i, 0.5f * (float) std::sin(juce::MathConstants<double>::twoPi * 1000.0 * i / fs));
+        AnalysisSettings settings;
+        auto a = analyse(audio, fs, settings);
+        MaterialPool pool;
+        const auto material = pool.get(pool.add("clicks", {}, fs, audio));
+        for (const auto [note, speed, host, startSec] : { std::tuple { 60, 1.0f, 48000.0, 0.0 }, std::tuple { 60, 1.0f, 48000.0, 0.1 },
+                                                          std::tuple { 67, 1.0f, 48000.0, 0.1 }, std::tuple { 48, 1.0f, 48000.0, 0.1 },
+                                                          std::tuple { 60, 0.5f, 48000.0, 0.1 }, std::tuple { 60, 2.0f, 48000.0, 0.1 } })
+        {
+            for (const bool stretch : { false, true })
+            {
+                PlaybackSettings p;
+                p.stretch = stretch;
+                p.speed = speed;
+                const auto y = renderOnce(material, a, p, (juce::int64) (startSec * fs), host, note, 0, (int) (1.0 * host));
+                // 粒の頭：無音のあとで最大の 30% を超えた所（ms）
+                float peak = 0.0f;
+                for (float v : y)
+                    peak = std::max(peak, std::abs(v));
+                std::cout << "fs " << fs << " note " << note << " speed " << speed << " START " << startSec << (stretch ? " STRETCH " : " Resample") << ":";
+                int quietUntil = 0;
+                for (int i = 0; i < (int) y.size(); ++i)
+                    if (std::abs(y[(size_t) i]) > 0.3f * peak)
+                    {
+                        if (i >= quietUntil)
+                            std::cout << " " << juce::roundToInt(10.0 * 1000.0 * i / host) / 10.0;
+                        quietUntil = i + (int) (0.03 * host);
+                    }
+                std::cout << "\n";
+            }
+        }
+    }
+}
+
+// 調べ用：STRETCH の音が START の位置の元の音からどれだけずれて出るか（ホスト＝素材のレートと 48 kHz）
+TEST_CASE("STRETCH output vs the source at START (diagnostic)", "[.][compare]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, fs, settings);
+    MaterialPool pool;
+    const auto material = pool.get(pool.add("voice", {}, fs, audio));
+    for (const double startSec : { 0.0, 0.1, 0.25, 0.4 })
+    {
+        const auto start = (juce::int64) (startSec * fs);
+        const std::vector<float> source(audio.getReadPointer(0) + start, audio.getReadPointer(0) + std::min<juce::int64>(audio.getNumSamples(), start + (juce::int64) (0.2 * fs)));
+        std::vector<float> plain;
+        for (const bool stretch : { false, true })
+        {
+            PlaybackSettings p;
+            p.stretch = stretch;
+            const auto y = renderOnce(material, a, p, start, fs, 60, 0, (int) (0.2 * fs));
+            if (! stretch)
+                plain = y;
+            else
+            {
+                double d = 0.0, e = 0.0;
+                for (size_t i = 0; i < y.size(); ++i)
+                    d += (y[i] - plain[i]) * (y[i] - plain[i]), e += plain[i] * plain[i];
+                std::cout << "  STRETCH - Resample: " << 10.0 * std::log10(d / (e + 1e-30) + 1e-30) << " dB\n";
+            }
+            const auto [lag, r] = bestLag(source, y, fs, 0.1, 0.08);
+            std::cout << "START " << startSec << " s, " << (stretch ? "STRETCH" : "Resample") << ": output lags the source by " << lag
+                      << " ms, r " << r << "\n";
+        }
+        // 高さ・SPEED・ホストのレートを変えた STRETCH：音の大きさの包絡（5 ms ごと）を元と比べ、ずれを測る
+        const auto envelope = [](const std::vector<float>& x, double rate, double timeScale) {
+            std::vector<float> e;
+            const int hop = (int) (0.005 * rate * timeScale);
+            for (size_t i = 0; i + (size_t) hop <= x.size(); i += (size_t) hop)
+            {
+                double s = 0.0;
+                for (int k = 0; k < hop; ++k)
+                    s += x[i + (size_t) k] * x[i + (size_t) k];
+                e.push_back((float) std::sqrt(s / hop));
+            }
+            return e;
+        };
+        const auto srcEnv = envelope(source, fs, 1.0);
+        for (const auto [note, speed, host] : { std::tuple { 67, 1.0f, fs }, std::tuple { 53, 1.0f, fs }, std::tuple { 60, 0.5f, fs },
+                                                std::tuple { 60, 1.0f, 48000.0 }, std::tuple { 67, 1.0f, 48000.0 } })
+        {
+            PlaybackSettings p;
+            p.stretch = true;
+            p.speed = speed;
+            const auto y = renderOnce(material, a, p, start, host, note, 0, (int) (0.4 * host));
+            const auto yEnv = envelope(y, host, 1.0 / speed);   // 出力の 5/SPEED ms が素材の 5 ms
+            const auto [lag, r] = bestLag(srcEnv, yEnv, 200.0, 0.15, 0.06);   // 包絡は 200 点/秒
+            std::cout << "  STRETCH note " << note << " speed " << speed << " host " << host << ": envelope lag " << lag / speed << " ms (source time), r "
+                      << r << "\n";
+        }
+    }
+}
+
 TEST_CASE("every method starts at START with the same attack, and repeats it every time (2026-12-13)", "[onset]")
 {
     const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");

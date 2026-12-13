@@ -631,7 +631,13 @@ void Engine::sequenceNoteOn(int note, float velocity)
         if (item.slice < 0 || item.slice >= (int) l.blockMap->regions.size())
             return;
         const auto& r = l.blockMap->regions[(size_t) item.slice];
-        startVoice(item.layer, note, velocity, material, toKeyPitch(r, r.tuneSemitones), note);
+        // 高さ（D-112）：初期は C3 で元の高さ（分けないとき・キー割り当てと同じ。キーとの差だけ動かす）。
+        // TO KEY のときは、声のあるスライスの代表ピッチを押したキーに合わせる（セリフ歌わせ）
+        // （2026-12-13 の指摘「Sequence でスライスを登録すると、スライスせずに鳴らす時と音が全然違う」：前はいつも代表ピッチに合わせていた）
+        if (global && blockModMap->sequenceToKey)
+            startVoice(item.layer, note, velocity, material, toKeyPitch(r, r.tuneSemitones), note);
+        else
+            startVoice(item.layer, note, velocity, material, r, note);
     };
     if (global)
         for (const auto& item : blockModMap->steps[(size_t) step])

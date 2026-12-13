@@ -426,6 +426,76 @@ TEST_CASE("PRE: Pitch Flatten pulls the pitch to the slice's median and leaves t
     }
 }
 
+// 2026-12-13 の指摘「Pitch Flatten をかけると定期的に切り替わったりして変」：代表から離れた刻み（下がっていく語尾）や途切れで
+// 元の音に戻していたため、高さが行き来していた。本物の声の有声の所が、語尾まで代表ピッチのまわりにそろうことを確かめる
+TEST_CASE("PRE: Pitch Flatten keeps a real voice on one pitch to the end", "[core][pre]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    const double median0 = pitchStats(audio, fs, 0, audio.getNumSamples()).first;
+    applyPreStep(audio, fs, preStep(PreOpId::pitchFlatten, { { "center", 1.0 }, { "drift", 1.0 } }), 0, audio.getNumSamples());
+    AnalysisSettings settings;
+    settings.pitch = PitchMethod::harvest;
+    const auto a = analysePitchMarks(audio, fs, settings);
+    int off = 0, voiced = 0;
+    for (int i = (int) (0.2 * fs); i < (int) (0.66 * fs); i += (int) (0.01 * fs))   // 立ち上がりと消え際を除いた有声の所
+        if (const float hz = a->f0At(i); hz > 0.0f)
+        {
+            ++voiced;
+            // 直す前は語尾が 7 半音ほど下（80 Hz）のまま。立ち上がりの速く上がる所に 1 半音ほどの残りがあるので、1.5 半音で見る
+            if (std::abs(12.0 * std::log2(hz / 440.0) - median0) > 1.5)
+                ++off;
+        }
+    INFO("voiced " << voiced << ", off by more than 1.5 semitones " << off);
+    REQUIRE(voiced > 30);
+    REQUIRE(off == 0);
+}
+
+// 調べ用（ふだんは走らせない）：本物の声に Pitch Flatten をかけ、20 ms ごとの F0 と音量を元と並べ、WAV を build/compare に書く
+TEST_CASE("PRE: Pitch Flatten on a real voice (diagnostic)", "[.][compare]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> source(1, (int) reader->lengthInSamples);
+    reader->read(&source, 0, source.getNumSamples(), 0, true, false);
+    const int n = source.getNumSamples();
+    auto out = source;
+    applyPreStep(out, fs, preStep(PreOpId::pitchFlatten, { { "center", 1.0 }, { "drift", 1.0 } }), 0, n);
+    AnalysisSettings settings;
+    settings.pitch = PitchMethod::harvest;
+    const auto a = analysePitchMarks(source, fs, settings);
+    const auto b = analysePitchMarks(out, fs, settings);
+    const int step = (int) (0.02 * fs);
+    for (int i = 0; i + step <= n; i += step)
+    {
+        double e0 = 0.0, e1 = 0.0, d = 0.0;
+        for (int k = i; k < i + step; ++k)
+        {
+            const double x = source.getSample(0, k), y = out.getSample(0, k);
+            e0 += x * x, e1 += y * y, d += (x - y) * (x - y);
+        }
+        std::printf("%5.0f ms  f0 %6.1f -> %6.1f  level %6.1f -> %6.1f dB  diff %6.1f dB\n", 1000.0 * i / fs,
+                    a->f0At(i + step / 2), b->f0At(i + step / 2), 10 * std::log10(e0 / step + 1e-12), 10 * std::log10(e1 / step + 1e-12),
+                    10 * std::log10(d / step + 1e-12));
+    }
+    const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile("compare");
+    dir.createDirectory();
+    test::writeTempWav(out, fs).moveFileTo(dir.getChildFile("flatten_100_100.wav"));
+    test::writeTempWav(source, fs).copyFileTo(dir.getChildFile("flatten_source.wav"));
+}
+
 // ---- SAMPLE の波形の表（D-109） ----
 #include "core/WaveformPyramid.h"
 TEST_CASE("the waveform pyramid gives the true signed min and max of any span, from the table or the raw samples", "[core]")
@@ -654,6 +724,51 @@ TEST_CASE("sequence mode steps through the step list (04 section 3.4)", "[core]"
     REQUIRE(firstSample(engine, { Engine::keySwitchLow + 2 }) == 0.0f);
     REQUIRE(engine.getSequencePosition() == 2);
     REQUIRE(engine.activeVoiceCount() == 0);
+}
+
+// D-112（2026-12-13 の指摘「Sequence でスライスを登録すると、スライスせずに鳴らす時と音が全然違う」）：
+// 初期は C3 で元の高さ（分けないときと同じ）。TO KEY のときだけ代表ピッチを押したキーに合わせる
+TEST_CASE("sequence plays slices at their own pitch at C3 unless TO KEY is on (D-112)", "[core]")
+{
+    const double fs = 48000.0;
+    MaterialPool pool;
+    const auto id = pool.add("a", {}, fs, test::sine(300.0, fs, 48000));
+    const auto measureHz = [&](bool toKey, int note) {
+        Engine engine;
+        engine.prepare(fs, 512);
+        engine.setMaterial(pool.get(id));
+        auto map = std::make_shared<RegionMap>();
+        RegionSpec r;
+        r.end = 48000;
+        r.pitchHz = 300.0f;
+        map->regions.push_back(r);
+        map->sliced = true;
+        engine.setRegionMap(map);
+        auto mod = std::make_shared<ModMap>();
+        mod->hasPlayMode = true;
+        mod->mode = PlayMode::sequence;
+        mod->steps = { { StepSlice { 0, 0 } } };
+        mod->sequenceToKey = toKey;
+        engine.setModMap(mod);
+        juce::AudioBuffer<float> block(2, 512);
+        std::vector<float> out;
+        for (int b = 0; b < 12; ++b)
+        {
+            juce::MidiBuffer midi;
+            if (b == 0)
+                midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
+            engine.process(block, midi);
+            out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+        }
+        int crossings = 0;   // 後ろ 4096 サンプルの上向きの 0 交差
+        for (size_t i = out.size() - 4096; i < out.size(); ++i)
+            if (out[i - 1] < 0.0f && out[i] >= 0.0f)
+                ++crossings;
+        return crossings * fs / 4096.0;
+    };
+    CHECK(measureHz(false, 60) == Approx(300.0).margin(15.0));            // C3 で元の高さ
+    CHECK(measureHz(false, 72) == Approx(600.0).margin(25.0));            // キーとの差だけ動く
+    CHECK(measureHz(true, 60) == Approx(261.6).margin(15.0));             // TO KEY：代表ピッチを C3 に
 }
 
 TEST_CASE("nearest pitch mode picks the closest slice and plays it at the key", "[core]")

@@ -354,8 +354,10 @@ juce::var MainPage::layerModelVar() const
 void MainPage::loadLayerModel(const juce::var& v)
 {
     const auto steps = model.steps;   // ステップ列は全体で 1 本
+    const bool toKey = model.sequenceToKey;   // 順番の高さも全体で 1 つ（D-112）
     model.fromVar(v.isVoid() ? defaultModel : v);
     model.steps = steps;
+    model.sequenceToKey = toKey;
 }
 
 void MainPage::selectLayer(int index)

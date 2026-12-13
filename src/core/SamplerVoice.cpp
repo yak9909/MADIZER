@@ -51,6 +51,9 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
     playheadEnded = false;
     grainRandom.setSeed((juce::int64) order * 7919 + note);   // ボイスごとに種を決める（テストの結果をそろえる）
     stretchDebt = 0.0;
+    stretchFed = 0;
+    stretchLag = 0;
+    stretchHistory[0] = position;
     tailLeft = 0;
     wavePhase = 0.0;
     // 再合成の SCAN：読み始める位置をリージョンの中でずらす
@@ -320,6 +323,9 @@ int SamplerVoice::gatherStretchInput(Stretcher& stretcher, int count)
     const double last = juce::jmin((double) (material->audio.getNumSamples() - 1), endPosition - 1.0);
     for (int i = 0; i < count; ++i)
     {
+        if (stretchFed % stretchHistoryStep == 0)
+            stretchHistory[(size_t) ((stretchFed / stretchHistoryStep) % stretchHistorySize)] = position;
+        ++stretchFed;
         if (sourceEnded || position > last || position < 0.0)
         {
             sourceEnded = true;
@@ -368,6 +374,7 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
         stretcher.setFormant(1.0, false, 0.0);
     else
         stretcher.setFormant(formant, true, spec.pitchHz > 0.0f ? (double) spec.pitchHz / hostRate : 0.0);   // 入力はホストのレート
+    stretchLag = stretcher.startLength(juce::jmax(0.01, rate));   // 今の速さでの遅れ（入力の数。カーソル用）
     if (! stretchStarted)
     {
         stretchStarted = true;

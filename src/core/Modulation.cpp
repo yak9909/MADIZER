@@ -216,6 +216,7 @@ juce::var toVar(const ModMap& map)
             stepList.add(items);
         }
         o->setProperty("steps", stepList);
+        o->setProperty("sequenceToKey", map.sequenceToKey);
     }
     if (map.hasEnvB)
     {
@@ -265,6 +266,7 @@ ModMap modMapFromVar(const juce::var& v)
     {
         map.hasPlayMode = true;
         map.mode = (PlayMode) juce::jlimit(0, 2, (int) v["mode"]);
+        map.sequenceToKey = (bool) v.getProperty("sequenceToKey", false);
         if (const auto* stepList = v["steps"].getArray())
             for (const auto& step : *stepList)
             {

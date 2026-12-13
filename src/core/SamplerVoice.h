@@ -158,12 +158,23 @@ public:
     }
     float modEnvLevel(int index) const { return modEnvs[(size_t) index].level(); }
     float noteVelocity() const { return velocity; }
-    double playPosition() const { return position; }
+    // 聞こえている素材の位置。STRETCH は先に読んだぶん（遅れ）を戻す
+    double playPosition() const
+    {
+        if (! usesStretch() || stretchFed == 0)
+            return position;
+        const std::int64_t heard = stretchFed - stretchLag;
+        if (heard <= 0)
+            return stretchHistory[0];   // 鳴らし始めの位置（まだ START が聞こえるところまで来ていない）
+        if (stretchFed - heard >= (std::int64_t) stretchHistoryStep * (stretchHistorySize - 1))
+            return position;            // 覚えている範囲より古い（遅れが極端に長い）
+        return stretchHistory[(size_t) ((heard / stretchHistoryStep) % stretchHistorySize)];
+    }
     // 鳴っている位置（素材の長さに対する 0〜1。カーソル用）
     double playFraction() const
     {
         const int n = material != nullptr ? material->audio.getNumSamples() : 0;
-        return n > 0 ? juce::jlimit(0.0, 1.0, position / (double) n) : -1.0;
+        return n > 0 ? juce::jlimit(0.0, 1.0, playPosition() / (double) n) : -1.0;
     }
     // 素材と合う解析（解析のソース。なければ nullptr）
     const Analysis* matchingAnalysis() const
@@ -258,6 +269,12 @@ private:
     bool stretchWaiting = false;   // 鳴らし始めの計算を裏で待っている（そのあいだ無音で、ENV も進めない）
     bool stretchStarted = false, sourceEnded = false;
     double stretchDebt = 0.0;   // 詰める入力の端数
+    // STRETCH の聞こえている位置（2026-12-13 の指摘「再生位置がズレる」）：入力を 64 個ごとに、読んだ位置を覚えておく。
+    // 聞こえているのは「渡した入力の数 − 遅れ（startLength）」番目の入力
+    static constexpr int stretchHistoryStep = 64, stretchHistorySize = 1024;   // 65536 入力ぶん（48 kHz で 1.4 秒）
+    std::array<double, stretchHistorySize> stretchHistory {};
+    std::int64_t stretchFed = 0;   // 渡した入力の数
+    int stretchLag = 0;            // 遅れ（入力の数）
     int tailLeft = 0;           // 素材が終わってから鳴らす残り（出力の遅れのぶん）
 
     MaterialPtr material;

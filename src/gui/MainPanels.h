@@ -559,6 +559,7 @@ private:
     juce::ComboBox mode;
     int current = 0;
     juce::TextButton addButton { "+ STEP" }, autoButton { "AUTO" };
+    juce::TextButton toKeyButton { "TO KEY" };   // 順番の高さ（D-112）。オンで代表ピッチを押したキーに合わせる
 };
 
 // MACRO 1〜8（D-045）。下段に 4 個 × 2 段で置き、どのページでも触れる（10 §3.5.1）

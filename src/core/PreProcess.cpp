@@ -189,12 +189,29 @@ void pitchFlatten(juce::AudioBuffer<float>& audio, double sampleRate, const juce
     std::nth_element(inside.begin(), inside.begin() + (long) inside.size() / 2, inside.end());
     const double target = inside[inside.size() / 2];
 
-    // 寄せる刻み：有声で、代表から 7 半音以内（オクターブの誤りらしいものは動かさない）
+    // 一瞬だけの測り間違い（オクターブの誤り）を除く：有声の刻みに、前後 2 刻みの有声の中央値をかける。
+    // （前は代表から 7 半音より離れた刻みを寄せずに元の音へ戻していたが、下がっていく語尾や途切れで元と処理した音が入れ替わり、
+    //   高さが行き来して聞こえた。2026-12-13 の指摘「定期的に切り替わったりして変」）
     std::vector<char> moved((size_t) frames, 0);
     for (int f = 0; f < frames; ++f)
-        moved[(size_t) f] = f0[(size_t) f] > 0.0f && std::abs(semis[(size_t) f] - target) <= 7.0 ? 1 : 0;
+        moved[(size_t) f] = f0[(size_t) f] > 0.0f ? 1 : 0;
+    {
+        std::vector<double> cleaned = semis, window;
+        for (int f = 0; f < frames; ++f)
+        {
+            if (! moved[(size_t) f])
+                continue;
+            window.clear();
+            for (int k = std::max(0, f - 2); k <= std::min(frames - 1, f + 2); ++k)
+                if (moved[(size_t) k])
+                    window.push_back(semis[(size_t) k]);
+            std::nth_element(window.begin(), window.begin() + (long) window.size() / 2, window.end());
+            cleaned[(size_t) f] = window[window.size() / 2];
+        }
+        semis = std::move(cleaned);
+    }
 
-    // 平滑化のための曲線：寄せない刻みは前後の寄せる刻みから直線でつなぐ（端はそのまま延ばす）
+    // 平滑化のための曲線：無声の刻みは前後の有声の刻みから直線でつなぐ（端はそのまま延ばす）
     std::vector<double> filled((size_t) frames, target);
     {
         int previous = -1;
@@ -220,11 +237,10 @@ void pitchFlatten(juce::AudioBuffer<float>& audio, double sampleRate, const juce
     std::vector<double> kernel((size_t) (2 * radius + 1));
     for (int k = -radius; k <= radius; ++k)
         kernel[(size_t) (k + radius)] = std::exp(-0.5 * (k / sigma) * (k / sigma));
-    std::vector<double> shift((size_t) frames, 0.0);   // 刻みごとの動かす量（半音）
+    // 刻みごとの動かす量（半音）。無声の刻みもつないだ曲線で求め、比が途切れずに続くようにする（PSOLA は無声の所では高さを変えない）
+    std::vector<double> shift((size_t) frames, 0.0);
     for (int f = 0; f < frames; ++f)
     {
-        if (! moved[(size_t) f])
-            continue;
         double sum = 0.0, weight = 0.0;
         for (int k = std::max(-radius, -f); k <= std::min(radius, frames - 1 - f); ++k)
         {
@@ -233,10 +249,10 @@ void pitchFlatten(juce::AudioBuffer<float>& audio, double sampleRate, const juce
             weight += w;
         }
         const double slow = sum / weight;
-        const double fine = semis[(size_t) f] - slow;
+        const double fine = filled[(size_t) f] - slow;
         const double slowMoved = slow + (target - slow) * drift;
         const double goal = (slowMoved + fine) + (target - (slowMoved + fine)) * center;
-        shift[(size_t) f] = goal - semis[(size_t) f];
+        shift[(size_t) f] = goal - filled[(size_t) f];
     }
 
     // PSOLA で書き出す（advance 1、フォルマントは保つ）
@@ -257,25 +273,30 @@ void pitchFlatten(juce::AudioBuffer<float>& audio, double sampleRate, const juce
             const int g = std::min(frames - 1, f + 1);
             const double t = juce::jlimit(0.0, 1.0, fp - f);
             const double st = shift[(size_t) f] + (shift[(size_t) g] - shift[(size_t) f]) * t;
-            psola.next(source, (double) i, 1.0, std::pow(2.0, st / 12.0), 1.0, left[i], right[i]);
+            // PSOLA は「周期の位置の間隔 ÷ 比」の間隔で粒を置く。比を F0 から求めると、高さが速く動く所で間隔と F0 が食い違い、
+            // 寄せたあとも ±0.8 半音ほど残った。そこで、目標の周期（fs ÷ 目標の F0）になるよう、その所の間隔から比を求める
+            double scale = std::pow(2.0, st / 12.0);
+            const double goalSemis = filled[(size_t) f] + (filled[(size_t) g] - filled[(size_t) f]) * t + st;
+            const double goalPeriod = sampleRate / (440.0 * std::pow(2.0, goalSemis / 12.0));
+            const auto& marks = analysis->pitchMarkTimes;
+            const auto it = std::upper_bound(marks.begin(), marks.end(), (double) i);
+            if (it != marks.begin() && it != marks.end())
+            {
+                const double interval = *it - *(it - 1);
+                const double hz = analysis->f0At(i);
+                if (hz > 0.0f && std::abs(interval - sampleRate / hz) < 0.3 * sampleRate / hz)
+                    scale = interval / goalPeriod;
+            }
+            psola.next(source, (double) i, 1.0, scale, 1.0, left[i], right[i]);
         }
     }
 
-    // 寄せた所だけ差し替える。刻みの印を 5 ms の箱で均して、境目を直線で混ぜる
-    std::vector<float> mask((size_t) length);
-    for (int i = 0; i < length; ++i)
-        mask[(size_t) i] = moved[(size_t) analysis->frameAt(i)] ? 1.0f : 0.0f;
-    const int box = std::max(1, (int) std::lround(0.005 * sampleRate));
-    std::vector<double> prefix((size_t) length + 1, 0.0);
-    for (int i = 0; i < length; ++i)
-        prefix[(size_t) i + 1] = prefix[(size_t) i] + mask[(size_t) i];
+    // 範囲の中は全部 PSOLA の音にする（無声の所は高さを変えない粒なので、ほぼ元の音）。範囲の端だけ 5 ms で元と混ぜる
+    const int edge = std::max(1, (int) std::lround(0.005 * sampleRate));
     for (int i = from; i < to; ++i)
     {
         const int j = i - start;
-        const int a = std::max(0, j - box / 2), b = std::min(length, j - box / 2 + box);
-        const float w = (float) ((prefix[(size_t) b] - prefix[(size_t) a]) / std::max(1, b - a));
-        if (w <= 0.0f)
-            continue;
+        const float w = (float) juce::jlimit(0.0, 1.0, std::min((double) (i - from + 1) / edge, (double) (to - i) / edge));
         for (int c = 0; c < audio.getNumChannels(); ++c)
         {
             const float processed = out.getSample(std::min(c, 1), j);

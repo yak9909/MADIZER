@@ -346,6 +346,7 @@ void MadizerAudioProcessorEditor::pushModMap()
     map.hasPlayMode = true;
     map.mode = (madizer::PlayMode) juce::jlimit(0, 2, mainPage.getSequencePanel().getMode());
     map.steps = mainPage.getModel().steps;
+    map.sequenceToKey = mainPage.getModel().sequenceToKey;
     // ENV 1 のセット B（全レイヤーで共通。M6b）
     const auto b = mainPage.getEnvPanel().getSet(1);
     map.hasEnvB = true;

@@ -3046,8 +3046,15 @@ SequencePanel::SequencePanel(SampleModel& m) : Panel("sequence", "MODE"), model(
         const bool isSequence = mode.getSelectedItemIndex() == 1;
         addButton.setVisible(isSequence);
         autoButton.setVisible(isSequence);
+        toKeyButton.setVisible(isSequence);
         repaint();
     };
+    toKeyButton.setComponentID("sequence-to-key");
+    toKeyButton.setClickingTogglesState(true);
+    toKeyButton.setTooltip("Off: C3 plays each slice at its own pitch, like the unsliced sample.\n"
+                           "On: voiced slices are tuned so their pitch matches the key you press.");
+    toKeyButton.onClick = [this] { model.sequenceToKey = toKeyButton.getToggleState(); };
+    addChildComponent(toKeyButton);
     addButton.setTooltip("Add the selected slice as a new step");
     autoButton.setTooltip("Make one step per slice (replaces the steps)");
     addButton.onClick = [this] {
@@ -3065,6 +3072,7 @@ SequencePanel::SequencePanel(SampleModel& m) : Panel("sequence", "MODE"), model(
 
 void SequencePanel::refresh()
 {
+    toKeyButton.setToggleState(model.sequenceToKey, juce::dontSendNotification);
     current = juce::jlimit(0, juce::jmax(0, (int) model.steps.size() - 1), current);
     repaint();
 }
@@ -3184,6 +3192,7 @@ void SequencePanel::resized()
     addButton.setBounds(bar.removeFromLeft(96));
     bar.removeFromLeft(space);
     autoButton.setBounds(bar.removeFromLeft(80));
+    toKeyButton.setBounds(bar.removeFromRight(80));
 }
 
 void SequencePanel::mouseDown(const juce::MouseEvent& e)
