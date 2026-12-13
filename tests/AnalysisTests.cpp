@@ -2136,6 +2136,65 @@ TEST_CASE("every method starts at START with the same attack, and repeats it eve
     }
 }
 
+TEST_CASE("loop candidates on a real voice: whole periods, clean joins, and multi-cycle lengths too (2026-12-13)", "[loop]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    const auto zone = PeriodGrain::defaultZone(*a);
+    const auto show = [&](const char* name, int from, int to) {
+        std::cout << name << " [" << from / fs << " - " << to / fs << " s]\n";
+        for (const auto& c : findLoopCandidates(*a, from, to))
+        {
+            // 小数の印で数えた、ループの中の周期の数（印の数）と、継ぎ目の 1 周期の相関
+            int marks = 0;
+            for (double t : a->pitchMarkTimes)
+                marks += t >= c.start && t < c.end ? 1 : 0;
+            const float hz = a->f0At(c.start);
+            const double period = hz > 0.0f ? fs / hz : 0.0;
+            const double cyclesByF0 = period > 0.0 ? (c.end - c.start) / period : 0.0;
+            const auto* x = audio.getReadPointer(0);
+            const int w = (int) std::max(16.0, period);
+            double ab = 0.0, aa = 0.0, bb = 0.0;
+            for (int i = -w / 2; i < w / 2; ++i)
+                if (c.start + i >= 0 && c.end + i < audio.getNumSamples())
+                    ab += (double) x[c.start + i] * x[c.end + i], aa += (double) x[c.start + i] * x[c.start + i],
+                        bb += (double) x[c.end + i] * x[c.end + i];
+            const double join = ab / std::sqrt(aa * bb + 1e-30);
+            std::cout << "  cycles " << c.cycles << " marks " << marks << " by f0 " << cyclesByF0 << " len " << 1000.0 * (c.end - c.start) / fs
+                      << " ms, f0 start/end " << a->f0At(c.start) << "/" << a->f0At(c.end) << ", join r " << join << ", score " << c.score << "\n";
+            // 前は「1 周期」に 1.25・0.82 周期、継ぎ目の相関 0.66〜0.83 の候補が上位に入っていた
+            if (c.cycles > 0)
+            {
+                REQUIRE(join > 0.84);
+                REQUIRE(std::abs(cyclesByF0 - c.cycles) < 0.1 * c.cycles + 0.06);
+            }
+        }
+    };
+    show("voiced only", (int) (zone.first + 0.1 * fs), (int) (zone.first + 0.4 * fs));
+    show("with unvoiced around", (int) juce::jmax(0.0, zone.first - 0.15 * fs), (int) (zone.first + 0.2 * fs));
+    show("long voiced", (int) zone.first, (int) zone.second);
+    // マルチサイクル：長い有声の範囲では、1 周期のほかに 2 周期以上の組も残る（前は 16 個のうち 10 個が 1 周期）
+    int groups = 0;
+    std::array<bool, 6> seen {};
+    for (const auto& c : findLoopCandidates(*a, (int) zone.first, (int) zone.second))
+    {
+        const int g = c.cycles <= 1 ? 0 : c.cycles <= 3 ? 1 : c.cycles <= 6 ? 2 : c.cycles <= 12 ? 3 : c.cycles <= 24 ? 4 : 5;
+        if (! seen[(size_t) g])
+            seen[(size_t) g] = true, ++groups;
+    }
+    REQUIRE(groups >= 4);
+}
+
 TEST_CASE("diagnose: where each method starts playing and how the attack sounds", "[.][diag]")
 {
     const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");

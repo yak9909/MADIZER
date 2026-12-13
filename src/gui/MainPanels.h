@@ -265,8 +265,11 @@ private:
     std::unique_ptr<Knob> sensitivity;
     // ループのクロスフェード（選んでいるスライスのループの長さに対する %。前向きのループだけ効く。2026-12-13）
     std::unique_ptr<Knob> loopFade;
+    juce::ComboBox cycleGroup;   // ループ候補の周期の数の絞り込み（ANY・1・2-3・4-6・8-12・16+。2026-12-13）
+    juce::Label cycleLabel;
 public:
     Knob& getLoopFade() { return *loopFade; }
+    juce::ComboBox& getCycleGroup() { return cycleGroup; }
 private:
     juce::TextButton resliceButton { "RE-SLICE" }, autoLoopButton { "AUTO LOOP ALL" };
     IconButton prevLoop { "previous loop", IconButton::Icon::chevronLeft }, nextLoop { "next loop", IconButton::Icon::chevronRight };

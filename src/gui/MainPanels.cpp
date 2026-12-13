@@ -578,6 +578,26 @@ WaveformView::WaveformView(SampleModel& m) : Panel("waveform", "SAMPLE"), model(
     // 値はスライスの設定（SampleModel）が持ち、A/B と保存もそちらで行う。部品の値の並びには入れない（前の保存の並びを崩さない）
     loopFade->getProperties().set("ab-skip", true);
     addAndMakeVisible(*loopFade);
+    // ループ候補の周期の数（2026-12-13 の要望「LOOP にマルチサイクルループも」）。選ぶとその組の一番よい候補を使う
+    setupCombo(cycleGroup, SliceSettings::cycleGroupNames(), 0);
+    cycleGroup.setTooltip("Loop length in pitch periods: 1 is a single-cycle loop, more keeps the voice's movement (multi-cycle)");
+    cycleGroup.getProperties().set("ab-skip", true);   // 値はスライスの設定が持つ
+    cycleGroup.onChange = [this] {
+        const int i = model.getSelected();
+        const int group = cycleGroup.getSelectedItemIndex();
+        if (group < 0 || group == model.region(i).settings.cycleGroup)
+            return;
+        model.setCycleGroup(i, group);
+        refresh();
+        if (onRegionEdited)
+            onRegionEdited();
+    };
+    setupCaption(cycleLabel, "CYCLES");
+    cycleLabel.setFont(uiFont(10.5f).withExtraKerningFactor(0.12f));
+    cycleLabel.setColour(juce::Label::textColourId, palette::text);
+    cycleLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(cycleGroup);
+    addAndMakeVisible(cycleLabel);
 
     sliceMethod.onChange = [this] { reslice(); };
     resliceButton.onClick = [this] { reslice(); };
@@ -683,6 +703,8 @@ void WaveformView::updateCandidateLabel()
     // FADE：選んでいるスライスの値。前向きのループがあるときだけ効く（往復・ループなしは灰色）
     loopFade->getSlider().setValue(100.0 * s.loopFade, juce::sendNotificationSync);
     loopFade->setEnabled(s.loop != SliceSettings::loopOff && s.loopEnd > s.loopStart && s.loopDir == 0);
+    cycleGroup.setSelectedItemIndex(s.cycleGroup, juce::dontSendNotification);
+    cycleGroup.setEnabled(s.hasSearchRange());
 }
 
 void WaveformView::setLayerName(const juce::String& name)
@@ -1247,8 +1269,8 @@ void WaveformView::resized()
     bar.removeFromLeft(space);
     sensitivity->setBounds(bar.removeFromLeft(knobW));
     bar.removeFromLeft(space);
-    place(resliceButton, bar.getX(), 112);
-    bar.removeFromLeft(112);
+    place(resliceButton, bar.getX(), 96);
+    bar.removeFromLeft(96);
 
     // 右端：ループ候補を送る ◀ 番号 ▶（04 §3.2.5.1）と、全スライスを自動に戻すボタン
     auto stepper = bar.removeFromRight(row + 96 + row);
@@ -1258,9 +1280,14 @@ void WaveformView::resized()
     nextLoop.setBounds(stepper.removeFromRight(row));
     candidateLabel.setBounds(stepper);
     bar.removeFromRight(space);
-    place(autoLoopButton, bar.getRight() - 144, 144);
-    bar.removeFromRight(144 + space);
+    place(autoLoopButton, bar.getRight() - 120, 120);
+    bar.removeFromRight(120 + space);
     loopFade->setBounds(bar.removeFromRight(knobW));   // ループのクロスフェード（AUTO LOOP ALL の左）
+    bar.removeFromRight(space);
+    // 周期の数（FADE の左）。ドロップダウンは線にそろえ、名前はその下
+    const auto cycles = bar.removeFromRight(72);
+    place(cycleGroup, cycles.getX(), cycles.getWidth());
+    cycleLabel.setBounds(captionLine.withX(cycles.getX()).withWidth(cycles.getWidth()));
 }
 
 void WaveformView::mouseDown(const juce::MouseEvent& e)

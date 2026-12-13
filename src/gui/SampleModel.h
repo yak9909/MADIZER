@@ -27,6 +27,21 @@ struct SliceSettings
     float loopStart = 0.0f, loopEnd = 0.0f;
     int candidate = 0;     // 使っているループ候補の番号（0 が一番よいもの）。-1 は両端を手で動かしたループ
     float loopFade = 0.0f; // ループのクロスフェード（ループの長さに対する 0〜1。0 で切れ目をそのままつなぐ。2026-12-13）
+    // ループ候補の周期の数の絞り込み（2026-12-13 の要望「マルチサイクルループも」）：0 ANY、1 は 1 周期、2 は 2〜3、3 は 4〜6、4 は 8〜12、5 は 16 以上
+    int cycleGroup = 0;
+    static juce::StringArray cycleGroupNames() { return { "ANY", "1", "2-3", "4-6", "8-12", "16+" }; }
+    static bool inCycleGroup(int cycles, int group)
+    {
+        switch (group)
+        {
+            case 1: return cycles == 1;
+            case 2: return cycles >= 2 && cycles <= 3;
+            case 3: return cycles >= 4 && cycles <= 6;
+            case 4: return cycles >= 8 && cycles <= 12;
+            case 5: return cycles >= 16;
+            default: return true;
+        }
+    }
     // ループを探す範囲（D-067）。人が Ctrl ＋ドラッグで引く。引くまでは空（候補を出さない。最初から解析しない）
     float searchStart = 0.0f, searchEnd = 0.0f;
     bool hasSearchRange() const { return searchEnd > searchStart; }
@@ -157,7 +172,30 @@ public:
     int getCandidateVersion() const { return candidateVersion; }
 
     // 探す範囲の中のループ候補を、よい順に返す。本番では解析（02）が計算する。見本では決まった式で作る
+    // CYCLES で絞り込んだあとの候補（番号はこの並びの番号）
     std::vector<LoopCandidate> loopCandidates(int i) const
+    {
+        const int group = region(i).settings.cycleGroup;
+        auto all = allLoopCandidates(i);
+        if (group == 0)
+            return all;
+        std::vector<LoopCandidate> out;
+        for (const auto& c : all)
+            if (SliceSettings::inCycleGroup(c.cycles, group))
+                out.push_back(c);
+        return out;
+    }
+
+    // CYCLES を替える：その組の一番よい候補を自動で使う
+    void setCycleGroup(int i, int group)
+    {
+        auto& s = region(i).settings;
+        s.cycleGroup = juce::jlimit(0, 5, group);
+        if (s.hasSearchRange() && ! loopCandidates(i).empty())
+            useCandidate(i, 0, SliceSettings::loopAuto);
+    }
+
+    std::vector<LoopCandidate> allLoopCandidates(int i) const
     {
         const auto& s = region(i).settings;
         const float from = s.searchStart, to = s.searchEnd;
@@ -194,6 +232,9 @@ public:
         auto& s = r.settings;
         s.searchStart = juce::jlimit(r.start, r.end, juce::jmin(a, b));
         s.searchEnd = juce::jlimit(r.start, r.end, juce::jmax(a, b));
+        // CYCLES の組に候補がなければ、絞り込みをやめる（範囲そのものをループにしない）
+        if (loopCandidates(i).empty() && ! allLoopCandidates(i).empty())
+            s.cycleGroup = 0;
         if (loopCandidates(i).empty())
         {
             // 1 周期も入らない短い範囲：候補がないので、範囲をそのままループにする
@@ -490,7 +531,7 @@ public:
             const auto& s = r.settings;
             list.add(juce::Array<juce::var> { r.start, r.end, r.playStart, s.envSet, s.end, s.loop, s.loopDir,
                                               s.noteOff, s.key, s.loopStart, s.loopEnd, s.candidate,
-                                              s.searchStart, s.searchEnd, s.tune, s.volume, s.pan, s.loopFade });
+                                              s.searchStart, s.searchEnd, s.tune, s.volume, s.pan, s.loopFade, s.cycleGroup });
         }
         juce::Array<juce::var> stretches;   // 印の source, position を平らに並べる
         for (auto& m : stretchMarkers)
@@ -562,6 +603,8 @@ public:
             }
             if (item.size() > 17)   // 2026-12-13 より前の保存データにはない
                 s.loopFade = juce::jlimit(0.0f, 1.0f, (float) item[17]);
+            if (item.size() > 18)
+                s.cycleGroup = juce::jlimit(0, 5, (int) item[18]);
             regions.push_back(r);
         }
         stretchMarkers.clear();

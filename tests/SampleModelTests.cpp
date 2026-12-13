@@ -140,6 +140,35 @@ TEST_CASE("the loop candidate arrows walk to the nearest candidate by position, 
         REQUIRE(list[(size_t) right].start >= middle);
 }
 
+TEST_CASE("CYCLES narrows the loop candidates to single-cycle or multi-cycle loops (2026-12-13)")
+{
+    SampleModel model;
+    model.setSearchRange(2, model.region(2).start, model.region(2).end);
+    const auto all = model.loopCandidates(2);
+    auto& s = model.region(2).settings;
+    for (int group = 1; group <= 5; ++group)
+    {
+        model.setCycleGroup(2, group);
+        const auto list = model.loopCandidates(2);
+        for (const auto& c : list)
+            REQUIRE(SliceSettings::inCycleGroup(c.cycles, group));
+        if (! list.empty())
+        {
+            // その組の一番よい候補を自動で使う
+            REQUIRE(s.loop == SliceSettings::loopAuto);
+            REQUIRE(s.candidate == 0);
+            REQUIRE_THAT(s.loopStart, WithinAbs(list[0].start, 1e-6));
+        }
+    }
+    model.setCycleGroup(2, 0);
+    REQUIRE(model.loopCandidates(2).size() == all.size());
+    // 保存して戻す
+    model.setCycleGroup(2, 5);
+    SampleModel copy;
+    copy.fromVar(model.toVar());
+    REQUIRE(copy.region(2).settings.cycleGroup == 5);
+}
+
 TEST_CASE("candidates come only from the search range the user draws (D-067)")
 {
     SampleModel model;
