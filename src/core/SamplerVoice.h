@@ -222,13 +222,16 @@ private:
     bool periodLeadIn = false;       // START からゾーンまで、普通に再生している
     double periodLeadEnd = 0.0;      // 粒に切り替える位置（ゾーンの最初の印）
     int periodCross = 0;             // 普通の再生から粒へ入れ替える残り（出力のサンプル数）
-    void spawnGrain(int cap);
+    struct Grain;
+    Grain* spawnGrain(int cap);   // 作った粒（上限なら nullptr）
+    bool cloudPrimed = false;     // 鳴らし始めの粒を置いた
     struct Grain
     {
         bool active = false;
         double position = 0.0, rate = 1.0;   // 素材の読む位置と、出力 1 サンプルでの進み
         int age = 0, length = 1;             // 出力のサンプル数
         float left = 1.0f, right = 1.0f;     // 左右の倍率（PAN のばらつき）
+        float gain = 1.0f;                   // 鳴らし始めの粒だけ、重なりが揃うまでの分を補う
         // ハン窓 0.5 × (1 − cos θ) の cos θ・sin θ を、1 サンプルごとに回して求める（粒ごと・サンプルごとに cos を呼ばない）
         double cosPhase = 1.0, sinPhase = 0.0, cosStep = 1.0, sinStep = 0.0;
     };

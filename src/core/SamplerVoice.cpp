@@ -47,6 +47,7 @@ void SamplerVoice::noteOn(int note, float vel, MaterialPtr m, double r, const Ad
         g.active = false;
     nextOnset = 0.0;   // 最初の粒は鳴らし始めにすぐ作る
     streamWritten = 0;   // CLOUD の流れ（PSOLA・Resynth）は空から
+    cloudPrimed = false;
     playheadEnded = false;
     grainRandom.setSeed((juce::int64) order * 7919 + note);   // ボイスごとに種を決める（テストの結果をそろえる）
     stretchDebt = 0.0;
@@ -326,23 +327,26 @@ int SamplerVoice::gatherStretchInput(Stretcher& stretcher, int count)
             continue;
         }
         readSource(position, left[i], right[i]);   // ループのクロスフェードを含む
-        // 伸び縮みの印：今いる区間の倍率で、素材を読む速さを割る（D-076。出力の長さが伸びる）
-        double advance = 1.0;
+        // 入力はホストのサンプルレートの音に読み直して渡す（1 入力で素材を sourcePerHost 進む。2026-12-13 の指摘「鳴るたびにズレた場所から、
+        // アタックも不安定」：前は素材のサンプルをそのままホストの音として渡し、素材とホストのレートが違うと要らない伸縮がかかった。
+        // 22.05 kHz の素材を 48 kHz で鳴らすと SPEED 100% でも 2.18 倍で、Signalsmith は 2 倍を超えると位相を乱数でばらすので、
+        // 押すたびに音が変わった）。伸び縮みの印：今いる区間の倍率で、素材を読む速さを割る（D-076。出力の長さが伸びる）
+        double advance = material->sampleRate / hostRate;
         if (stretchMap != nullptr && ! stretchMap->stretch.empty())
-            advance = 1.0 / juce::jmax(1e-3, stretchMap->stretchRate(position));
+            advance /= juce::jmax(1e-3, stretchMap->stretchRate(position));
         position += advance * direction;
         advanceLoop();
     }
     return count;
 }
 
-// タイムストレッチ（§1-3）：高さは ratio（キー・ピッチ・素材とホストのサンプルレートの違い）、長さは SPEED、
+// タイムストレッチ（§1-3）：高さはキー（pitchScale。サンプルレートの違いは入力を読み直して済ませる）、長さは SPEED、
 // フォルマントは KEEP（高さを変えても保つ割合）と SHIFT（半音）。鳴らし始めは出力の頭を素材の頭にそろえる
 void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample, int numSamples)
 {
     const double sourcePerHost = material->sampleRate / hostRate;
-    // 出力 1 に対する入力（素材のサンプル）の数。素材とホストのサンプルレートが違っても、SPEED 100% で元の長さ
-    const double rate = juce::jmax(0.0, (double) playback.speed) * sourcePerHost;
+    // 出力 1 に対する入力の数。入力はホストのサンプルレートに読み直してあるので、SPEED そのもの（100% で元の長さ）
+    const double rate = juce::jmax(0.0, (double) playback.speed);
     auto& stretcher = stretchPool->at(stretchSlot);
     // 裏で鳴らし始めの計算を待っている間は、置き場に触らず無音（ENV も進めない。立ち上がりを削らないため）
     if (stretchWaiting)
@@ -354,17 +358,16 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     const double pitchScale = ratio / sourcePerHost;
     if (! stretchStarted)
         stretcher.setStereo(material->audio.getNumChannels() > 1);   // モノラルの素材は 1 チャンネルで計算する
-    stretcher.setTranspose(ratio);
-    // compensate で高さを変えてもフォルマントを保ち、そこから (高さ)^(1 − KEEP) と SHIFT だけ動かす。
-    // サンプルレートの違いの分（入力をホストのサンプルレートの音として扱う）も戻す
+    stretcher.setTranspose(pitchScale);
+    // compensate で高さを変えてもフォルマントを保ち、そこから (高さ)^(1 − KEEP) と SHIFT だけ動かす
     const double formant = std::pow(2.0, (double) playback.formantShift / 12.0)
-                           * std::pow(pitchScale, 1.0 - (double) playback.formantKeep) * sourcePerHost;
+                           * std::pow(pitchScale, 1.0 - (double) playback.formantKeep);
     // フォルマントが高さと一緒に動くだけ（KEEP 0%・SHIFT 0）なら、包絡の補正を回さない（補正は音を濁らせ、重い）
     const bool moveWithPitch = playback.formantKeep <= 0.0f && std::abs(playback.formantShift) < 1e-3f;
     if (moveWithPitch)
         stretcher.setFormant(1.0, false, 0.0);
     else
-        stretcher.setFormant(formant, true, spec.pitchHz > 0.0f ? (double) spec.pitchHz / material->sampleRate : 0.0);
+        stretcher.setFormant(formant, true, spec.pitchHz > 0.0f ? (double) spec.pitchHz / hostRate : 0.0);   // 入力はホストのレート
     if (! stretchStarted)
     {
         stretchStarted = true;
@@ -470,10 +473,10 @@ int SamplerVoice::activeGrainCount() const
     return n;
 }
 
-void SamplerVoice::spawnGrain(int cap)
+SamplerVoice::Grain* SamplerVoice::spawnGrain(int cap)
 {
     if (activeGrainCount() >= cap || (grainBudget != nullptr && *grainBudget <= 0))
-        return;   // 上限なら作らない（鳴っている粒は止めない。Bencina 2006 の Limiting Grain Polyphony）
+        return nullptr;   // 上限なら作らない（鳴っている粒は止めない。Bencina 2006 の Limiting Grain Polyphony）
     if (grainBudget != nullptr)
         --*grainBudget;
     for (auto& g : grains)
@@ -520,9 +523,11 @@ void SamplerVoice::spawnGrain(int cap)
         const double angle = (side + 1.0) * juce::MathConstants<double>::pi * 0.25;
         g.left = (float) (std::cos(angle) * juce::MathConstants<double>::sqrt2);
         g.right = (float) (std::sin(angle) * juce::MathConstants<double>::sqrt2);
+        g.gain = 1.0f;
         g.active = true;
-        return;
+        return &g;
     }
+    return nullptr;
 }
 
 // グラニュラー（設計書 2026-12-12-granular-design.md）：再生位置は SPEED で進み、粒は再生位置（＋SPRAY）から高さの倍率で読む
@@ -562,6 +567,25 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
             streamRing[1][(size_t) (streamWritten & ringMask)] = sr;
             ++streamWritten;
         }
+        // 鳴らし始めの粒（2026-12-13 の指摘「アタックが不安定」「再生位置からズレた所から」：前は最初の粒もハン窓の 0 から立ち上がり、
+        // SPRAY で START からずれ、粒の間隔も乱数なので、頭 10 ms が元の音より −25 dB 小さく、押すたびに違った）。
+        // 1 つ目は SPRAY なしでちょうど START から、窓の真ん中（一番大きい所）から始め、重なりがそろうまでの分を倍率で補う
+        if (! cloudPrimed && ! playheadEnded)
+        {
+            cloudPrimed = true;
+            if (auto* g = spawnGrain(juce::jmin(grainCap, grainShare)))
+            {
+                g->position = stream ? (double) streamWritten - 4.0 : position;
+                g->rate = stream ? 1.0 : ratio;
+                const int full = g->length, skip = full / 2;
+                g->length = full - skip;   // 残りは窓の後半（1 サンプルの回し方 cosStep・sinStep は窓全体のまま）
+                const double angle = juce::MathConstants<double>::twoPi * ((double) skip + 0.5) / (double) full;
+                g->cosPhase = std::cos(angle);
+                g->sinPhase = std::sin(angle);
+                g->left = g->right = 1.0f;
+                g->gain = juce::jmin(3.0f, 1.0f / norm);
+            }
+        }
         if (! playheadEnded)
         {
             nextOnset -= 1.0;
@@ -584,17 +608,18 @@ void SamplerVoice::renderGrain(juce::AudioBuffer<float>& out, int startSample, i
             const double c = g.cosPhase * g.cosStep - g.sinPhase * g.sinStep;
             g.sinPhase = g.sinPhase * g.cosStep + g.cosPhase * g.sinStep;
             g.cosPhase = c;
+            const float wg = w * g.gain;
             if (stream)
             {
-                left += w * g.left * readStream(0, g.position);
-                right += w * g.right * readStream(1, g.position);
+                left += wg * g.left * readStream(0, g.position);
+                right += wg * g.right * readStream(1, g.position);
             }
             else if (g.position >= startPosition && g.position < endPosition)
             {
                 const float l = readChannel(0, g.position);
                 const float r = sourceChannels > 1 ? readChannel(1, g.position) : l;
-                left += w * g.left * l;
-                right += w * g.right * r;
+                left += wg * g.left * l;
+                right += wg * g.right * r;
             }
             g.position += g.rate;
             if (++g.age >= g.length)
@@ -645,8 +670,9 @@ void SamplerVoice::renderPeriodGrain(juce::AudioBuffer<float>& out, int startSam
         // LOOP と同じく、START から普通に再生し、ゾーンの最初の印（GRAIN IN）に着いたら粒に切り替える（2026-12-13 の指摘
         // 「GRAIN がオンだと再生位置から再生されない。GRAIN ゾーンの再生しかされない」）。START がゾーンの中・後ならすぐ粒。
         // ゾーンに鳴らせる周期がなければ、最後まで普通に再生する
-        periodLeadIn = ! ok || position < periodGrain.zoneFirstMark();
-        periodLeadEnd = ok ? periodGrain.zoneFirstMark() : std::numeric_limits<double>::max();
+        // START がゾーンの中でも、次の印までは普通に鳴らす（いきなり印へ跳ばない。2026-12-13）
+        periodLeadIn = ! ok || position < periodGrain.firstGrainMark();
+        periodLeadEnd = ok ? periodGrain.firstGrainMark() : std::numeric_limits<double>::max();
         periodCross = 0;
     }
     const double sourcePerHost = material->sampleRate / hostRate;

@@ -57,7 +57,8 @@ public:
     void next(const Source& source, const Settings& s, double pitchScale, double formant, float& left, float& right);
     bool isReady() const { return ready; }
     double zoneHz() const { return baseHz; }
-    double zoneFirstMark() const { return zoneFrom; }   // ゾーンの最初の印（素材のサンプル。ここに着いたら粒に切り替える）
+    double zoneFirstMark() const { return zoneFrom; }   // ゾーンの最初の印（素材のサンプル）
+    double firstGrainMark() const { return firstMark; } // 最初の粒の印（START の次の印。ここに着いたら粒に切り替える）
     double zoneLastMark() const { return zoneTo; }
     double playingPosition() const { return currentMark; }   // 今の周期の粒の印（1 本目の流れ。カーソル用）
 
@@ -82,7 +83,7 @@ private:
     double baseHz = 0.0;             // ゾーンの元の高さ
     double medianGap = 100.0;        // ゾーンの周期の間隔の中央値（素材のサンプル）
     int half = tableHalf;            // このノートの表の 1 周期の点の数（最初の周期の長さで決める）
-    double zoneFrom = 0.0, zoneTo = 0.0, currentMark = 0.0, nextMark = 0.0;
+    double zoneFrom = 0.0, zoneTo = 0.0, currentMark = 0.0, nextMark = 0.0, firstMark = 0.0;
     std::array<int, maxLayers> streamIndex {};
     double periodNow = 100.0, periodNext = 100.0;   // 出力のサンプル数
     double phaseSamples = 0.0;       // 今の周期の頭からのサンプル数

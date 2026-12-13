@@ -101,7 +101,20 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
                 const double reach = 1.5 * period;
                 // 有声の始まり（鳴らし始め・無声のあと）は、進む向きの次の印にちょうど粒を置く。こうすると ±0・SPEED 100% では
                 // 出力の印が元の印と重なり、窓が補い合って元の音に戻る（2026-12-12 夜の指摘「±0 なのに Resample と音が違う」）
-                if (! lastVoiced && std::abs(advance) > 1.0e-3)
+                // ノートの鳴らし始め（まだ粒を置いていない）：START の手前の印に粒を置く（出力の過去の側に。窓の過去の部分は書かれない）。
+                // その粒の立ち下がりと次の粒の立ち上がりが START のところで補い合い、START から元の音どおりに鳴る
+                // （2026-12-13 の指摘「アタックが不安定」：前は次の印に置いていて、START から次の印までは窓の立ち上がりの途中だった）
+                const bool noteStart = lastSpacing <= 0.0 && std::abs(advance) > 1.0e-3;
+                if (noteStart)
+                {
+                    if (advance > 0.0 && markAt(index) > predicted && index > 0 && predicted - markAt(index - 1) <= period)
+                        --index;
+                    else if (advance < 0.0 && markAt(index) < predicted && index + 1 < a.pitchMarks.size()
+                             && markAt(index + 1) - predicted <= period)
+                        ++index;
+                    nextSynth += (markAt(index) - predicted) / advance;   // 0 以下（過去の側）
+                }
+                else if (! lastVoiced && std::abs(advance) > 1.0e-3)
                 {
                     if (advance > 0.0 && markAt(index) < predicted && index + 1 < a.pitchMarks.size() && markAt(index + 1) - predicted <= period)
                         ++index;

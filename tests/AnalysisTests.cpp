@@ -1854,3 +1854,318 @@ TEST_CASE("the overall grain cap is shared fairly between notes over time", "[gr
     REQUIRE(engine.activeVoiceCount() == 16);
     REQUIRE(engine.fewestGrainsPerGrainVoice() >= Engine::maxGrainsTotal / 16 - 4);   // どのノートも約 16 粒（無音のノートがない）
 }
+
+// ---- 鳴らし始めの位置と頭の音（2026-12-13 の指摘「鳴るたびに再生位置よりちょっとズレた場所から再生されたりしているように聞こえる。
+//      アタックも不安定」）。調べる道具：本物の声を同じ START から何度も鳴らし、押す時刻をブロックの中でずらして、
+//      出た音と元の音のずれ（相互相関が最大になる遅れ）と、頭 10 ms の大きさを比べる ----
+namespace
+{
+struct OnsetMeasure
+{
+    double lagMs = 0.0, correlation = 0.0, headDb = 0.0;
+};
+
+std::vector<OnsetMeasure> measureOnsets(const juce::AudioBuffer<float>& audio, double fs, AnalysisPtr analysis, const PlaybackSettings& p,
+                                        double playStartSec, int hits, double hostRate, int note)
+{
+    MaterialPool pool;
+    const auto id = pool.add("voice", {}, fs, audio);
+    Engine engine;
+    engine.prepare(hostRate, 512);
+    engine.setMaterial(pool.get(id));
+    engine.setAnalysis(analysis);
+    engine.setPlayback(p);
+    auto map = std::make_shared<RegionMap>();
+    RegionSpec r;
+    r.start = 0;
+    r.end = audio.getNumSamples();
+    r.playStart = (juce::int64) (playStartSec * fs);
+    map->regions.push_back(r);
+    engine.setRegionMap(map);
+    const int hitSamples = (int) (0.6 * hostRate);
+    std::vector<float> out;
+    std::vector<int> starts;
+    juce::AudioBuffer<float> block(2, 512);
+    const int offsets[] = { 0, 137, 300, 511, 64, 450, 222, 391 };
+    int next = 1024 + offsets[0];
+    int hit = 0;
+    for (int b = 0; hit < hits || (int) out.size() < next + hitSamples; ++b)
+    {
+        juce::MidiBuffer midi;
+        const int blockStart = b * 512;
+        if (hit < hits && next >= blockStart && next < blockStart + 512)
+        {
+            midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), next - blockStart);
+            starts.push_back(next);
+            ++hit;
+            next += hitSamples + offsets[hit % 8];
+        }
+        const int off = starts.empty() ? -1 : starts.back() + (int) (0.35 * hostRate);
+        if (off >= blockStart && off < blockStart + 512)
+            midi.addEvent(juce::MidiMessage::noteOff(1, note), off - blockStart);
+        engine.process(block, midi);
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+        if (b > 4000)
+            break;
+    }
+    // 比べる相手：1 回目に鳴った音（鳴るたびの違いを見る）。ホストのサンプルレートが素材と同じで高さを変えないときは、元の音とも比べる
+    std::vector<float> reference((size_t) (0.06 * hostRate));
+    for (size_t i = 0; i < reference.size(); ++i)
+        reference[i] = out[(size_t) starts[0] + i];
+    const int window = (int) (0.04 * hostRate), maxLag = (int) (0.015 * hostRate);
+    std::vector<OnsetMeasure> result;
+    for (const int s : starts)
+    {
+        OnsetMeasure m;
+        double best = -2.0;
+        for (int lag = -maxLag; lag <= maxLag; ++lag)
+        {
+            // 今の音の s + i と、1 回目の音の i + lag（lag > 0：1 回目より後ろの所が鳴っている）
+            double xy = 0.0, xx = 0.0, yy = 0.0;
+            for (int i = 0; i < window; ++i)
+            {
+                const int j = i + lag;
+                if (j < 0 || j >= (int) reference.size() || s + i >= (int) out.size())
+                    continue;
+                xy += (double) out[(size_t) (s + i)] * reference[(size_t) j];
+                xx += (double) out[(size_t) (s + i)] * out[(size_t) (s + i)];
+                yy += (double) reference[(size_t) j] * reference[(size_t) j];
+            }
+            const double c = xy / std::sqrt(xx * yy + 1e-30);
+            if (c > best)
+            {
+                best = c;
+                m.lagMs = 1000.0 * lag / hostRate;
+            }
+        }
+        m.correlation = best;
+        double ho = 0.0, hs = 0.0;
+        for (int i = 0; i < (int) (0.01 * hostRate); ++i)
+        {
+            ho += (double) out[(size_t) (s + i)] * out[(size_t) (s + i)];
+            hs += (double) reference[(size_t) i] * reference[(size_t) i];
+        }
+        m.headDb = 10.0 * std::log10((ho + 1e-20) / (hs + 1e-20));
+        result.push_back(m);
+    }
+    (void) playStartSec;
+    return result;
+}
+} // namespace
+
+namespace
+{
+// 1 回だけ鳴らした音（新しいエンジン）。startOffset はブロックの中の押す位置
+std::vector<float> renderOnce(MaterialPtr material, AnalysisPtr analysis, const PlaybackSettings& p, juce::int64 playStart, double hostRate,
+                              int note, int startOffset, int samples, bool realtime = false)
+{
+    Engine engine;
+    engine.prepare(hostRate, 512);
+    engine.setRealtime(realtime);
+    engine.setMaterial(material);
+    engine.setAnalysis(analysis);
+    engine.setPlayback(p);
+    auto map = std::make_shared<RegionMap>();
+    RegionSpec r;
+    r.start = 0;
+    r.end = material->audio.getNumSamples();
+    r.playStart = playStart;
+    map->regions.push_back(r);
+    engine.setRegionMap(map);
+    std::vector<float> out;
+    juce::AudioBuffer<float> block(2, 512);
+    for (int b = 0; (int) out.size() < startOffset + samples; ++b)
+    {
+        juce::MidiBuffer midi;
+        if (b == 0)
+            midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), startOffset);
+        engine.process(block, midi);
+        out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+        if (realtime)
+            juce::Thread::sleep(12);   // 実時間に近く（裏のスレッドが計算する時間）
+    }
+    return std::vector<float>(out.begin() + startOffset, out.begin() + startOffset + samples);
+}
+
+// a と b の、b を lag ずらしたときの相関が最大になる lag（ms）と相関
+std::pair<double, double> bestLag(const std::vector<float>& a, const std::vector<float>& b, double rate, double windowSec, double maxLagSec)
+{
+    const int window = (int) (windowSec * rate), maxLag = (int) (maxLagSec * rate);
+    double best = -2.0, at = 0.0;
+    for (int lag = -maxLag; lag <= maxLag; ++lag)
+    {
+        double xy = 0.0, xx = 0.0, yy = 0.0;
+        for (int i = 0; i < window; ++i)
+        {
+            const int j = i + lag;
+            if (j < 0 || j >= (int) b.size() || i >= (int) a.size())
+                continue;
+            xy += (double) a[(size_t) i] * b[(size_t) j];
+            xx += (double) a[(size_t) i] * a[(size_t) i];
+            yy += (double) b[(size_t) j] * b[(size_t) j];
+        }
+        const double c = xy / std::sqrt(xx * yy + 1e-30);
+        if (c > best)
+            best = c, at = 1000.0 * lag / rate;
+    }
+    return { at, best };
+}
+} // namespace
+
+TEST_CASE("every method starts at START with the same attack, and repeats it every time (2026-12-13)", "[onset]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    MaterialPool pool;
+    const auto material = pool.get(pool.add("voice", {}, fs, audio));
+    const auto zone = PeriodGrain::defaultZone(*a);
+    const auto mid = (juce::int64) (zone.first + 0.25 * fs);
+    // 1. STRETCH を毎回新しいエンジンで（48 kHz）。押す位置だけ変える
+    for (const bool realtime : { false, true })
+    {
+        PlaybackSettings p;
+        p.stretch = true;
+        const auto first = renderOnce(material, a, p, mid, 48000.0, 60, 0, 4800, realtime);
+        std::cout << "STRETCH 48k fresh engines" << (realtime ? " (realtime)" : "") << ":";
+        for (const int offset : { 137, 300, 511, 64 })
+        {
+            const auto [lag, r] = bestLag(renderOnce(material, a, p, mid, 48000.0, 60, offset, 4800, realtime), first, 48000.0, 0.04, 0.03);
+            std::cout << "  [" << lag << " ms r " << r << "]";
+            REQUIRE(r > 0.999);
+        }
+        std::cout << "\n";
+    }
+    // 1b. 同じエンジンで、同じ押す位置で 1 秒ごとに 4 回（前の音はとうに消えている）
+    {
+        PlaybackSettings p;
+        p.stretch = true;
+        Engine engine;
+        engine.prepare(48000.0, 512);
+        engine.setMaterial(material);
+        engine.setAnalysis(a);
+        engine.setPlayback(p);
+        auto map = std::make_shared<RegionMap>();
+        RegionSpec r;
+        r.end = material->audio.getNumSamples();
+        r.playStart = mid;
+        map->regions.push_back(r);
+        engine.setRegionMap(map);
+        std::vector<std::vector<float>> hits;
+        juce::AudioBuffer<float> block(2, 512);
+        for (int h = 0; h < 4; ++h)
+        {
+            std::vector<float> out;
+            for (int b = 0; b < 94; ++b)   // 約 1 秒
+            {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+                if (b == 30)
+                    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+                engine.process(block, midi);
+                out.insert(out.end(), block.getReadPointer(0), block.getReadPointer(0) + 512);
+            }
+            std::cout << "  hit " << h << " active voices at the end " << engine.activeVoiceCount() << "\n";
+            hits.push_back(std::vector<float>(out.begin(), out.begin() + 4800));
+        }
+        std::cout << "STRETCH 48k same engine, same offset:";
+        for (int h = 1; h < 4; ++h)
+        {
+            const auto [lag, rr] = bestLag(hits[(size_t) h], hits[0], 48000.0, 0.04, 0.03);
+            std::cout << "  [" << lag << " ms r " << rr << "]";
+            // 前は 0.95〜0.97（素材 22.05 kHz を 48 kHz で鳴らすと 2.18 倍の伸縮になり、Signalsmith が位相を乱数でばらしていた）
+            REQUIRE(rr > 0.999);
+        }
+        std::cout << "\n";
+    }
+    // 2. 元の音と比べる（ホスト＝素材のレート、C3）：START からの元の音と、出た音のずれ
+    const std::vector<float> source(audio.getReadPointer(0) + mid, audio.getReadPointer(0) + mid + (int) (0.1 * fs));
+    for (const int method : { 0, 1, 2, 5, 6 })
+    {
+        PlaybackSettings p;
+        p.method = method >= 5 ? PlaybackMethod::resample : (PlaybackMethod) method;
+        p.grain.on = method >= 5;
+        p.grain.period = method == 6;
+        p.grain.periodSettings.random = 0.0f;
+        p.grain.sprayMs = 0.0f;
+        const auto y = renderOnce(material, a, p, mid, fs, 60, 0, (int) (0.1 * fs));
+        // 頭の 5 ms を、ずらさずに比べる（粒は同じ周期をくり返すので、長い窓では 1 周期ずつ遅れて見える）
+        double xy = 0.0, xx = 0.0, yy = 0.0;
+        for (int i = 0; i < (int) (0.005 * fs); ++i)
+            xy += (double) y[(size_t) i] * source[(size_t) i], xx += (double) y[(size_t) i] * y[(size_t) i],
+                yy += (double) source[(size_t) i] * source[(size_t) i];
+        const double lag = 0.0, r = xy / std::sqrt(xx * yy + 1e-30);
+        double head = 0.0, src = 0.0;
+        for (int i = 0; i < (int) (0.01 * fs); ++i)
+            head += (double) y[(size_t) i] * y[(size_t) i], src += (double) source[(size_t) i] * source[(size_t) i];
+        const char* names[] = { "Resample", "PSOLA", "Resynth", "", "", "CLOUD", "PERIOD" };
+        const double headDb = 10.0 * std::log10((head + 1e-20) / (src + 1e-20));
+        std::cout << "vs source, START in the voice, " << names[method] << ": lag " << lag << " ms, r " << r << ", head " << headDb << " dB\n";
+        // Resample（ENV のアタックで頭の形が少し変わる：r 0.79、−6.0 dB）と同じ。前は PSOLA 0.59（最初の粒を次の印に置いていた）、
+        // CLOUD −25 dB（最初の粒も窓の 0 から）、PERIOD は START に一番近い印へ跳んでいた
+        static double resampleR = 0.0, resampleHead = 0.0;
+        if (method == 0)
+            resampleR = r, resampleHead = headDb;
+        REQUIRE(r == Catch::Approx(resampleR).margin(0.01));
+        REQUIRE(headDb == Catch::Approx(resampleHead).margin(0.5));
+    }
+    // 3. 無声の所（自動のゾーンの前の 50 ms）から PSOLA を 4 回（新しいエンジン、押す位置を変える）
+    {
+        PlaybackSettings p;
+        p.method = PlaybackMethod::psola;
+        const auto unvoiced = (juce::int64) juce::jmax(0.0, zone.first - 0.05 * fs);
+        const auto first = renderOnce(material, a, p, unvoiced, fs, 60, 0, 2000);
+        std::cout << "PSOLA from unvoiced:";
+        for (const int offset : { 137, 300, 64 })
+        {
+            const auto [lag, r] = bestLag(renderOnce(material, a, p, unvoiced, fs, 60, offset, 2000), first, fs, 0.04, 0.01);
+            std::cout << "  [" << lag << " ms r " << r << "]";
+            REQUIRE(r > 0.999);
+        }
+        std::cout << "\n";
+    }
+}
+
+TEST_CASE("diagnose: where each method starts playing and how the attack sounds", "[.][diag]")
+{
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    const auto zone = PeriodGrain::defaultZone(*a);
+    std::cout << "material " << fs << " Hz\n";
+    for (const auto [hostRate, note] : { std::pair { fs, 60 }, std::pair { 48000.0, 60 }, std::pair { 48000.0, 67 }, std::pair { 44100.0, 55 } })
+    for (const double startSec : { zone.first / fs - 0.01, zone.first / fs + 0.25 })
+        for (const int method : { 0, 1, 2, 4, 5, 6 })
+        {
+            PlaybackSettings p;
+            p.method = method >= 4 ? PlaybackMethod::resample : (PlaybackMethod) method;
+            p.stretch = method == 4;
+            p.grain.on = method >= 5;
+            p.grain.period = method == 6;
+            const auto list = measureOnsets(audio, fs, a, p, startSec, 8, hostRate, note);
+            const char* names[] = { "Resample", "PSOLA", "Resynth", "", "STRETCH", "CLOUD", "PERIOD" };
+            std::cout << "host " << hostRate << " note " << note << " start " << startSec << " s, " << names[method] << ":";
+            for (const auto& m : list)
+                std::cout << "  [" << m.lagMs << " ms, r " << m.correlation << ", head " << m.headDb << " dB]";
+            std::cout << "\n";
+        }
+}

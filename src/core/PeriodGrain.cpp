@@ -161,12 +161,12 @@ bool PeriodGrain::start(const Source& source, double startPosition, std::uint32_
     std::nth_element(levels.begin(), levels.begin() + takeLevels / 2, levels.begin() + takeLevels);
     medianRms = levels[(size_t) (takeLevels / 2)];
 
-    // 流れの最初の粒：1 本目は START に一番近い印（RANDOM 0 のときはこの粒だけ）、ほかはゾーンの中の乱数
-    int nearest = (int) firstAtOrAfter(startPosition);
-    nearest = juce::jlimit(markFrom, markTo - 1, nearest);
-    if (nearest > markFrom && std::abs(markTime(a, (size_t) nearest - 1) - startPosition) < std::abs(markTime(a, (size_t) nearest) - startPosition))
-        --nearest;
-    streamIndex[0] = nearest;
+    // 流れの最初の粒：1 本目は START の次の印（RANDOM 0 のときはこの粒だけ）、ほかはゾーンの中の乱数。
+    // ボイスは START からこの印まで普通に鳴らしてから粒に入れ替える（2026-12-13 の指摘「鳴るたびに再生位置よりちょっとズレた場所から」：
+    // 前は START に一番近い印から、いきなり粒で鳴らしていて、最大半周期前後へ跳んだ）
+    const int next = juce::jlimit(markFrom, markTo - 1, (int) firstAtOrAfter(startPosition));
+    streamIndex[0] = next;
+    firstMark = markTime(a, (size_t) next);
     for (int s = 1; s < maxLayers; ++s)
         streamIndex[(size_t) s] = markFrom + juce::jmin(markTo - markFrom - 1, (int) (randomUniform() * (markTo - markFrom)));
 
