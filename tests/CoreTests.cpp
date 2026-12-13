@@ -253,6 +253,90 @@ TEST_CASE("note off follows the Gate / Trigger and loop exit table (04 section 3
     }
 }
 
+// ---- PRE（事前処理。D-110） ----
+#include "core/PreProcess.h"
+namespace
+{
+PreStepSpec preStep(PreOpId op, std::initializer_list<std::pair<const char*, double>> values = {})
+{
+    auto* o = new juce::DynamicObject();
+    for (auto [id, v] : values)
+        o->setProperty(id, v);
+    return { (int) op, juce::var(o) };
+}
+} // namespace
+
+TEST_CASE("PRE: Normalize, Reverse, DC Remove and Fade keep the length and do what they say", "[core][pre]")
+{
+    const double fs = 48000.0;
+    auto source = test::sine(100.0, fs, 48000);
+    source.applyGain(0.25f);
+    // Normalize：ピークが TARGET
+    {
+        auto a = source;
+        applyPreStep(a, fs, preStep(PreOpId::normalize, { { "target", -6.0 } }), 0, a.getNumSamples());
+        REQUIRE(a.getNumSamples() == 48000);
+        REQUIRE(a.getMagnitude(0, 0, 48000) == Approx(juce::Decibels::decibelsToGain(-6.0f)).margin(1e-4));
+    }
+    // Reverse：2 回で元に戻る。1 回で並びが逆
+    {
+        auto a = source;
+        applyPreStep(a, fs, preStep(PreOpId::reverse), 0, 48000);
+        REQUIRE(a.getSample(0, 0) == source.getSample(0, 47999));
+        applyPreStep(a, fs, preStep(PreOpId::reverse), 0, 48000);
+        for (int i = 0; i < 48000; i += 997)
+            REQUIRE(a.getSample(0, i) == source.getSample(0, i));
+    }
+    // DC Remove：直流が消え、100 Hz の大きさは残る（真ん中の 0.5 秒で見る）
+    {
+        auto a = source;
+        for (int i = 0; i < 48000; ++i)
+            a.setSample(0, i, a.getSample(0, i) + 0.3f);
+        applyPreStep(a, fs, preStep(PreOpId::dcRemove), 0, 48000);
+        double mean = 0.0, rms = 0.0, ref = 0.0;
+        for (int i = 12000; i < 36000; ++i)
+            mean += a.getSample(0, i), rms += (double) a.getSample(0, i) * a.getSample(0, i),
+                ref += (double) source.getSample(0, i) * source.getSample(0, i);
+        mean /= 24000.0;
+        std::printf("DC Remove: mean %.5f, 100 Hz level %.3f dB\n", mean, 10.0 * std::log10(rms / ref));
+        REQUIRE(std::abs(mean) < 0.002);
+        REQUIRE(std::abs(10.0 * std::log10(rms / ref)) < 0.1);
+    }
+    // Fade：頭と終わりが 0 で、真ん中は変わらない
+    {
+        auto a = source;
+        applyPreStep(a, fs, preStep(PreOpId::fade, { { "in", 50.0 }, { "out", 100.0 } }), 0, 48000);
+        REQUIRE(a.getSample(0, 0) == 0.0f);
+        REQUIRE(std::abs(a.getSample(0, 47999)) < 1e-6f);
+        REQUIRE(a.getSample(0, 24000) == source.getSample(0, 24000));
+        REQUIRE(std::abs(a.getSample(0, 1200)) <= std::abs(source.getSample(0, 1200)));
+    }
+}
+
+TEST_CASE("PRE: slice chains only touch their slice, and an empty spec is empty", "[core][pre]")
+{
+    const double fs = 48000.0;
+    auto source = test::sine(100.0, fs, 48000);
+    PreSpec spec;
+    REQUIRE(spec.empty());
+    spec.slices[1] = { preStep(PreOpId::reverse), preStep(PreOpId::normalize, { { "target", 0.0 } }) };
+    REQUIRE_FALSE(spec.empty());
+    std::vector<RegionSpec> regions(3);
+    regions[0].start = 0, regions[0].end = 16000;
+    regions[1].start = 16000, regions[1].end = 32000;
+    regions[2].start = 32000, regions[2].end = 48000;
+    auto a = source;
+    REQUIRE(renderPre(a, fs, spec, regions));
+    for (int i : { 0, 15999, 32000, 47999 })
+        REQUIRE(a.getSample(0, i) == source.getSample(0, i));
+    REQUIRE(a.getSample(0, 16000) != source.getSample(0, 16000));
+    // 保存して戻すと同じ
+    REQUIRE(PreSpec::fromVar(spec.toVar()) == spec);
+    // 途中でやめると false
+    auto b = source;
+    REQUIRE_FALSE(renderPre(b, fs, spec, regions, [] { return true; }));
+}
+
 // ---- SAMPLE の波形の表（D-109） ----
 #include "core/WaveformPyramid.h"
 TEST_CASE("the waveform pyramid gives the true signed min and max of any span, from the table or the raw samples", "[core]")

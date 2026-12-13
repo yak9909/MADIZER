@@ -3,6 +3,7 @@
 #include "core/AnalysisWorker.h"
 #include "core/Engine.h"
 #include "core/MaterialPool.h"
+#include "core/PreProcess.h"
 
 #include <deque>
 
@@ -84,7 +85,16 @@ public:
     bool isMaterialLoaded(int layer = 0) const { return slot(layer).loaded; }   // 素材を鳴らせる状態か（見つからないときは false）
     // 素材の波形：bins 個の区間ごとの絶対値の最大（全チャンネル。0〜1 に収める）。素材がなければ空
     std::vector<float> getMaterialPeaks(int bins, int layer = 0) const;
-    madizer::MaterialPtr getMaterial(int layer = 0) const;   // 切り取ったあとの素材（SAMPLE の波形の表を作る。D-109）。なければ nullptr
+    madizer::MaterialPtr getMaterial(int layer = 0) const;   // 鳴らしている素材（PRE を通したもの。SAMPLE の波形。D-109）。なければ nullptr
+    madizer::MaterialPtr getBaseMaterial(int layer = 0) const;   // PRE を通す前の素材（切り取ったあと）。なければ nullptr
+
+    // ---- PRE（事前処理。D-110、設計書 2026-12-13-pre-processing-design.md）。メッセージスレッドから ----
+    // 画面が 50 ms ごとに送る（同じなら何もしない）。変わったら 200 ms 待ってから裏で作り直す。空なら元の素材に戻す
+    void setPreSpec(const madizer::PreSpec& spec, int layer = 0);
+    const madizer::PreSpec& getPreSpec(int layer = 0) const { return slot(layer).pre; }
+    bool isPreProcessing(int layer = 0) const;   // 作り直している（新しい素材かその最初の解析を待っている）
+    bool isPreApplied(int layer = 0) const { return slot(layer).processed != nullptr; }
+    static constexpr int preDelayMs = 200;
     std::function<void(int layer)> onMaterialChanged;   // 素材が変わったあと（メッセージスレッドで呼ぶ）
 
     // ---- 画面からの演奏（下段の鍵盤と PITCH ホイール）----
@@ -126,7 +136,28 @@ private:
         bool analysing = false;
         madizer::AnalysisPtr engineAnalysis;       // エンジンに渡している解析
         madizer::WavetablePtr materialWavetable;   // 素材から作った波形テーブル
+        // PRE（D-110）。processed は鳴らしている処理した素材（なければ元の素材を鳴らす）、pending は作り終えて最初の解析を待っているもの
+        madizer::PreSpec pre;
+        juce::String preJson;                      // snapshotLock で守る。保存するチェーン
+        madizer::MaterialPtr processed, pending;
+        madizer::AnalysisPtr baseAnalysis;         // 処理した素材を鳴らしている間、元の素材の解析を取っておく（空のチェーンに戻すとき使う）
+        int baseAnalysisVersion = -1;
+        bool preRendering = false;                 // 裏で作っているか、作り始めを待っている
+        juce::uint32 preDue = 0;                   // 作り始める時刻（0 なら予定なし）
     };
+    madizer::MaterialPtr currentMaterial(int layer) const;    // 鳴らしている素材（processed か元）
+    madizer::MaterialPtr analysisTarget(int layer) const;     // 解析する素材（pending があればそれ）
+    void schedulePre(int layer, int delayMs);
+    void startPre(int layer);
+    void preRendered(int layer, int ticket, int baseVersion, std::shared_ptr<juce::AudioBuffer<float>> audio);
+    void revertToBase(int layer);
+    std::array<std::atomic<int>, numLayers> preTickets {};
+    int nextProcessedVersion = 1 << 24;   // 処理した素材の版（プールの版と重ならない）
+    struct PreTimer : juce::Timer
+    {
+        std::function<void()> tick;
+        void timerCallback() override { tick(); }
+    } preTimer;
     std::array<LayerSlot, numLayers> slots;
     LayerSlot& slot(int layer) { return slots[(size_t) juce::jlimit(0, numLayers - 1, layer)]; }
     const LayerSlot& slot(int layer) const { return slots[(size_t) juce::jlimit(0, numLayers - 1, layer)]; }
@@ -166,6 +197,7 @@ private:
     std::vector<madizer::AnalysisPtr> retiredAnalyses;    // ボイスがまだ持っているかもしれない古い解析
     std::vector<madizer::WavetablePtr> retiredWavetables;
     // 最後に置く：最初に消える（裏のスレッドを止めてから、ほかのものを消す）
+    juce::ThreadPool preThreads { juce::ThreadPoolOptions {}.withNumberOfThreads(1).withThreadName("MADIZER pre") };
     madizer::AnalysisWorker analysisWorker;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE(MadizerAudioProcessor)

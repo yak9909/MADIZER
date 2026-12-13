@@ -31,6 +31,20 @@ MadizerAudioProcessor::MadizerAudioProcessor()
         rawMacros[(size_t) i] = state.getRawParameterValue(params::macroId(i));
     for (int k = 1; k < madizer::Engine::waveSlots; ++k)   // 内蔵波形（01 §3.8）
         engine.setWavetable(k, madizer::makeBuiltInWavetable((madizer::BuiltInWave) k));
+    // PRE（D-110）：予定の時刻が来たレイヤーを作り始める
+    preTimer.tick = [this] {
+        const auto now = juce::Time::getMillisecondCounter();
+        bool waiting = false;
+        for (int l = 0; l < numLayers; ++l)
+        {
+            auto& s = slot(l);
+            if (s.preDue != 0 && now >= s.preDue)
+                startPre(l);
+            waiting = waiting || s.preDue != 0;
+        }
+        if (! waiting)
+            preTimer.stopTimer();
+    };
 }
 
 void MadizerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -170,6 +184,14 @@ void MadizerAudioProcessor::materialInstalled(int layer, bool analyseNow)
         s.file = material->sourceFile;
         s.crop = { material->cropStart, material->cropEnd };
     }
+    // 素材が替わった（読み込み・切り直し）：PRE の結果はもう合わない。元の素材を鳴らし、チェーンがあれば作り直す（D-110）
+    ++preTickets[(size_t) layer];
+    s.processed = nullptr;
+    s.pending = nullptr;
+    s.baseAnalysis = nullptr;
+    s.baseAnalysisVersion = -1;
+    s.preDue = 0;
+    s.preRendering = false;
     // 解析を先に外してから素材を替える（オーディオスレッドが新しい素材と古い解析を組み合わせないように）
     retireEngineAnalysis(layer, nullptr);
     engine.setMaterial(material, layer);
@@ -187,6 +209,8 @@ void MadizerAudioProcessor::materialInstalled(int layer, bool analyseNow)
         requestAnalysis(layer);
     else
         startNextAnalysis();
+    if (! s.pre.empty())
+        schedulePre(layer, 0);
     if (onMaterialChanged)
         onMaterialChanged(layer);
 }
@@ -195,7 +219,7 @@ void MadizerAudioProcessor::requestAnalysis(int layer)
 {
     layer = juce::jlimit(0, numLayers - 1, layer);
     auto& s = slot(layer);
-    if (!s.loaded || pool.get(s.materialId) == nullptr)
+    if (!s.loaded || analysisTarget(layer) == nullptr)
         return;
     s.analysing = true;
     if (workingLayer == layer)
@@ -215,7 +239,7 @@ void MadizerAudioProcessor::startNextAnalysis()
         return;
     const int layer = analysisQueue.front();
     analysisQueue.pop_front();
-    const auto material = pool.get(slot(layer).materialId);
+    const auto material = analysisTarget(layer);   // PRE の作りたての素材があればそれ（D-110）
     if (material == nullptr)
     {
         startNextAnalysis();
@@ -240,9 +264,24 @@ void MadizerAudioProcessor::analysisArrived(int layer, int ticket, madizer::Mate
     if (ticket != analysisTicket || layer != workingLayer)
         return;   // 取り消した頼みの結果
     auto& s = slot(layer);
-    const auto material = pool.get(s.materialId);
+    const auto material = analysisTarget(layer);
     if (id != s.materialId || material == nullptr || material->version != version || !s.loaded)
         return;   // 古い素材の解析
+    if (material == s.pending)
+    {
+        // PRE の新しい素材の最初の解析：素材と解析を組で入れ替える（Q-301。D-110）。元の素材の解析は、空のチェーンに戻すときのために取っておく
+        const auto base = pool.get(s.materialId);
+        if (s.processed == nullptr && base != nullptr && s.analysisVersion == base->version && s.analysis != nullptr)
+        {
+            s.baseAnalysis = s.analysis;
+            s.baseAnalysisVersion = s.analysisVersion;
+        }
+        s.processed = s.pending;
+        s.pending = nullptr;
+        engine.setMaterial(s.processed, layer);   // ボイスは解析の版を比べるので、入れ替えの間も食い違った組で鳴らない
+        if (onMaterialChanged)
+            onMaterialChanged(layer);
+    }
     s.analysis = std::move(analysis);
     s.analysisVersion = version;
     retireEngineAnalysis(layer, s.analysis);
@@ -275,7 +314,7 @@ void MadizerAudioProcessor::retireEngineAnalysis(int layer, madizer::AnalysisPtr
 madizer::AnalysisPtr MadizerAudioProcessor::getAnalysis(int layer) const
 {
     const auto& s = slot(layer);
-    const auto material = pool.get(s.materialId);
+    const auto material = currentMaterial(layer);
     if (!s.loaded || material == nullptr || material->version != s.analysisVersion)
         return nullptr;
     return s.analysis;
@@ -300,8 +339,13 @@ void MadizerAudioProcessor::setRegionMap(const madizer::RegionMap& map, int laye
     engine.setRegionMap(std::make_shared<const madizer::RegionMap>(map), layer);
     std::erase_if(retiredMaps, [](const madizer::RegionMapPtr& m) { return m.use_count() == 1; });
     const auto json = juce::JSON::toString(madizer::toVar(map), true);
-    const juce::ScopedLock lock(snapshotLock);
-    slot(layer).regionJson = json;
+    {
+        const juce::ScopedLock lock(snapshotLock);
+        slot(layer).regionJson = json;
+    }
+    // スライスの範囲が変わった：スライスのチェーンがあれば作り直す（D-110）
+    if (auto& s = slot(layer); s.loaded && ! s.pre.slices.empty())
+        schedulePre(layer, preDelayMs);
 }
 
 void MadizerAudioProcessor::setModMap(const madizer::ModMap& map)
@@ -367,7 +411,7 @@ juce::Range<juce::int64> MadizerAudioProcessor::trimSilence(juce::Range<juce::in
 std::vector<float> MadizerAudioProcessor::getMaterialPeaks(int bins, int layer) const
 {
     const auto& s = slot(layer);
-    const auto material = pool.get(s.materialId);
+    const auto material = currentMaterial(layer);   // PRE を通した音（D-110）
     if (!s.loaded || material == nullptr)
         return {};
     return madizer::peaksOf(material->audio, 0, material->audio.getNumSamples(), bins);
@@ -375,8 +419,147 @@ std::vector<float> MadizerAudioProcessor::getMaterialPeaks(int bins, int layer) 
 
 madizer::MaterialPtr MadizerAudioProcessor::getMaterial(int layer) const
 {
+    return slot(layer).loaded ? currentMaterial(layer) : nullptr;
+}
+
+madizer::MaterialPtr MadizerAudioProcessor::getBaseMaterial(int layer) const
+{
     const auto& s = slot(layer);
     return s.loaded ? pool.get(s.materialId) : nullptr;
+}
+
+// ---- PRE（D-110。設計書 2026-12-13-pre-processing-design.md） ----
+madizer::MaterialPtr MadizerAudioProcessor::currentMaterial(int layer) const
+{
+    const auto& s = slot(layer);
+    return s.processed != nullptr ? s.processed : pool.get(s.materialId);
+}
+
+madizer::MaterialPtr MadizerAudioProcessor::analysisTarget(int layer) const
+{
+    const auto& s = slot(layer);
+    return s.pending != nullptr ? s.pending : currentMaterial(layer);
+}
+
+bool MadizerAudioProcessor::isPreProcessing(int layer) const
+{
+    const auto& s = slot(layer);
+    return s.preRendering || s.pending != nullptr;
+}
+
+void MadizerAudioProcessor::setPreSpec(const madizer::PreSpec& spec, int layer)
+{
+    layer = juce::jlimit(0, numLayers - 1, layer);
+    auto& s = slot(layer);
+    if (spec == s.pre)
+        return;
+    s.pre = spec;
+    {
+        const auto json = juce::JSON::toString(spec.toVar(), true);
+        const juce::ScopedLock lock(snapshotLock);
+        s.preJson = json;
+    }
+    if (! s.loaded)
+        return;
+    if (spec.empty())
+    {
+        // 空：作りかけを捨て、元の素材に戻す（作り直さない）
+        ++preTickets[(size_t) layer];
+        s.preDue = 0;
+        s.preRendering = false;
+        s.pending = nullptr;
+        if (s.processed != nullptr)
+            revertToBase(layer);
+        return;
+    }
+    schedulePre(layer, preDelayMs);
+}
+
+void MadizerAudioProcessor::schedulePre(int layer, int delayMs)
+{
+    auto& s = slot(layer);
+    ++preTickets[(size_t) layer];   // 作っている途中のものは捨てる
+    s.preRendering = true;
+    s.preDue = juce::jmax<juce::uint32>(1, juce::Time::getMillisecondCounter() + (juce::uint32) juce::jmax(0, delayMs));
+    if (! preTimer.isTimerRunning())
+        preTimer.startTimer(20);
+}
+
+void MadizerAudioProcessor::startPre(int layer)
+{
+    auto& s = slot(layer);
+    s.preDue = 0;
+    const auto base = pool.get(s.materialId);
+    if (! s.loaded || base == nullptr || s.pre.empty())
+    {
+        s.preRendering = false;
+        return;
+    }
+    // スライスのチェーンの範囲は、プロセッサのリージョンの並び（画面と同じ順）から
+    std::vector<madizer::RegionSpec> regions;
+    if (const auto map = engine.getRegionMap(layer))
+        regions = map->regions;
+    const int ticket = ++preTickets[(size_t) layer];
+    const auto spec = s.pre;
+    auto* tickets = &preTickets[(size_t) layer];
+    preThreads.addJob([weak = juce::WeakReference<MadizerAudioProcessor>(this), layer, ticket, base, spec, regions, tickets] {
+        auto audio = std::make_shared<juce::AudioBuffer<float>>(base->audio);
+        const bool done = madizer::renderPre(*audio, base->sampleRate, spec, regions, [tickets, ticket] { return tickets->load() != ticket; });
+        if (! done)
+            return;
+        juce::MessageManager::callAsync([weak, layer, ticket, version = base->version, audio] {
+            if (auto* self = weak.get())
+                self->preRendered(layer, ticket, version, audio);
+        });
+    });
+}
+
+void MadizerAudioProcessor::preRendered(int layer, int ticket, int baseVersion, std::shared_ptr<juce::AudioBuffer<float>> audio)
+{
+    auto& s = slot(layer);
+    const auto base = pool.get(s.materialId);
+    if (ticket != preTickets[(size_t) layer].load() || base == nullptr || base->version != baseVersion || ! s.loaded)
+        return;   // 取り消した頼み・古い素材の結果
+    s.preRendering = false;
+    auto m = std::make_shared<madizer::Material>();
+    m->id = base->id;
+    m->version = nextProcessedVersion++;
+    m->name = base->name;
+    m->sourceFile = base->sourceFile;
+    m->sampleRate = base->sampleRate;
+    m->original = base->original;
+    m->cropStart = base->cropStart;
+    m->cropEnd = base->cropEnd;
+    m->audio = std::move(*audio);
+    // 新しい素材は、最初の解析が届いてから解析と組で入れ替える（Q-301：それまでは前の素材と前の解析のまま鳴らす）
+    s.pending = std::move(m);
+    requestAnalysis(layer);
+    if (onMaterialChanged)
+        onMaterialChanged(layer);   // 見出しの PROCESSING
+}
+
+void MadizerAudioProcessor::revertToBase(int layer)
+{
+    auto& s = slot(layer);
+    const auto base = pool.get(s.materialId);
+    s.processed = nullptr;
+    retireEngineAnalysis(layer, nullptr);
+    engine.setMaterial(base, layer);
+    if (base != nullptr && s.baseAnalysis != nullptr && s.baseAnalysisVersion == base->version)
+    {
+        s.analysis = s.baseAnalysis;
+        s.analysisVersion = s.baseAnalysisVersion;
+        retireEngineAnalysis(layer, s.analysis);
+    }
+    else
+    {
+        s.analysis = nullptr;
+        requestAnalysis(layer);
+    }
+    s.baseAnalysis = nullptr;
+    s.baseAnalysisVersion = -1;
+    if (onMaterialChanged)
+        onMaterialChanged(layer);
 }
 
 juce::File MadizerAudioProcessor::getMaterialFile(int layer) const
@@ -434,6 +617,11 @@ void MadizerAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
             others.add(juce::var(o));
         }
         tree.setProperty("layers", juce::JSON::toString(others, true), nullptr);
+        // PRE のチェーン（D-110）：レイヤーごと
+        juce::Array<juce::var> pre;
+        for (const auto& s : slots)
+            pre.add(s.preJson);
+        tree.setProperty("pre", juce::JSON::toString(pre, true), nullptr);
         tree.setProperty("modulation", modJson, nullptr);
         tree.setProperty("editorState", snapshotJson, nullptr);
     }
@@ -446,6 +634,11 @@ void MadizerAudioProcessor::forgetMaterial(int layer)
     // ファイルがない・読めない：前の素材は鳴らさず、場所と範囲だけは持ち続ける（保存し直しても消えない）
     auto& s = slot(layer);
     s.loaded = false;
+    ++preTickets[(size_t) layer];   // PRE の作りかけも捨てる（D-110）
+    s.processed = s.pending = nullptr;
+    s.baseAnalysis = nullptr;
+    s.preDue = 0;
+    s.preRendering = false;
     retireEngineAnalysis(layer, nullptr);
     engine.setMaterial(nullptr, layer);
     s.analysis = nullptr;
@@ -513,7 +706,12 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
         }
     const juce::String editorJson = tree.getProperty("editorState").toString();
     const juce::String modulationJson = tree.getProperty("modulation").toString();
-    for (auto* key : { "materialPath", "editorState", "materialCropStart", "materialCropEnd", "regions", "modulation", "layers" })
+    std::array<madizer::PreSpec, numLayers> preSpecs;   // PRE のチェーン（前の保存にはない：空）
+    if (const auto pre = juce::JSON::parse(tree.getProperty("pre").toString()); auto* list = pre.getArray())
+        for (int l = 0; l < numLayers && l < list->size(); ++l)
+            if (const auto text = (*list)[l].toString(); text.isNotEmpty())
+                preSpecs[(size_t) l] = madizer::PreSpec::fromVar(juce::JSON::parse(text));
+    for (auto* key : { "materialPath", "editorState", "materialCropStart", "materialCropEnd", "regions", "modulation", "layers", "pre" })
         tree.removeProperty(key, nullptr);
     state.replaceState(tree);
     {
@@ -522,11 +720,12 @@ void MadizerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     }
 
     // 素材の読み込みと画面への通知はメッセージスレッドで行う
-    auto finish = [this, saved, modulationJson] {
+    auto finish = [this, saved, modulationJson, preSpecs] {
         // モジュレーション（M4 までの保存にはない：つなぎなし）
         setModMap(modulationJson.isEmpty() ? madizer::ModMap {} : madizer::modMapFromVar(juce::JSON::parse(modulationJson)));
         for (int l = 0; l < numLayers; ++l)
         {
+            setPreSpec(preSpecs[(size_t) l], l);   // 素材を読む前に入れる（読んだら作る）
             const auto& s = saved[(size_t) l];
             restoreLayer(l, s.path, s.hasCrop, s.crop, s.regions);
         }

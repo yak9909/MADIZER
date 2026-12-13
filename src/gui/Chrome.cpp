@@ -467,12 +467,14 @@ PrePage::PrePage(SampleModel& m, std::function<void()> onSliceChanged)
         addAndMakeVisible(c);
     }
 
-    // 初めの状態（見本）：SOURCE に Normalize・DC Remove、スライス 3 に Pitch Flatten
-    source.add(PreOp::normalize, PreStage::source);
-    source.add(PreOp::dcRemove, PreStage::source);
-    // スライスの見本の処理は、見本を出すときだけ（MAIN は分けない状態で始まる。M7）
+    // 初めの状態：チェーンは空（PRE は音に効くので、見本の Normalize・DC Remove は置かない。D-110）。
+    // 見本の画面（スクリーンショット・画面のテスト）だけ、前の見本の処理を置く
     if (demo::enabled())
+    {
+        source.add(PreOp::normalize, PreStage::source);
+        source.add(PreOp::dcRemove, PreStage::source);
         slices[2].add(PreOp::pitchFlatten, PreStage::slice);
+    }
     knownGeneration = model.getSliceGeneration();
 
     // どちらかのチェーンで処理を選ぶと、もう片方の選択を外し、PROCESS のその帯に印を付ける

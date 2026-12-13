@@ -4,6 +4,7 @@
 
 #include "TestHelpers.h"
 #include "plugin/Parameters.h"
+#include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 
 using Catch::Approx;
@@ -358,6 +359,94 @@ TEST_CASE("a stale analysis is dropped", "[processor]")
     REQUIRE(p.getAnalysis()->numSamples == 24000);
     REQUIRE_FALSE(p.isAnalysing());
     file.deleteFile();
+}
+
+// ---- PRE（D-110） ----
+namespace
+{
+// PRE を作り終え、新しい素材の解析まで届くのを待つ
+void waitForPre(MadizerAudioProcessor& p, int layer = 0)
+{
+    for (int i = 0; i < 400 && (p.isPreProcessing(layer) || p.isAnalysing(layer)); ++i)
+    {
+        madizer::test::pumpMessages(4);
+        p.getAnalysisWorker().waitUntilIdle(100);
+    }
+    madizer::test::pumpMessages(10);
+}
+
+madizer::PreSpec normalizeSpec(double targetDb)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty("target", targetDb);
+    madizer::PreSpec spec;
+    spec.source.push_back({ (int) madizer::PreOpId::normalize, juce::var(o) });
+    return spec;
+}
+} // namespace
+
+TEST_CASE("PRE chains make a processed material, swapped in together with its analysis, and empty goes back", "[processor][pre]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto file = sineWav(220.0);
+    MadizerAudioProcessor p;
+    REQUIRE(p.loadMaterialFile(file));
+    waitForPre(p);
+    const auto base = p.getMaterial();
+    const auto baseAnalysis = p.getAnalysis();
+    REQUIRE(base != nullptr);
+    REQUIRE(baseAnalysis != nullptr);
+    REQUIRE_FALSE(p.isPreApplied());
+
+    // 空のチェーン：何も作らない
+    p.setPreSpec({});
+    REQUIRE_FALSE(p.isPreProcessing());
+    REQUIRE(p.getMaterial() == base);
+
+    // Normalize −6 dB：処理した素材を作り、その解析が届いてから組で入れ替える（長さは同じ）
+    p.setPreSpec(normalizeSpec(-6.0));
+    REQUIRE(p.isPreProcessing());
+    REQUIRE(p.getMaterial() == base);   // 作り直している間は前の素材のまま（Q-301）
+    waitForPre(p);
+    const auto processed = p.getMaterial();
+    REQUIRE(p.isPreApplied());
+    REQUIRE(processed != base);
+    REQUIRE(processed->audio.getNumSamples() == base->audio.getNumSamples());
+    REQUIRE(processed->audio.getMagnitude(0, 0, processed->audio.getNumSamples()) == Approx(juce::Decibels::decibelsToGain(-6.0f)).margin(1e-3));
+    REQUIRE(p.getBaseMaterial() == base);   // 元の素材は残る（切り取り窓が使う）
+    REQUIRE(p.getAnalysis() != nullptr);
+    REQUIRE(p.getAnalysis()->materialVersion == processed->version);
+
+    // 同じチェーンを送り直しても作り直さない
+    p.setPreSpec(normalizeSpec(-6.0));
+    REQUIRE_FALSE(p.isPreProcessing());
+
+    // 保存して開き直すと、チェーンも戻って作り直される
+    juce::MemoryBlock saved;
+    p.getStateInformation(saved);
+    MadizerAudioProcessor q;
+    q.setStateInformation(saved.getData(), (int) saved.getSize());
+    waitForPre(q);
+    REQUIRE(q.getPreSpec() == normalizeSpec(-6.0));
+    REQUIRE(q.isPreApplied());
+
+    // 空に戻すと、元の素材と元の解析（取っておいたもの）に戻る
+    p.setPreSpec({});
+    REQUIRE(p.getMaterial() == base);
+    REQUIRE(p.getAnalysis() == baseAnalysis);
+    REQUIRE_FALSE(p.isPreApplied());
+    file.deleteFile();
+}
+
+TEST_CASE("the editor sends only the enabled PRE steps of the PRE page state", "[processor][pre]")
+{
+    const auto state = juce::JSON::parse(R"({"source":[{"op":0,"on":true,"params":{"target":-3}},{"op":2,"on":false,"params":{}}],)"
+                                         R"("slices":[{"slice":2,"chain":[{"op":1,"on":true,"params":{}}]},{"slice":3,"chain":[{"op":3,"on":false}]}]})");
+    const auto spec = MadizerAudioProcessorEditor::preSpecFromState(state);
+    REQUIRE(spec.source.size() == 1);
+    REQUIRE(spec.source[0].op == 0);
+    REQUIRE(spec.slices.size() == 1);
+    REQUIRE(spec.slices.at(2).size() == 1);
 }
 
 TEST_CASE("deleting the processor while analysing does not crash", "[processor]")

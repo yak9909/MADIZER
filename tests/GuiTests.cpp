@@ -600,7 +600,8 @@ TEST_CASE("process strips are as tall as their contents")
 {
     using namespace madizer::gui;
     // 帯 = 内側の余白 8 ＋ 見出しの行 24 ＋（中身があれば 8 ＋中身）＋ 8
-    REQUIRE(ProcessStack::stripHeight({ PreOp::normalize, true, {} }) == 40);
+    REQUIRE(ProcessStack::stripHeight({ PreOp::reverse, true, {} }) == 40);      // 設定のない処理は見出しの行だけ
+    REQUIRE(ProcessStack::stripHeight({ PreOp::normalize, true, {} }) == 112);   // TARGET のつまみの段 64（D-110）
     REQUIRE(ProcessStack::stripHeight({ PreOp::pitchFlatten, true, {} }) == 168);   // つまみの段 64 ＋ 8 ＋説明 3 行 48
     REQUIRE(ProcessStack::stripHeight({ PreOp::harmonicEq, true, {} }) == 192);     // 棒の欄 128 ＋番号の行 16
     REQUIRE(ProcessStack::stripHeight({ PreOp::pitchFlatten, false, {} }) == 40);  // オフは見出しの行だけ

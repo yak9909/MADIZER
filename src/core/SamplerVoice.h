@@ -169,6 +169,7 @@ public:
     const Analysis* matchingAnalysis() const
     {
         return analysis != nullptr && material != nullptr && analysis->numSamples == material->audio.getNumSamples()
+                       && (analysis->materialVersion < 0 || analysis->materialVersion == material->version)
                    ? analysis.get() : nullptr;
     }
     void snapGain()   // 鳴らし始め：左右の倍率を目標の値にそろえる（なめらかにしない）
@@ -273,7 +274,8 @@ private:
     bool usesAnalysis() const
     {
         return (playback.method == PlaybackMethod::psola || playback.method == PlaybackMethod::resynth) && analysis != nullptr
-               && material != nullptr && analysis->numSamples == material->audio.getNumSamples();
+               && material != nullptr && analysis->numSamples == material->audio.getNumSamples()
+               && (analysis->materialVersion < 0 || analysis->materialVersion == material->version);   // 版も同じ（D-110）
     }
     Adsr adsr;
     AdsrSettings envSettings;

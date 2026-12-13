@@ -135,6 +135,7 @@ void MadizerAudioProcessorEditor::timerCallback()
 {
     pushRegionMap();
     pushModMap();
+    pushPreSpecs();
     updateLayerRows();
     mainPage.getSequencePanel().setPosition(owner.getSequencePosition());
     mainPage.getWaveform().setPlayhead(owner.getPlayhead(shownLayer()));
@@ -262,6 +263,47 @@ void MadizerAudioProcessorEditor::pushRegionMap()
     map.envB = { (float) b.attack / 1000.0f, (float) b.decay / 1000.0f, (float) b.sustain, (float) b.release / 1000.0f,
                  (float) b.attackCurve, (float) b.decayCurve, (float) b.releaseCurve };
     owner.setRegionMap(map, layer);   // 同じなら何もしない
+}
+
+// PRE のチェーン（D-110）：レイヤーごとに、PRE の画面の状態（表示中のレイヤーは画面、ほかは預かり）から、オンの処理だけを送る
+madizer::PreSpec MadizerAudioProcessorEditor::preSpecFromState(const juce::var& state)
+{
+    const auto steps = [](const juce::var& chain) {
+        std::vector<madizer::PreStepSpec> out;
+        if (const auto* list = chain.getArray())
+            for (const auto& item : *list)
+            {
+                const int op = (int) item["op"];
+                if ((bool) item["on"] && op >= 0 && op <= (int) madizer::PreOpId::breath)
+                    out.push_back({ op, item["params"] });
+            }
+        return out;
+    };
+    madizer::PreSpec spec;
+    if (! state.isObject())
+        return spec;
+    spec.source = steps(state["source"]);
+    if (const auto* list = state["slices"].getArray())
+        for (const auto& item : *list)
+            if (auto chain = steps(item["chain"]); ! chain.empty())
+                spec.slices[(int) item["slice"]] = std::move(chain);
+    return spec;
+}
+
+void MadizerAudioProcessorEditor::pushPreSpecs()
+{
+    for (int l = 0; l < 4; ++l)
+    {
+        const auto state = l == shownLayer() ? prePage.saveState()
+                                             : (preStates[(size_t) l].isVoid() ? defaultPreState : preStates[(size_t) l]);
+        owner.setPreSpec(preSpecFromState(state), l);   // 同じなら何もしない
+    }
+    // SAMPLE の見出しの PROCESSING（作り直し始め・終わりで出し入れする）
+    if (const bool processing = owner.isPreProcessing(shownLayer()); processing != preProcessingShown)
+    {
+        preProcessingShown = processing;
+        showMaterial();
+    }
 }
 
 void MadizerAudioProcessorEditor::pushModMap()
@@ -474,6 +516,8 @@ void MadizerAudioProcessorEditor::showMaterial()
             if (owner.isAnalysing(layer))
                 name += "  /  REFINING";
         }
+        if (owner.isPreProcessing(layer))
+            name += "  /  PROCESSING";   // PRE を作り直している（D-110）
     }
     else if (file != juce::File())
         name = "MISSING: " + file.getFileName();

@@ -58,6 +58,11 @@ private:
     void restoreSnapshot();    // プロセッサの写しを画面に戻す（つないだ部品はあとでパラメータの値に直す）
     void attachParameters();
     void showMaterial();
+public:
+    static madizer::PreSpec preSpecFromState(const juce::var& prePageState);   // PRE の画面の状態 → プロセッサに送るチェーン（D-110）
+    void pushPreSpecs();
+private:
+    bool preProcessingShown = false;
     const void* waveSourceMaterial = nullptr;   // SAMPLE の波形の表を作った素材（D-109）
     void updateAnalysisViews();   // 解析を SAMPLE のループ候補と PRE の ANALYSIS のピッチに渡す（段階 2）
     int analysisViewVersion = 0;

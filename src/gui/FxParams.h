@@ -28,6 +28,12 @@ inline std::vector<Param> paramsOf(PreOp op)
 {
     switch (op)
     {
+        // 事前処理（D-110。core/PreProcess と同じ id と初期値）。モジュレーションはできない（マスター R-1）
+        case PreOp::normalize:
+            return { { "target", "TARGET", -24.0, 0.0, -1.0, " dB", 1, 0.0 } };
+        case PreOp::fade:
+            return { { "in", "IN", 0.0, 2000.0, 10.0, " ms", 0, 100.0 }, { "out", "OUT", 0.0, 2000.0, 10.0, " ms", 0, 100.0 },
+                     { "curve", "CURVE", -100.0, 100.0, 0.0, " %", 0, 0.0 } };
         case PreOp::eq:
             return { { "low", "LOW", -18.0, 18.0, 0.0, " dB", 1, 0.0 }, { "mid", "MID", -18.0, 18.0, 0.0, " dB", 1, 0.0 },
                      { "freq", "MID FREQ", 100.0, 8000.0, 1000.0, " Hz", 0, 1000.0 }, { "high", "HIGH", -18.0, 18.0, 0.0, " dB", 1, 0.0 } };

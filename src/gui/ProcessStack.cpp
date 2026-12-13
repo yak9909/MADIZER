@@ -8,9 +8,15 @@ namespace madizer::gui
 {
 namespace
 {
+// つまみの一覧（FxParams.h）を持つ処理：FX と、Normalize・Fade などの事前処理（D-110）
+bool hasKnobs(PreOp op)
+{
+    return ! fxparams::paramsOf(op).empty();
+}
+
 bool hasBody(const PreStep& step)
 {
-    return step.enabled && (step.op == PreOp::pitchFlatten || step.op == PreOp::harmonicEq || fxparams::isFx(step.op));
+    return step.enabled && (step.op == PreOp::pitchFlatten || step.op == PreOp::harmonicEq || hasKnobs(step.op));
 }
 
 constexpr int flattenNoteLines = 3;   // Pitch Flatten の説明の行数（つまみの下）
@@ -65,9 +71,10 @@ public:
             };
             addAndMakeVisible(reset);
         }
-        else if (fxparams::isFx(step.op))
+        else if (hasKnobs(step.op))
         {
-            // FX のつまみ（D-079）。ボイスFX・マスターFX はモジュレーションでつなげる（マスター R-1）
+            // FX のつまみ（D-079）。ボイスFX・マスターFX はモジュレーションでつなげる（マスター R-1）。
+            // 事前処理（Normalize・Fade など。D-110）はオフラインなので、つなぐ先を持たない
             for (auto& p : fxparams::paramsOf(step.op))
             {
                 auto k = std::make_unique<Knob>(p.name, p.min, p.max, fxparams::valueOf(step.params, p), p.suffix, p.decimals);
@@ -75,7 +82,8 @@ public:
                     k->getSlider().setSkewFactorFromMidPoint(p.skewMid);
                 k->getSlider().setDoubleClickReturnValue(true, p.initial);
                 k->getSlider().setScrollWheelEnabled(false);
-                k->setModTarget(fxparams::modTarget(stage, step.uid, p));
+                if (fxparams::isFx(step.op))
+                    k->setModTarget(fxparams::modTarget(stage, step.uid, p));
                 k->onChange = [this, p, knob = k.get()] {
                     if (loading)
                         return;
@@ -120,11 +128,15 @@ public:
         g.setFont(uiFont(11.5f, true).withExtraKerningFactor(0.08f));
         g.drawText(preOpName(step.op).toUpperCase(), header, juce::Justification::centredLeft, true);
 
-        if (step.op != PreOp::pitchFlatten && step.op != PreOp::harmonicEq && !fxparams::isFx(step.op))
+        if (step.op != PreOp::pitchFlatten && step.op != PreOp::harmonicEq && ! hasKnobs(step.op))
         {
+            // 設定のない処理（Reverse・DC Remove）と、まだ作っていない処理（D-110 の段階 5）
             g.setColour(palette::textDim().withMultipliedAlpha(0.8f));
             g.setFont(uiFont(10.5f));
-            g.drawText("no settings yet", header, juce::Justification::centredRight);
+            g.drawText(step.op == PreOp::reverse || step.op == PreOp::dcRemove ? "no settings"
+                       : step.op == PreOp::harmonicMorph                        ? "coming later (needs a target)"
+                                                                                 : "no settings yet",
+                       header, juce::Justification::centredRight);
         }
 
         if (center != nullptr)
@@ -351,7 +363,7 @@ int ProcessStack::stripHeight(const PreStep& step)
     int h = layout::pad + layout::row + layout::pad;
     if (hasBody(step))
         h += layout::space + (step.op == PreOp::pitchFlatten ? layout::knobH + layout::space + flattenNoteLines * layout::label
-                              : fxparams::isFx(step.op)      ? layout::knobH
+                              : hasKnobs(step.op)            ? layout::knobH
                                                              : layout::eqPlot + layout::label);
     return h;
 }

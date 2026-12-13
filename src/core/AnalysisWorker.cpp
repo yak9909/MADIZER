@@ -83,13 +83,19 @@ void AnalysisWorker::run()
 
         const auto shouldStop = [this, mine] { return threadShouldExit() || generation != mine; };
         settings.pitch = PitchMethod::yin;
+        // 解析に素材の版を書く（まだほかに渡していないので書き換えてよい。D-110）
+        const auto stamp = [&material](const AnalysisPtr& a) { const_cast<Analysis&>(*a).materialVersion = material->version; };
         if (auto quick = analyse(material->audio, material->sampleRate, settings, shouldStop))
         {
+            stamp(quick);
             if (done && ! shouldStop())
                 done(material->id, material->version, quick, false);
             if (auto fine = refinePitch(*quick, PitchMethod::harvest, settings, shouldStop, &material->audio);
                 fine != nullptr && done && ! shouldStop())
+            {
+                stamp(fine);
                 done(material->id, material->version, fine, true);
+            }
         }
         // 次の頼みがなければ、上の取り出しで busy を下ろして眠る
     }

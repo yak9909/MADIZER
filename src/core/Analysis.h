@@ -31,6 +31,9 @@ struct Analysis
 {
     double sampleRate = 44100.0, framePeriodSec = 0.005;
     int numSamples = 0;
+    // 解析した素材の版（Material::version。−1 は不明＝テストなどで直接作った解析）。PRE（D-110）は長さを変えずに音を変えるので、
+    // ボイスは長さではなくこの版で、解析が今の素材のものかを見分ける
+    int materialVersion = -1;
     PitchMethod pitchMethod = PitchMethod::yin;   // F0 をどの方式で求めたか
     std::vector<float> mono;          // 左右の平均
     std::vector<float> f0;            // 刻みごとの F0（Hz。無声は 0）。刻み i の中心は i × framePeriodSec 秒
