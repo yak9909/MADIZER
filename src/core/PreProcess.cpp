@@ -1,5 +1,8 @@
 #include "core/PreProcess.h"
 
+#include "core/Analysis.h"
+#include "core/Psola.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -143,9 +146,148 @@ void fade(juce::AudioBuffer<float>& audio, double sampleRate, const juce::var& p
             d[to - 1 - i] *= shape((double) i / out);
     }
 }
+// Pitch Flatten（D-111、設計書 2026-12-13-pre-processing-design.md §段階 4 の 3）。
+// 範囲（前後 50 ms の余りつき）をその場で Harvest で測り、半音の曲線を「ゆっくりした成分＋細かい成分」に分けて代表ピッチへ寄せ、
+// PSOLA に刻みごとの比を渡して作り直す。差し替えるのは寄せた有声の所だけ（境目 5 ms で元と混ぜる）
+void pitchFlatten(juce::AudioBuffer<float>& audio, double sampleRate, const juce::var& params, int from, int to,
+                  const std::function<bool()>& shouldStop)
+{
+    const double center = juce::jlimit(0.0, 1.0, preParam(params, "center", 0.8));
+    const double drift = juce::jlimit(0.0, 1.0, preParam(params, "drift", 0.8));
+    if (center <= 0.0 && drift <= 0.0)
+        return;   // 量 0 は元のまま（サンプル単位で同じ）
+    const int n = audio.getNumSamples();
+    const int margin = (int) std::lround(0.05 * sampleRate);
+    const int start = std::max(0, from - margin), end = std::min(n, to + margin);
+    const int length = end - start;
+    juce::AudioBuffer<float> part(audio.getNumChannels(), length);
+    for (int c = 0; c < audio.getNumChannels(); ++c)
+        part.copyFrom(c, 0, audio, c, start, length);
+
+    AnalysisSettings settings;
+    settings.pitch = PitchMethod::harvest;
+    const auto analysis = analysePitchMarks(part, sampleRate, settings, shouldStop);
+    if (analysis == nullptr || analysis->pitchMarks.empty())
+        return;
+    const auto& f0 = analysis->f0;
+    const int frames = (int) f0.size();
+    const double hop = sampleRate * settings.framePeriodSec;
+
+    // 代表ピッチ：範囲の中の有声の刻みの中央値（半音。representativePitch と同じ決まり）
+    std::vector<double> semis((size_t) frames, 0.0);
+    std::vector<double> inside;
+    for (int f = 0; f < frames; ++f)
+        if (f0[(size_t) f] > 0.0f)
+        {
+            semis[(size_t) f] = 12.0 * std::log2(f0[(size_t) f] / 440.0);
+            const double pos = f * hop + start;
+            if (pos >= from && pos < to)
+                inside.push_back(semis[(size_t) f]);
+        }
+    if (inside.empty())
+        return;
+    std::nth_element(inside.begin(), inside.begin() + (long) inside.size() / 2, inside.end());
+    const double target = inside[inside.size() / 2];
+
+    // 寄せる刻み：有声で、代表から 7 半音以内（オクターブの誤りらしいものは動かさない）
+    std::vector<char> moved((size_t) frames, 0);
+    for (int f = 0; f < frames; ++f)
+        moved[(size_t) f] = f0[(size_t) f] > 0.0f && std::abs(semis[(size_t) f] - target) <= 7.0 ? 1 : 0;
+
+    // 平滑化のための曲線：寄せない刻みは前後の寄せる刻みから直線でつなぐ（端はそのまま延ばす）
+    std::vector<double> filled((size_t) frames, target);
+    {
+        int previous = -1;
+        for (int f = 0; f <= frames; ++f)
+        {
+            if (f < frames && ! moved[(size_t) f])
+                continue;
+            const double right = f < frames ? semis[(size_t) f] : (previous >= 0 ? semis[(size_t) previous] : target);
+            const double left = previous >= 0 ? semis[(size_t) previous] : right;
+            for (int g = previous + 1; g < f; ++g)
+                filled[(size_t) g] = previous < 0 ? right
+                                   : f >= frames ? left
+                                                 : left + (right - left) * (double) (g - previous) / (double) (f - previous);
+            if (f < frames)
+                filled[(size_t) f] = semis[(size_t) f];
+            previous = f;
+        }
+    }
+
+    // ゆっくりした成分：ガウス σ 66 ms（およそ 2 Hz で −3 dB、5 Hz のビブラートは 0.11 倍）。端は重みを割り直す
+    const double sigma = 0.066 / settings.framePeriodSec;
+    const int radius = (int) std::ceil(3.0 * sigma);
+    std::vector<double> kernel((size_t) (2 * radius + 1));
+    for (int k = -radius; k <= radius; ++k)
+        kernel[(size_t) (k + radius)] = std::exp(-0.5 * (k / sigma) * (k / sigma));
+    std::vector<double> shift((size_t) frames, 0.0);   // 刻みごとの動かす量（半音）
+    for (int f = 0; f < frames; ++f)
+    {
+        if (! moved[(size_t) f])
+            continue;
+        double sum = 0.0, weight = 0.0;
+        for (int k = std::max(-radius, -f); k <= std::min(radius, frames - 1 - f); ++k)
+        {
+            const double w = kernel[(size_t) (k + radius)];
+            sum += w * filled[(size_t) (f + k)];
+            weight += w;
+        }
+        const double slow = sum / weight;
+        const double fine = semis[(size_t) f] - slow;
+        const double slowMoved = slow + (target - slow) * drift;
+        const double goal = (slowMoved + fine) + (target - (slowMoved + fine)) * center;
+        shift[(size_t) f] = goal - semis[(size_t) f];
+    }
+
+    // PSOLA で書き出す（advance 1、フォルマントは保つ）
+    juce::AudioBuffer<float> out(2, length);
+    {
+        Psola psola;
+        psola.prepare();
+        psola.reset();
+        const Psola::Source source { &part, analysis.get(), 1.0 };
+        float* left = out.getWritePointer(0);
+        float* right = out.getWritePointer(1);
+        for (int i = 0; i < length; ++i)
+        {
+            if ((i & 4095) == 0 && shouldStop && shouldStop())
+                return;
+            const double fp = i / hop;
+            const int f = juce::jlimit(0, frames - 1, (int) std::floor(fp));
+            const int g = std::min(frames - 1, f + 1);
+            const double t = juce::jlimit(0.0, 1.0, fp - f);
+            const double st = shift[(size_t) f] + (shift[(size_t) g] - shift[(size_t) f]) * t;
+            psola.next(source, (double) i, 1.0, std::pow(2.0, st / 12.0), 1.0, left[i], right[i]);
+        }
+    }
+
+    // 寄せた所だけ差し替える。刻みの印を 5 ms の箱で均して、境目を直線で混ぜる
+    std::vector<float> mask((size_t) length);
+    for (int i = 0; i < length; ++i)
+        mask[(size_t) i] = moved[(size_t) analysis->frameAt(i)] ? 1.0f : 0.0f;
+    const int box = std::max(1, (int) std::lround(0.005 * sampleRate));
+    std::vector<double> prefix((size_t) length + 1, 0.0);
+    for (int i = 0; i < length; ++i)
+        prefix[(size_t) i + 1] = prefix[(size_t) i] + mask[(size_t) i];
+    for (int i = from; i < to; ++i)
+    {
+        const int j = i - start;
+        const int a = std::max(0, j - box / 2), b = std::min(length, j - box / 2 + box);
+        const float w = (float) ((prefix[(size_t) b] - prefix[(size_t) a]) / std::max(1, b - a));
+        if (w <= 0.0f)
+            continue;
+        for (int c = 0; c < audio.getNumChannels(); ++c)
+        {
+            const float processed = out.getSample(std::min(c, 1), j);
+            float* d = audio.getWritePointer(c);
+            d[i] = d[i] + (processed - d[i]) * w;
+        }
+    }
+}
 } // namespace
 
-void applyPreStep(juce::AudioBuffer<float>& audio, double sampleRate, const PreStepSpec& step, int from, int to)
+void applyPreStep(juce::AudioBuffer<float>& audio, double sampleRate, const PreStepSpec& step, int from, int to,
+                  const std::function<bool()>& shouldStop)
 {
     from = juce::jlimit(0, audio.getNumSamples(), from);
     to = juce::jlimit(from, audio.getNumSamples(), to);
@@ -157,8 +299,8 @@ void applyPreStep(juce::AudioBuffer<float>& audio, double sampleRate, const PreS
         case PreOpId::reverse:   reverse(audio, from, to); break;
         case PreOpId::dcRemove:  dcRemove(audio, sampleRate, from, to); break;
         case PreOpId::fade:      fade(audio, sampleRate, step.params, from, to); break;
-        // 段階 3〜5 で作る（今は素通し）
-        case PreOpId::pitchFlatten:
+        case PreOpId::pitchFlatten: pitchFlatten(audio, sampleRate, step.params, from, to, shouldStop); break;
+        // 段階 4 の 4・5 で作る（今は素通し）
         case PreOpId::harmonicEq:
         case PreOpId::harmonicMorph:
         case PreOpId::breath:    break;
@@ -174,7 +316,7 @@ bool renderPre(juce::AudioBuffer<float>& audio, double sampleRate, const PreSpec
     {
         if (stop())
             return false;
-        applyPreStep(audio, sampleRate, step, 0, n);
+        applyPreStep(audio, sampleRate, step, 0, n, shouldStop);
     }
     for (const auto& [index, steps] : spec.slices)
     {
@@ -187,9 +329,9 @@ bool renderPre(juce::AudioBuffer<float>& audio, double sampleRate, const PreSpec
         {
             if (stop())
                 return false;
-            applyPreStep(audio, sampleRate, step, from, to);
+            applyPreStep(audio, sampleRate, step, from, to, shouldStop);
         }
     }
-    return true;
+    return ! stop();   // 最後の処理（Pitch Flatten）の途中で止めたときも捨てる
 }
 } // namespace madizer

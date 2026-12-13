@@ -337,6 +337,95 @@ TEST_CASE("PRE: slice chains only touch their slice, and an empty spec is empty"
     REQUIRE_FALSE(renderPre(b, fs, spec, regions, [] { return true; }));
 }
 
+// ---- Pitch Flatten（D-111） ----
+#include "core/Analysis.h"
+namespace
+{
+// 220 Hz のまわりで、ゆっくりしたずれ（0.7 Hz、±0.8 半音）とビブラート（5.5 Hz、±0.3 半音）を持つ倍音の多い音
+juce::AudioBuffer<float> wanderingVoice(double fs, int samples)
+{
+    juce::AudioBuffer<float> b(1, samples);
+    double phase = 0.0;
+    const double twoPi = juce::MathConstants<double>::twoPi;
+    for (int i = 0; i < samples; ++i)
+    {
+        const double t = i / fs;
+        const double st = 0.8 * std::sin(twoPi * 0.7 * t) + 0.3 * std::sin(twoPi * 5.5 * t);
+        phase += twoPi * 220.0 * std::pow(2.0, st / 12.0) / fs;
+        double v = 0.0;
+        for (int k = 1; k <= 12; ++k)
+            v += std::sin(k * phase) / k;
+        b.setSample(0, i, (float) (0.2 * v));
+    }
+    return b;
+}
+
+// [from, to) の有声の刻みの F0（半音）の中央値と標準偏差を Harvest で測る
+std::pair<double, double> pitchStats(const juce::AudioBuffer<float>& audio, double fs, int from, int to)
+{
+    AnalysisSettings settings;
+    settings.pitch = PitchMethod::harvest;
+    const auto a = analysePitchMarks(audio, fs, settings);
+    std::vector<double> semis;
+    for (int f = a->frameAt(from); f <= a->frameAt(to - 1); ++f)
+        if (a->f0[(size_t) f] > 0.0f)
+            semis.push_back(12.0 * std::log2(a->f0[(size_t) f] / 440.0));
+    double mean = 0.0, var = 0.0;
+    for (double s : semis)
+        mean += s;
+    mean /= (double) semis.size();
+    for (double s : semis)
+        var += (s - mean) * (s - mean);
+    std::nth_element(semis.begin(), semis.begin() + (long) semis.size() / 2, semis.end());
+    return { semis[semis.size() / 2], std::sqrt(var / (double) semis.size()) };
+}
+} // namespace
+
+TEST_CASE("PRE: Pitch Flatten pulls the pitch to the slice's median and leaves the rest alone", "[core][pre]")
+{
+    const double fs = 44100.0;
+    const int n = 88200, from = 11025, to = 77175;   // 0.25〜1.75 秒をスライスに
+    const auto source = wanderingVoice(fs, n);
+    const auto flatten = [&](double center, double drift) {
+        auto a = source;
+        applyPreStep(a, fs, preStep(PreOpId::pitchFlatten, { { "center", center }, { "drift", drift } }), from, to);
+        REQUIRE(a.getNumSamples() == n);
+        return a;
+    };
+    // 測るのはスライスの中の端を除いた所（ガウスの端の影響を避ける）
+    const int a0 = from + 4410, b0 = to - 4410;
+    const double spread0 = pitchStats(source, fs, a0, b0).second;
+    const double median0 = pitchStats(source, fs, from, to).first;   // 寄せる先はスライス全体の中央値
+
+    // 量 0 はサンプル単位で同じ
+    {
+        const auto a = flatten(0.0, 0.0);
+        for (int i = 0; i < n; ++i)
+            REQUIRE(a.getSample(0, i) == source.getSample(0, i));
+    }
+    // CENTER 100%：ほぼ一定。代表ピッチは変わらない。スライスの外は同じ
+    {
+        const auto a = flatten(1.0, 1.0);
+        const auto [median, spread] = pitchStats(a, fs, a0, b0);
+        std::printf("Pitch Flatten 100/100: spread %.3f -> %.3f st, median %.3f -> %.3f\n", spread0, spread, median0, median);
+        REQUIRE(spread < 0.3 * spread0);
+        REQUIRE(std::abs(median - median0) < 0.1);
+        for (int i = 0; i < from; i += 7)
+            REQUIRE(a.getSample(0, i) == source.getSample(0, i));
+        for (int i = to; i < n; i += 7)
+            REQUIRE(a.getSample(0, i) == source.getSample(0, i));
+    }
+    // DRIFT だけ：ゆっくりしたずれは減り、ビブラート（±0.3 半音 → 標準偏差およそ 0.21）は残る
+    {
+        const auto a = flatten(0.0, 1.0);
+        const auto [median, spread] = pitchStats(a, fs, a0, b0);
+        std::printf("Pitch Flatten 0/100: spread %.3f -> %.3f st\n", spread0, spread);
+        REQUIRE(spread < 0.7 * spread0);
+        REQUIRE(spread > 0.12);
+        REQUIRE(std::abs(median - median0) < 0.1);
+    }
+}
+
 // ---- SAMPLE の波形の表（D-109） ----
 #include "core/WaveformPyramid.h"
 TEST_CASE("the waveform pyramid gives the true signed min and max of any span, from the table or the raw samples", "[core]")

@@ -40,8 +40,9 @@ struct PreSpec
 bool renderPre(juce::AudioBuffer<float>& audio, double sampleRate, const PreSpec& spec, const std::vector<RegionSpec>& regions,
                const std::function<bool()>& shouldStop = {});
 
-// 処理 1 つを [from, to) にかける（テスト用にも出す）
-void applyPreStep(juce::AudioBuffer<float>& audio, double sampleRate, const PreStepSpec& step, int from, int to);
+// 処理 1 つを [from, to) にかける（テスト用にも出す）。shouldStop は Pitch Flatten の途中で見る（止めたら範囲は元のまま）
+void applyPreStep(juce::AudioBuffer<float>& audio, double sampleRate, const PreStepSpec& step, int from, int to,
+                  const std::function<bool()>& shouldStop = {});
 
 // 画面と同じ初期値で、params の値を読む
 double preParam(const juce::var& params, const char* id, double initial);

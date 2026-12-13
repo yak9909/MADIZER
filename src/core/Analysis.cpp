@@ -316,6 +316,24 @@ AnalysisPtr analyse(const juce::AudioBuffer<float>& audio, double sampleRate, co
     return a;
 }
 
+AnalysisPtr analysePitchMarks(const juce::AudioBuffer<float>& audio, double sampleRate, const AnalysisSettings& settings,
+                              const std::function<bool()>& shouldStop)
+{
+    auto a = std::make_shared<Analysis>();
+    a->sampleRate = sampleRate;
+    a->framePeriodSec = settings.framePeriodSec;
+    a->numSamples = audio.getNumSamples();
+    a->mono = mixToMono(audio);
+    auto f0 = trackPitch(settings.pitch, a->mono.data(), a->numSamples, sampleRate, settings.framePeriodSec, settings.f0Floor,
+                         settings.f0Ceil, shouldStop);
+    if (f0.empty() || (shouldStop && shouldStop()))
+        return nullptr;
+    a->f0 = std::move(f0);
+    a->pitchMethod = settings.pitch;
+    a->pitchMarks = findPitchMarks(a->mono, a->f0, sampleRate, sampleRate * settings.framePeriodSec, a->pitchMarkTimes);
+    return a;
+}
+
 AnalysisPtr refinePitch(const Analysis& quick, PitchMethod method, const AnalysisSettings& settings,
                         const std::function<bool()>& shouldStop, const juce::AudioBuffer<float>* audio)
 {

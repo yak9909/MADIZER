@@ -57,6 +57,11 @@ using AnalysisPtr = std::shared_ptr<const Analysis>;
 AnalysisPtr analyse(const juce::AudioBuffer<float>& audio, double sampleRate, const AnalysisSettings& settings,
                     const std::function<bool()>& shouldStop = {});
 
+// ピッチ（settings.pitch）と周期の位置だけを求める（音量・発音の頭・包絡・倍音のモデルは作らない）。
+// Pitch Flatten（D-111）がその場の音を測るのに使う。止めたら nullptr
+AnalysisPtr analysePitchMarks(const juce::AudioBuffer<float>& audio, double sampleRate, const AnalysisSettings& settings,
+                              const std::function<bool()>& shouldStop = {});
+
 // ピッチを method で求め直し、ピッチに頼る部分（周期の位置・包絡・再合成のモデル）を作り直した写しを返す。
 // 音量と発音の頭はそのまま使う。audio を渡すと、再合成の残りを素材のチャンネルごとに作る（渡さなければモノラルの音から）。止めたら nullptr
 AnalysisPtr refinePitch(const Analysis& quick, PitchMethod method, const AnalysisSettings& settings,
