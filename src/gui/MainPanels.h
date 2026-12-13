@@ -209,7 +209,11 @@ public:
 
 private:
     PlaybackOverlay overlay;
-    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker, boundary };
+    enum class Drag { none, playStart, searchNew, loopStart, loopEnd, scroll, select, stretchMarker, boundary, loopFade };
+public:
+    // ループのフェードのつまみ（フェードの始まり。波形の上の方。前向きのループのときだけ。2026-12-13）。なければ {-1, -1}
+    juce::Point<float> loopFadeHandle() const;
+private:
     int draggedBoundary = -1;
     void stretchChanged();                            // 描き直しと onRegionEdited
     float selectionStart = 0.0f, selectionEnd = 0.0f;

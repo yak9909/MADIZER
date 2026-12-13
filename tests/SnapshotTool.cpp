@@ -113,6 +113,15 @@ TEST_CASE("write editor snapshots", "[.][snapshot]")
         waveform->stepCandidate(+1);
     }
     write("page-0-search");
+    // ループのフェード（D-108）：拡大して、30% のフェードの区間とつまみ
+    if (auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findWaveform(editor)))
+    {
+        waveform->getLoopFade().getSlider().setValue(30.0, juce::sendNotificationSync);
+        waveform->refresh();
+        waveform->setView(0.33f, 0.12f);
+        write("page-0-loopfade");
+        waveform->setView(0.0f, 1.0f);
+    }
 
     // 波形を拡大した状態（Ctrl ＋ホイール。10 §3.5.1）
     if (auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findWaveform(editor)))

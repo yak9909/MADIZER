@@ -893,10 +893,21 @@ void WaveformView::mouseDoubleClick(const juce::MouseEvent& e)
         }
 }
 
+juce::Point<float> WaveformView::loopFadeHandle() const
+{
+    const auto& s = model.region(model.getSelected()).settings;
+    if (s.loop == SliceSettings::loopOff || s.loopEnd <= s.loopStart || s.loopDir != 0)
+        return { -1.0f, -1.0f };
+    const float fadeStart = s.loopEnd - s.loopFade * (s.loopEnd - s.loopStart);
+    return { toX(fadeStart), (float) cursorLane().getBottom() + 34.0f };   // 番号の札（上から 4〜20 px）の下
+}
+
 WaveformView::Drag WaveformView::hitTest(juce::Point<int> p) const
 {
     if (cursorLane().contains(p))
         return Drag::playStart;
+    if (const auto handle = loopFadeHandle(); handle.x >= 0.0f && handle.getDistanceFrom(p.toFloat()) <= 8.0f)
+        return Drag::loopFade;
     const auto& s = model.region(model.getSelected()).settings;
     if (s.loop != SliceSettings::loopOff && p.y >= waveBounds().getBottom() - 26)
     {
@@ -1015,6 +1026,53 @@ void WaveformView::paint(juce::Graphics& g)
         g.setColour(palette::accent.withAlpha(0.8f));
         g.drawVerticalLine(juce::roundToInt(x1), waveTop, (float) area.getBottom());
         g.drawVerticalLine(juce::roundToInt(x2), waveTop, (float) area.getBottom());
+
+        // ループのクロスフェード（D-103・D-108）：終わりの手前 F を塗り、フェードの曲線（出ていく側）を描く。
+        // 入ってくる側（開始の手前 F）は点線の枠。上の方の四角のつまみで F を決める（FADE のつまみと同じ値）
+        if (const auto handle = loopFadeHandle(); handle.x >= 0.0f)
+        {
+            const float length = s.loopEnd - s.loopStart;
+            const float fadeLength = s.loopFade * length;
+            const float f1 = toX(s.loopEnd - fadeLength);
+            const float bottom = (float) area.getBottom();
+            if (fadeLength > 0.0f)
+            {
+                g.setColour(palette::modulation.withAlpha(0.14f));
+                g.fillRect(juce::Rectangle<float>(f1, waveTop, x2 - f1, bottom - waveTop));
+                // 出ていく側の曲線（上から下へ）と、入ってくる側（下から上へ）
+                juce::Path fadeOut, fadeIn;
+                const float top = handle.y, low = bottom - 26.0f;
+                fadeOut.startNewSubPath(f1, top);
+                fadeIn.startNewSubPath(f1, low);
+                for (int k = 1; k <= 24; ++k)
+                {
+                    const float u = (float) k / 24.0f;
+                    const float o = 0.5f * std::sin(juce::MathConstants<float>::pi * (u - 0.5f));   // 05 §3.5 と同じ形（r = 1 のとき）
+                    const float x = f1 + (x2 - f1) * u;
+                    fadeOut.lineTo(x, top + (low - top) * (0.5f + o));
+                    fadeIn.lineTo(x, low - (low - top) * (0.5f + o));
+                }
+                g.setColour(palette::modulation.withAlpha(0.9f));
+                g.strokePath(fadeOut, juce::PathStrokeType(1.5f));
+                g.setColour(palette::modulation.withAlpha(0.45f));
+                g.strokePath(fadeIn, juce::PathStrokeType(1.0f));
+                // 入ってくる側の元（開始の手前 F）
+                const float i1 = toX(s.loopStart - fadeLength), i2 = x1;
+                juce::Path frame, dashed;
+                frame.addRectangle(i1, waveTop + 1.0f, i2 - i1, bottom - waveTop - 2.0f);
+                const float dashes[] { 3.0f, 3.0f };
+                juce::PathStrokeType(1.0f).createDashedStroke(dashed, frame, dashes, 2);
+                g.setColour(palette::modulation.withAlpha(0.5f));
+                g.fillPath(dashed);
+            }
+            juce::Path grip;
+            grip.addRectangle(handle.x - 4.0f, handle.y - 4.0f, 8.0f, 8.0f);
+            skin::fillGlow(g, grip, palette::modulation, drag == Drag::loopFade ? 8.0f : 5.0f);
+            g.setColour(palette::modulation.brighter(0.4f));
+            g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.08f));
+            const auto label = "FADE " + juce::String(juce::roundToInt(100.0f * s.loopFade)) + "%";
+            g.drawText(label, juce::Rectangle<float>(handle.x - 70.0f, handle.y - 6.0f, 62.0f, 12.0f), juce::Justification::centredRight);
+        }
 
         const auto bar = juce::Rectangle<float>(x1, (float) area.getBottom() - 22.0f, x2 - x1, 16.0f);
         g.setColour(palette::accent.withAlpha(0.30f));
@@ -1446,6 +1504,17 @@ void WaveformView::mouseDrag(const juce::MouseEvent& e)
         case Drag::searchNew: dragCurrent = t; repaint(); return;
         case Drag::loopStart: model.setLoop(i, t, s.loopEnd); break;
         case Drag::loopEnd:   model.setLoop(i, s.loopStart, t); break;
+        case Drag::loopFade:
+        {
+            // フェードの始まりを動かす：F ＝（ループの終わり − 位置）÷ ループの長さ。入ってくる側は開始の手前を読むので、
+            // 素材の頭からループの開始までを超えない（05 §3.5）
+            auto& settings = model.region(i).settings;
+            const float length = juce::jmax(1e-6f, settings.loopEnd - settings.loopStart);
+            const float limit = juce::jmin(1.0f, settings.loopStart / length);
+            settings.loopFade = juce::jlimit(0.0f, limit, (settings.loopEnd - t) / length);
+            loopFade->getSlider().setValue(100.0 * settings.loopFade, juce::dontSendNotification);
+            break;
+        }
         case Drag::scroll:
         case Drag::select:
         case Drag::stretchMarker:
@@ -1792,6 +1861,7 @@ void WaveformView::mouseMove(const juce::MouseEvent& e)
     {
         case Drag::playStart: setMouseCursor(juce::MouseCursor::PointingHandCursor); break;
         case Drag::loopStart:
+        case Drag::loopFade:
         case Drag::loopEnd:   setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); break;
         default:              setMouseCursor(juce::MouseCursor::NormalCursor); break;
     }

@@ -157,33 +157,6 @@ TEST_CASE("A/B restores the slices and their loops")
     REQUIRE(juce::JSON::toString(editor.captureState()) == juce::JSON::toString(b));
 }
 
-TEST_CASE("the loop FADE knob belongs to the selected slice and only works on forward loops (2026-12-13)")
-{
-    juce::ScopedJuceInitialiser_GUI juceInit;
-    MadizerAudioProcessor processor;
-    MadizerAudioProcessorEditor editor(processor);
-    auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findById(editor, "waveform"));
-    REQUIRE(waveform != nullptr);
-    auto& model = editor.getMainPage().getModel();
-    const int sel = model.getSelected();
-    REQUIRE_FALSE(waveform->getLoopFade().isEnabled());   // ループがなければ効かない
-    const auto& region = model.region(sel);
-    waveform->setSearchRange(region.start, region.end);
-    waveform->refresh();
-    REQUIRE(waveform->getLoopFade().isEnabled());
-    waveform->getLoopFade().getSlider().setValue(40.0, juce::sendNotificationSync);
-    REQUIRE(model.region(sel).settings.loopFade == Catch::Approx(0.4f));
-    // A/B の写しと保存はスライスの設定で行う
-    const auto saved = model.toVar();
-    madizer::gui::SampleModel copy;
-    copy.fromVar(saved);
-    REQUIRE(copy.region(sel).settings.loopFade == Catch::Approx(0.4f));
-    // 往復のループでは効かない
-    model.region(sel).settings.loopDir = 1;
-    waveform->refresh();
-    REQUIRE_FALSE(waveform->getLoopFade().isEnabled());
-}
-
 TEST_CASE("the waveform view zooms within the whole sample and cannot scroll past either end")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -1980,6 +1953,44 @@ TEST_CASE("the selection stays when the waveform refreshes (loop candidates, SLI
     wave.setSelection(0.25f, 0.55f);   // スライスをまたぐ範囲
     wave.refresh();                    // 候補の切り替え・SLICE の欄・AUTO LOOP ALL が通る道
     REQUIRE(wave.hasSelection());
+}
+
+TEST_CASE("the loop FADE knob belongs to the selected slice and only works on forward loops (2026-12-13)")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    MadizerAudioProcessor processor;
+    MadizerAudioProcessorEditor editor(processor);
+    auto* waveform = dynamic_cast<madizer::gui::WaveformView*>(findById(editor, "waveform"));
+    REQUIRE(waveform != nullptr);
+    auto& model = editor.getMainPage().getModel();
+    const int sel = model.getSelected();
+    REQUIRE_FALSE(waveform->getLoopFade().isEnabled());   // ループがなければ効かない
+    const auto& region = model.region(sel);
+    waveform->setSearchRange(region.start, region.end);
+    waveform->refresh();
+    REQUIRE(waveform->getLoopFade().isEnabled());
+    waveform->getLoopFade().getSlider().setValue(40.0, juce::sendNotificationSync);
+    REQUIRE(model.region(sel).settings.loopFade == Catch::Approx(0.4f));
+    // A/B の写しと保存はスライスの設定で行う
+    const auto saved = model.toVar();
+    madizer::gui::SampleModel copy;
+    copy.fromVar(saved);
+    REQUIRE(copy.region(sel).settings.loopFade == Catch::Approx(0.4f));
+    // 波形の上のつまみ（D-108）をドラッグしてフェードの長さを変えると、FADE のつまみも同じ値になる
+    const auto handle = waveform->loopFadeHandle().roundToInt();
+    REQUIRE(handle.x >= 0);
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+    const auto& s = model.region(sel).settings;
+    const int target = waveform->xOf(s.loopEnd - 0.1f * (s.loopEnd - s.loopStart));
+    waveform->mouseDown(mouseAt(*waveform, handle, left));
+    waveform->mouseDrag(mouseAt(*waveform, { target, handle.y }, left, handle));
+    waveform->mouseUp(mouseAt(*waveform, { target, handle.y }, {}, handle));
+    REQUIRE(s.loopFade == Catch::Approx(0.1f).margin(0.03f));
+    REQUIRE(waveform->getLoopFade().getSlider().getValue() == Catch::Approx(100.0 * s.loopFade).margin(0.5));
+    // 往復のループでは効かない
+    model.region(sel).settings.loopDir = 1;
+    waveform->refresh();
+    REQUIRE_FALSE(waveform->getLoopFade().isEnabled());
 }
 
 TEST_CASE("slice boundaries: drag the line or the number tag, remove by double-click or the right-click menu on the tag (2026-12-13)")
