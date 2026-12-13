@@ -63,7 +63,7 @@ public:
     void pushPreSpecs();
 private:
     bool preProcessingShown = false;
-    const void* waveSourceMaterial = nullptr;   // SAMPLE の波形の表を作った素材（D-109）
+    madizer::WaveformPyramidPtr currentPyramid, basePyramid;   // SAMPLE・ANALYSIS の波形の表（D-109・D-110）
     void updateAnalysisViews();   // 解析を SAMPLE のループ候補と PRE の ANALYSIS のピッチに渡す（段階 2）
     int analysisViewVersion = 0;
     std::array<bool, 4> resliceOnAnalysis {};   // レイヤーごと：画面から読み込んだ・切り直した素材の、最初の解析で分け直す

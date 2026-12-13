@@ -48,6 +48,24 @@ TEST_CASE("write SAMPLE snapshots per playback method with a real voice", "[.][s
     wave.setView(0.30f, 1.0f / 32.0f);
     wave.setView(0.30f, 0.004f);
     write("sample-zoom-max");
+    wave.setView(0.0f, 1.0f);
+
+    // PRE（D-110）：SOURCE に Normalize −12 dB と Fade（IN 200 ms）を入れ、作り終えてから PRE のページを撮る
+    editor.getPrePage().loadState(juce::JSON::parse(
+        R"({"source":[{"op":0,"on":true,"params":{"target":-12}},{"op":3,"on":true,"params":{"in":200,"out":50,"curve":0}}],"slices":[],"generation":0})"));
+    for (int i = 0; i < 100 && (processor.isPreProcessing(0) || ! processor.isPreApplied(0) || processor.isAnalysing(0)); ++i)
+    {
+        madizer::test::pumpMessages(4);
+        processor.getAnalysisWorker().waitUntilIdle(100);
+    }
+    madizer::test::pumpMessages(20);
+    editor.showPage(1);
+    madizer::test::pumpMessages(20);
+    const auto image = editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f);
+    juce::FileOutputStream out(dir.getChildFile("pre-real.png"));
+    out.setPosition(0);
+    out.truncate();
+    juce::PNGImageFormat().writeImageToStream(image, out);
 }
 
 // 画面を PNG に書き出す道具。ふだんは実行しない（[.] のタグ）。

@@ -94,6 +94,11 @@ public:
     const madizer::PreSpec& getPreSpec(int layer = 0) const { return slot(layer).pre; }
     bool isPreProcessing(int layer = 0) const;   // 作り直している（新しい素材かその最初の解析を待っている）
     bool isPreApplied(int layer = 0) const { return slot(layer).processed != nullptr; }
+    // PRE を通す前の素材の解析（通していなければ今の解析と同じ）。PRE の ANALYSIS の処理前のピッチ
+    madizer::AnalysisPtr getBaseAnalysis(int layer = 0) const
+    {
+        return slot(layer).processed != nullptr ? slot(layer).baseAnalysis : getAnalysis(layer);
+    }
     static constexpr int preDelayMs = 200;
     std::function<void(int layer)> onMaterialChanged;   // 素材が変わったあと（メッセージスレッドで呼ぶ）
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/WaveformPyramid.h"
 #include "gui/PreChain.h"
 #include "gui/PreProcess.h"
 #include "gui/SampleModel.h"
@@ -131,6 +132,10 @@ public:
     using PitchSource = std::function<std::vector<float>(float from, float to, int points, float regionStart, float regionEnd)>;
     void setPitchSource(PitchSource source);
     bool hasPitchSource() const { return pitchSource != nullptr; }
+    // 本物の処理前・処理後（D-110）：処理前の解析のピッチ（PRE を通していないときは空）と、波形の表（処理前は PRE を通していないとき nullptr）
+    void setBeforePitchSource(PitchSource source);
+    void setWaveSources(madizer::WaveformPyramidPtr before, madizer::WaveformPyramidPtr after);
+    bool hasWaveSources() const { return waveAfter != nullptr; }
     void setView(float start, float length);
     float getViewStart() const { return viewStart; }
     float getViewLength() const { return viewLength; }
@@ -149,7 +154,9 @@ private:
     SampleModel& model;
     const std::vector<float>& peaks;   // SampleModel::peaks（素材を読むまでは見本の波形）
     bool hasFlatten = false, normalized = false, scrolling = false;
-    PitchSource pitchSource;
+    PitchSource pitchSource, beforePitch;
+    madizer::WaveformPyramidPtr waveBefore, waveAfter;
+    void paintRealWave(juce::Graphics& g, juce::Rectangle<int> area);
     pitchflatten::Params flatten;
     float viewStart = 0.0f, viewLength = 1.0f, scrollStartView = 0.0f;
     int hoveredSlice = -1;

@@ -529,10 +529,17 @@ void MadizerAudioProcessorEditor::showMaterial()
     const auto material = owner.getMaterial(layer);
     auto& waveform = mainPage.getWaveform();
     if (material == nullptr)
-        waveform.setWaveSource(nullptr);
-    else if (! waveform.hasWaveSource() || waveSourceMaterial != material.get())
-        waveform.setWaveSource(std::make_shared<const madizer::WaveformPyramid>(material));
-    waveSourceMaterial = material.get();
+        currentPyramid = nullptr;
+    else if (currentPyramid == nullptr || currentPyramid->source() != material.get())
+        currentPyramid = std::make_shared<const madizer::WaveformPyramid>(material);
+    waveform.setWaveSource(currentPyramid);
+    // PRE の ANALYSIS（D-110）：処理後（鳴らしている素材）と、PRE を通しているときは処理前（元の素材）
+    const auto base = owner.isPreApplied(layer) ? owner.getBaseMaterial(layer) : nullptr;
+    if (base == nullptr)
+        basePyramid = nullptr;
+    else if (basePyramid == nullptr || basePyramid->source() != base.get())
+        basePyramid = std::make_shared<const madizer::WaveformPyramid>(base);
+    prePage.getAnalysisView().setWaveSources(basePyramid, currentPyramid);
     prePage.repaint();
 }
 
@@ -800,21 +807,31 @@ void MadizerAudioProcessorEditor::updateAnalysisViews()
                 out.push_back({ (float) s.start / (float) n, (float) s.end / (float) n });
             return out;
         });
-        view.setPitchSource([analysis, n, toSample](float from, float to, int points, float regionStart, float regionEnd) {
-            std::vector<float> out((size_t) juce::jmax(0, points), std::numeric_limits<float>::quiet_NaN());
-            float centre = madizer::representativePitch(*analysis, toSample(regionStart), toSample(regionEnd));
-            if (centre <= 0.0f)
-                centre = madizer::representativePitch(*analysis, 0, n);   // スライスに声がなければ素材全体の代表ピッチ
-            if (centre <= 0.0f || points <= 0)
+        // ピッチ（半音。スライスの代表ピッチから）。処理前と処理後で同じ代表ピッチを基準にする（処理後の解析の代表ピッチ）
+        const auto pitchOf = [n, toSample](madizer::AnalysisPtr shown, madizer::AnalysisPtr reference) {
+            return [shown, reference, n, toSample](float from, float to, int points, float regionStart, float regionEnd) {
+                std::vector<float> out((size_t) juce::jmax(0, points), std::numeric_limits<float>::quiet_NaN());
+                float centre = madizer::representativePitch(*reference, toSample(regionStart), toSample(regionEnd));
+                if (centre <= 0.0f)
+                    centre = madizer::representativePitch(*reference, 0, n);   // スライスに声がなければ素材全体の代表ピッチ
+                if (centre <= 0.0f || points <= 0)
+                    return out;
+                for (int k = 0; k < points; ++k)
+                {
+                    const float t = points > 1 ? from + (to - from) * (float) k / (float) (points - 1) : from;
+                    if (const float hz = shown->f0At(toSample(t)); hz > 0.0f)
+                        out[(size_t) k] = 12.0f * std::log2(hz / centre);
+                }
                 return out;
-            for (int k = 0; k < points; ++k)
-            {
-                const float t = points > 1 ? from + (to - from) * (float) k / (float) (points - 1) : from;
-                if (const float hz = analysis->f0At(toSample(t)); hz > 0.0f)
-                    out[(size_t) k] = 12.0f * std::log2(hz / centre);
-            }
-            return out;
-        });
+            };
+        };
+        view.setPitchSource(pitchOf(analysis, analysis));
+        // PRE を通しているとき：処理前（元の素材）の解析のピッチも（細い線。D-110）
+        const auto before = owner.isPreApplied(layer) ? owner.getBaseAnalysis(layer) : nullptr;
+        if (before != nullptr && before->numSamples == n)
+            view.setBeforePitchSource(pitchOf(before, analysis));
+        else
+            view.setBeforePitchSource({});
     }
     mainPage.refreshSelection();
     prePage.repaint();

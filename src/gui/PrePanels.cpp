@@ -524,6 +524,56 @@ juce::Rectangle<int> AnalysisView::plotBounds() const
     return getContentBounds();
 }
 
+void AnalysisView::setBeforePitchSource(PitchSource source)
+{
+    beforePitch = std::move(source);
+    repaint();
+}
+
+void AnalysisView::setWaveSources(madizer::WaveformPyramidPtr before, madizer::WaveformPyramidPtr after)
+{
+    waveBefore = std::move(before);
+    waveAfter = std::move(after);
+    repaint();
+}
+
+// 本物の波形（D-110）：処理後（鳴らしている素材）を明るく、処理前（PRE を通す前。通していなければ描かない）を薄く重ねる。
+// 列ごとの最小・最大を正負つきで（SAMPLE と同じ表）。高さは処理前のピークにそろえる（Normalize などの大きさの変化が見える）
+void AnalysisView::paintRealWave(juce::Graphics& g, juce::Rectangle<int> waveArea)
+{
+    juce::Graphics::ScopedSaveState clip(g);
+    g.reduceClipRegion(waveArea.reduced(2));
+    const float midY = (float) waveArea.getCentreY();
+    const float half = (float) waveArea.getHeight() * 0.45f;
+    const auto& reference = waveBefore != nullptr ? *waveBefore : *waveAfter;
+    const float scale = half / juce::jmax(0.05f, juce::jmax(reference.peak(), waveAfter->peak()));
+    const auto inner = plotBounds().reduced(layout::space, 0);
+    const auto columns = [&](const madizer::WaveformPyramid& w, juce::RectangleList<float>& list) {
+        const double n = w.numSamples();
+        for (int x = juce::jmax(inner.getX(), waveArea.getX()); x < juce::jmin(inner.getRight(), waveArea.getRight()); ++x)
+        {
+            const double t0 = viewStart + (double) (x - inner.getX()) / inner.getWidth() * viewLength;
+            const double t1 = viewStart + (double) (x + 1 - inner.getX()) / inner.getWidth() * viewLength;
+            float lo = 0.0f, hi = 0.0f;
+            w.query(t0 * n - 1.0, t1 * n + 1.0, 1, &lo, &hi);
+            const float top = midY - hi * scale;
+            list.addWithoutMerging({ (float) x, top, 1.0f, juce::jmax(1.0f, (hi - lo) * scale) });
+        }
+    };
+    juce::RectangleList<float> after, before;
+    columns(*waveAfter, after);
+    if (waveBefore != nullptr)
+        columns(*waveBefore, before);
+    g.setColour(palette::line.withAlpha(0.85f));
+    g.fillRectList(after);
+    g.setColour(palette::text.withAlpha(0.35f));
+    g.fillRectList(before);
+    g.setColour(palette::textDim());
+    g.setFont(uiFont(10.0f, true).withExtraKerningFactor(0.08f));
+    g.drawText(waveBefore != nullptr ? "WAVE  (DIM: BEFORE PRE)" : "WAVE  (NO PRE)", waveArea.reduced(layout::space, 4).withHeight(layout::label),
+               juce::Justification::topLeft);
+}
+
 float AnalysisView::toX(float t) const
 {
     const auto inner = plotBounds().reduced(layout::space, 0);
@@ -669,7 +719,10 @@ void AnalysisView::paint(juce::Graphics& g)
         }
     }
 
-    // 波形：処理前を薄く、処理後を重ねる。見本は音を処理しないので、Normalize がオンのときだけ処理後を大きく描く
+    // 波形：処理前を薄く、処理後を重ねる。素材があれば本物（D-110）、なければ見本（Normalize がオンのときだけ処理後を大きく描く）
+    if (waveAfter != nullptr)
+        paintRealWave(g, waveArea);
+    else
     {
         juce::Graphics::ScopedSaveState clip(g);
         g.reduceClipRegion(waveArea.reduced(2));
@@ -749,10 +802,40 @@ void AnalysisView::paint(juce::Graphics& g)
                 original.startNewSubPath((float) px, y);
             drawing = true;
         }
-        g.setColour(palette::text.withAlpha(hasFlatten ? 0.45f : 0.8f));
-        g.strokePath(original, juce::PathStrokeType(1.0f));
+        // 本物の処理前のピッチ（PRE を通しているとき）：細い線。処理後（今の解析）は太い線（D-110）
+        if (beforePitch)
+        {
+            const auto before = beforePitch(viewStart, viewStart + viewLength, inner.getWidth() + 1, region.start, region.end);
+            juce::Path thin;
+            bool on = false;
+            for (int px = inner.getX(); px <= inner.getRight(); ++px)
+            {
+                const size_t k = (size_t) (px - inner.getX());
+                const float s = k < before.size() ? before[k] : std::numeric_limits<float>::quiet_NaN();
+                if (std::isnan(s))
+                {
+                    on = false;
+                    continue;
+                }
+                const float y = midY - juce::jlimit(-1.3f, 1.3f, s) * scale;
+                if (on)
+                    thin.lineTo((float) px, y);
+                else
+                    thin.startNewSubPath((float) px, y);
+                on = true;
+            }
+            g.setColour(palette::text.withAlpha(0.45f));
+            g.strokePath(thin, juce::PathStrokeType(1.0f));
+            skin::strokeGlow(g, original, palette::line, 2.2f);
+        }
+        else
+        {
+            g.setColour(palette::text.withAlpha(hasFlatten ? 0.45f : 0.8f));
+            g.strokePath(original, juce::PathStrokeType(1.0f));
+        }
 
-        if (hasFlatten)
+        // 見本の Pitch Flatten の曲線（作った式）は、本物のピッチがないときだけ
+        if (hasFlatten && ! pitchSource)
         {
             juce::Path flat;
             bool started = false;
