@@ -82,6 +82,15 @@ TEST_CASE("pitch trackers follow vibrato")
     REQUIRE((double) good / (double) counted >= 0.9);
 }
 
+TEST_CASE("YIN fills voiced runs that Harvest missed and skips single frames (2026-12-15)")
+{
+    // Harvest が無声にした所で、YIN が minRun 刻み以上続けて有声と言う所だけ YIN の F0 を使う。Harvest の有声の所は変えない
+    std::vector<float> harvest { 0, 0, 0, 0, 0, 0, 0, 200, 201, 0, 0, 0 };
+    const std::vector<float> yin { 0, 600, 610, 620, 630, 0, 300, 400, 402, 0, 700, 0 };
+    fillMissedVoicing(harvest, yin, 4);
+    REQUIRE(harvest == std::vector<float> { 0, 600, 610, 620, 630, 0, 0, 200, 201, 0, 0, 0 });
+}
+
 // ---- 解析の本体（Task 2） ----
 #include "core/Analysis.h"
 #include "core/LoopCandidates.h"

@@ -1,8 +1,12 @@
 // プロセッサ（パラメータ、素材、状態の保存）のテスト。計画 2026-12-11-phase1-engine.md の Task 5
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "TestHelpers.h"
+#include "core/Analysis.h"
+#include "core/PitchTracking.h"
+#include "gui/Demo.h"
 #include "plugin/Parameters.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
@@ -459,6 +463,209 @@ TEST_CASE("deleting the processor while analysing does not crash", "[processor]"
     }
     madizer::test::pumpMessages();   // 消えたプロセッサあての結果が届いても何もしない
     file.deleteFile();
+}
+
+TEST_CASE("PSOLA and Resynth follow the key through the plugin (2026-12-15)", "[processor]")
+{
+    // 2026-12-15 の指摘「PSOLA や Resynth に切り替えると、キーが変わらなくなった。ずっと同じピッチで鳴る」。
+    // サイン波では KEEP 100% の PSOLA・Resynth の高さをゼロ交差で測れないので、本物の声で鳴らし、出力を解析して F0 を比べる
+    const auto voice = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! voice.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const juce::ScopedValueSetter<bool> noDemo(madizer::gui::demo::enabled(), false);   // 製品と同じ（分けない）
+    MadizerAudioProcessor p;
+    const bool withEditor = GENERATE(false, true);
+    std::unique_ptr<MadizerAudioProcessorEditor> editor;
+    if (withEditor)
+        editor = std::make_unique<MadizerAudioProcessorEditor>(p);
+    REQUIRE(p.loadMaterialFile(voice));
+    waitForPre(p);
+    madizer::test::pumpMessages(20);
+    REQUIRE(p.getAnalysis() != nullptr);
+    setParam(p, params::attack, 0.0f);
+    p.prepareToPlay(48000.0, 512);
+    const auto measure = [&](int note) {
+        process(p, 512, noteOn(note));
+        auto out = process(p, 48000);
+        juce::MidiBuffer off;
+        off.addEvent(juce::MidiMessage::noteOff(1, note), 0);
+        process(p, 48000, off);
+        juce::AudioBuffer<float> mono(1, out.getNumSamples());
+        mono.copyFrom(0, 0, out, 0, 0, out.getNumSamples());
+        const auto a = madizer::analyse(mono, 48000.0, madizer::AnalysisSettings {});
+        return a != nullptr ? (double) madizer::representativePitch(*a, 0, mono.getNumSamples()) : 0.0;
+    };
+    for (const int method : { 0, 1, 2 })
+    {
+        setParam(p, params::playback, (float) method);
+        madizer::test::pumpMessages(10);
+        const double low = measure(60), high = measure(72);
+        std::cout << "editor " << withEditor << " method " << method << ": note 60 " << low << " Hz, note 72 " << high << " Hz\n";
+        REQUIRE(low > 0.0);
+        // 声の高さが動く素材で、Resample は 2 倍の速さで別の所まで進むので、代表ピッチの差は ±1 半音まで許す。
+        // （この声は Harvest が取りこぼさないので、2026-12-15 の不具合の再現ではなく、プラグインを通した道の見張り。再現はユーザーの素材の [diag]）
+        CHECK(12.0 * std::log2(high / low) == Approx(12.0).margin(1.0));
+    }
+}
+
+TEST_CASE("user state test.fst: GRAIN PERIOD loops on every press (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    // 2026-12-15 の指摘「グレインを設定したが、鳴らすたびにループしたりしなかったりと不安定」。FL Studio の test.fst から取り出した状態
+    const auto xmlFile = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_diag_state.xml");
+    if (! xmlFile.existsAsFile())
+        SKIP("madizer_diag_state.xml がない");
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const juce::ScopedValueSetter<bool> noDemo(madizer::gui::demo::enabled(), false);
+    auto xml = juce::XmlDocument::parse(xmlFile);
+    REQUIRE(xml != nullptr);
+    juce::MemoryBlock state;
+    juce::AudioProcessor::copyXmlToBinary(*xml, state);
+    MadizerAudioProcessor p;
+    p.setStateInformation(state.getData(), (int) state.getSize());
+    MadizerAudioProcessorEditor editor(p);
+    p.prepareToPlay(48000.0, 512);
+    for (int i = 0; i < 100; ++i)
+    {
+        waitForPre(p);
+        madizer::test::pumpMessages(4);
+    }
+    REQUIRE(p.getMaterial() != nullptr);
+    std::cout << "material " << p.getMaterial()->audio.getNumSamples() << " samples, version " << p.getMaterial()->version
+              << ", analysis " << (p.getAnalysis() != nullptr ? p.getAnalysis()->materialVersion : -99)
+              << ", pre applied " << p.isPreApplied() << ", processing " << p.isPreProcessing() << "\n";
+    for (const auto& m : { p.getBaseMaterial(), p.getMaterial() })
+        for (const auto method : { madizer::PitchMethod::yin, madizer::PitchMethod::harvest })
+        {
+            madizer::AnalysisSettings settings;
+            settings.pitch = method;
+            const auto a = madizer::analyse(m->audio, m->sampleRate, settings);
+            int voiced = 0;
+            float lo = 1e9f, hi = 0.0f;
+            for (const float hz : a->f0)
+                if (hz > 0.0f)
+                {
+                    ++voiced;
+                    lo = std::min(lo, hz);
+                    hi = std::max(hi, hz);
+                }
+            std::cout << (m == p.getBaseMaterial() ? "base" : "used") << (method == madizer::PitchMethod::yin ? " YIN" : " Harvest")
+                      << ": voiced " << voiced << " / " << a->f0.size() << " frames, " << lo << " - " << hi << " Hz, marks "
+                      << a->pitchMarkTimes.size() << "\n";
+        }
+    {
+        const auto m = p.getBaseMaterial();
+        const auto mono = m->audio;   // モノラル
+        const auto tryHarvest = [&](const char* label, const juce::AudioBuffer<float>& audio, double floor, double ceil) {
+            int voiced = 0;
+            const auto f0 = madizer::trackPitch(madizer::PitchMethod::harvest, audio.getReadPointer(0), audio.getNumSamples(), m->sampleRate,
+                                                0.005, floor, ceil);
+            for (const float hz : f0)
+                voiced += hz > 0.0f ? 1 : 0;
+            std::cout << label << " floor " << floor << " ceil " << ceil << ": voiced " << voiced << " / " << f0.size() << "\n";
+        };
+        tryHarvest("plain", mono, 50.0, 1100.0);
+        tryHarvest("plain", mono, 100.0, 1100.0);
+        tryHarvest("plain", mono, 200.0, 1100.0);
+        tryHarvest("plain", mono, 50.0, 1600.0);
+        for (const double padSec : { 0.05, 0.1, 0.3 })
+        {
+            const int pad = (int) (padSec * m->sampleRate);
+            juce::AudioBuffer<float> padded(1, mono.getNumSamples() + 2 * pad);
+            padded.clear();
+            padded.copyFrom(0, pad, mono, 0, 0, mono.getNumSamples());
+            std::cout << "pad " << padSec << " s: ";
+            tryHarvest("", padded, 50.0, 1100.0);
+        }
+        juce::AudioBuffer<float> up(1, mono.getNumSamples() * 2);   // 44.1 kHz に上げた場合
+        for (int i = 0; i < up.getNumSamples(); ++i)
+        {
+            const int k = i / 2;
+            const float x0 = mono.getSample(0, k), x1 = mono.getSample(0, std::min(k + 1, mono.getNumSamples() - 1));
+            up.setSample(0, i, i % 2 == 0 ? x0 : 0.5f * (x0 + x1));
+        }
+    }
+    if (const auto an = p.getAnalysis(); an != nullptr && an->harmonic != nullptr)
+    {
+        const auto& m = *an->harmonic;
+        int voicedFrames = 0;
+        for (int f = 0; f < m.frames(); ++f)
+            voicedFrames += m.count(f) > 0 ? 1 : 0;
+        const auto& x = p.getMaterial()->audio;
+        double e = 0.0, r = 0.0, eV = 0.0, rV = 0.0;
+        for (int i = 0; i < x.getNumSamples(); ++i)
+        {
+            const double xs = x.getSample(0, i), rs = m.residual.getSample(0, i);
+            e += xs * xs;
+            r += rs * rs;
+            double alpha = 0.0;
+            const int f = m.frameFor(i, alpha);
+            if (m.count(f) > 0)
+            {
+                eV += xs * xs;
+                rV += rs * rs;
+            }
+        }
+        std::cout << "harmonic model: voiced frames " << voicedFrames << " / " << m.frames() << ", hop " << m.hop << ", residual "
+                  << 10.0 * std::log10(r / e) << " dB of all, " << 10.0 * std::log10(rV / juce::jmax(1e-12, eV)) << " dB in voiced frames, voiced energy share "
+                  << 10.0 * std::log10(eV / e) << " dB\n";
+    }
+    const auto analysis = p.getAnalysis();
+    if (analysis != nullptr)
+        std::cout << "pitch marks " << analysis->pitchMarkTimes.size() << ", representative " << madizer::representativePitch(*analysis, 0, analysis->numSamples) << " Hz\n";
+    if (auto map = p.getRegionMap())
+        std::cout << "grain zone " << map->grainZoneStart << " - " << map->grainZoneEnd << "\n";
+    for (const float grainOn : { 0.0f, 1.0f })
+    for (const int method : { 0, 1, 2, 3 })
+    {
+        if (method == 3 && grainOn > 0.5f)
+            continue;
+        setParam(p, params::resynthNoise, method == 3 ? 0.0f : 100.0f);   // 3：Resynth で NOISE 0%（倍音だけ）
+        setParam(p, params::grain, grainOn);
+        setParam(p, params::playback, (float) juce::jmin(2, method));
+        madizer::test::pumpMessages(10);
+        for (const int note : { 60, 72 })
+            for (int press = 0; press < (grainOn > 0.5f ? 6 : 1); ++press)
+            {
+                juce::AudioBuffer<float> held(1, 512 * 91);
+                auto first = process(p, 512, noteOn(note));
+                held.copyFrom(0, 0, first, 0, 0, 512);
+                double late = 0.0;
+                for (int b = 0; b < 90; ++b)   // 約 1 秒押し続ける。そのあいだも画面の送りを回す
+                {
+                    auto out = process(p, 512);
+                    held.copyFrom(0, 512 * (b + 1), out, 0, 0, 512);
+                    if (b >= 60)
+                        late = std::max(late, (double) out.getMagnitude(0, 0, 512));
+                    if (b % 5 == 0)
+                        madizer::test::pumpMessages(1);
+                }
+                juce::MidiBuffer off;
+                off.addEvent(juce::MidiMessage::noteOff(1, note), 0);
+                process(p, 512, off);
+                for (int b = 0; b < 20; ++b)
+                    process(p, 512);
+                madizer::test::pumpMessages(2);
+                madizer::AnalysisSettings measureSettings;
+                measureSettings.f0Floor = 300.0;
+                measureSettings.f0Ceil = 2000.0;
+                const auto a = madizer::analyse(held, 48000.0, measureSettings);
+                if (grainOn < 0.5f && note == 72 && a != nullptr)
+                {
+                    std::cout << "  track:";
+                    for (int f = 0; f < juce::jmin(40, (int) a->f0.size()); ++f)
+                        std::cout << " " << juce::roundToInt(a->f0[(size_t) f]);
+                    std::cout << "\n  rms dB:";
+                    for (int f = 0; f < 40; ++f)
+                        std::cout << " " << juce::roundToInt(juce::Decibels::gainToDecibels(held.getRMSLevel(0, f * 240, 240), -99.0f));
+                    std::cout << "\n";
+                }
+                std::cout << "grain " << grainOn << " method " << method << " note " << note << " press " << press << ": F0 "
+                          << (a != nullptr ? madizer::representativePitch(*a, 0, held.getNumSamples()) : 0.0f) << " Hz, peak after 0.7 s " << late
+                          << ", material v" << p.getMaterial()->version
+                          << ", analysis v" << (p.getAnalysis() != nullptr ? p.getAnalysis()->materialVersion : -99) << "\n";
+            }
+    }
 }
 
 TEST_CASE("loading without analysing does not start one", "[processor]")

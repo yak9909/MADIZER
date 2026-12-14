@@ -144,13 +144,43 @@ std::vector<float> yin(const float* x, int n, double fs, double framePeriodSec, 
 }
 } // namespace
 
+void fillMissedVoicing(std::vector<float>& harvest, const std::vector<float>& yin, int minRun)
+{
+    const int frames = (int) juce::jmin(harvest.size(), yin.size());
+    for (int f = 0; f < frames;)
+    {
+        // Harvest が無声で YIN が有声の続き [f, end)
+        if (harvest[(size_t) f] > 0.0f || yin[(size_t) f] <= 0.0f)
+        {
+            ++f;
+            continue;
+        }
+        int end = f;
+        while (end < frames && harvest[(size_t) end] <= 0.0f && yin[(size_t) end] > 0.0f)
+            ++end;
+        if (end - f >= minRun)
+            for (int k = f; k < end; ++k)
+                harvest[(size_t) k] = yin[(size_t) k];
+        f = end;
+    }
+}
+
 std::vector<float> trackPitch(PitchMethod method, const float* x, int n, double fs, double framePeriodSec, double f0Floor,
                               double f0Ceil, const std::function<bool()>& shouldStop)
 {
     // 低い周期の 2 つぶんより短いと、どちらの方式も求められない（Harvest は短すぎると中で範囲の外を読む）
     if (n < (int) std::ceil(2.0 * fs / f0Floor) + 1)
         return std::vector<float>((size_t) pitchFrameCount(juce::jmax(0, n), fs, framePeriodSec), 0.0f);
-    return method == PitchMethod::harvest ? harvest(x, n, fs, framePeriodSec, f0Floor, f0Ceil, shouldStop)
-                                          : yin(x, n, fs, framePeriodSec, f0Floor, f0Ceil, shouldStop);
+    if (method == PitchMethod::yin)
+        return yin(x, n, fs, framePeriodSec, f0Floor, f0Ceil, shouldStop);
+    auto out = harvest(x, n, fs, framePeriodSec, f0Floor, f0Ceil, shouldStop);
+    if (out.empty())
+        return out;   // 止めた
+    const auto backup = yin(x, n, fs, framePeriodSec, f0Floor, f0Ceil, shouldStop);
+    if (backup.empty())
+        return {};
+    // 続きの最短は 20 ms（5 ms の刻みで 4 つ）
+    fillMissedVoicing(out, backup, juce::jmax(2, (int) std::ceil(0.02 / framePeriodSec - 1e-9)));
+    return out;
 }
 } // namespace madizer
