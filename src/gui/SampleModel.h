@@ -270,8 +270,11 @@ public:
         const auto& s = region(i).settings;
         if (list.empty() || delta == 0)
             return -1;
+        // 並べる基準は候補の真ん中（波形の下の青い点）。真ん中が同じなら短い方が先（D-114。2026-12-15 の指摘
+        // 「範囲の中間（青い丸）を基準に近い部分を選んで」。前は開始の位置で並べ、長さの違う候補が混ざると点の並びと食い違った）
         const auto before = [](float aStart, float aEnd, float bStart, float bEnd) {
-            return aStart < bStart || (aStart == bStart && aEnd < bEnd);
+            const float ma = aStart + aEnd, mb = bStart + bEnd;
+            return ma < mb || (ma == mb && aEnd - aStart < bEnd - bStart);
         };
         int best = -1;
         for (int k = 0; k < (int) list.size(); ++k)

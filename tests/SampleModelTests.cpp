@@ -98,16 +98,25 @@ TEST_CASE("slicing leaves loops off; drawing a range picks the best candidate, s
     REQUIRE(s.candidate == -1);
 }
 
-TEST_CASE("the loop candidate arrows walk to the nearest candidate by position, not by rank (2026-12-13)")
+TEST_CASE("the loop candidate arrows walk to the nearest candidate by its middle (the blue dot), not by rank (2026-12-15)")
 {
     SampleModel model;
     model.setSearchRange(2, model.region(2).start, model.region(2).end);
     const auto list = model.loopCandidates(2);
     REQUIRE(list.size() >= 4);
     auto& s = model.region(2).settings;
+    // 並べる基準は候補の真ん中（波形の下の青い点）。真ん中が同じなら短い方が先（2026-12-15 の指摘「範囲の中間（青い丸）を基準に近い部分を」。
+    // 前は開始の位置で並べていて、長さの違う候補が混ざると点の並びと順が食い違った）
     const auto order = [](const LoopCandidate& a, const LoopCandidate& b) {
-        return a.start < b.start || (a.start == b.start && a.end < b.end);
+        const float ma = a.start + a.end, mb = b.start + b.end;
+        return ma < mb || (ma == mb && a.end - a.start < b.end - b.start);
     };
+    // 真ん中の順と開始の順が食い違う候補が入っていること（マルチサイクル）：そうでないと前の形と見分けられない
+    bool differs = false;
+    for (const auto& a : list)
+        for (const auto& b : list)
+            differs = differs || (a.start < b.start && a.start + a.end > b.start + b.end);
+    REQUIRE(differs);
     // ▶ を押し続けると、位置の順に 1 つずつ右へ進み、右の端で止まる
     int steps = 0;
     for (int next = model.neighbourCandidate(2, +1); next >= 0; next = model.neighbourCandidate(2, +1), ++steps)
@@ -137,7 +146,7 @@ TEST_CASE("the loop candidate arrows walk to the nearest candidate by position, 
     REQUIRE(s.candidate == -1);
     const int right = model.neighbourCandidate(2, +1);
     if (right >= 0)
-        REQUIRE(list[(size_t) right].start >= middle);
+        REQUIRE(list[(size_t) right].start + list[(size_t) right].end >= 2.0f * middle + SampleModel::period);
 }
 
 TEST_CASE("CYCLES narrows the loop candidates to single-cycle or multi-cycle loops (2026-12-13)")

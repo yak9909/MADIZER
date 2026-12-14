@@ -509,6 +509,146 @@ TEST_CASE("PSOLA and Resynth follow the key through the plugin (2026-12-15)", "[
     }
 }
 
+namespace
+{
+// ノートを押して seconds 秒鳴らし、離して消えるまで回す（左のチャンネル）
+juce::AudioBuffer<float> renderHeld(MadizerAudioProcessor& p, int note, double seconds)
+{
+    const int length = (int) (seconds * 48000.0);
+    juce::AudioBuffer<float> out(1, length);
+    out.clear();
+    for (int at = 0; at < length; at += 512)
+    {
+        auto block = process(p, 512, at == 0 ? noteOn(note) : juce::MidiBuffer {});
+        out.copyFrom(0, at, block, 0, 0, juce::jmin(512, length - at));
+    }
+    juce::MidiBuffer off;
+    off.addEvent(juce::MidiMessage::noteOff(1, note), 0);
+    process(p, 512, off);
+    process(p, 48000);
+    return out;
+}
+
+// b と a の差（a に対する dB）。遅れは ±maxLag サンプルで一番合う所に合わせ、その遅れも返す
+double differenceDb(const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int maxLag, int& bestLag)
+{
+    double best = 1e9;
+    for (int lag = -maxLag; lag <= maxLag; ++lag)
+    {
+        double e = 0.0, s = 0.0;
+        for (int i = 0; i < a.getNumSamples(); ++i)
+        {
+            const int j = i + lag;
+            const float y = j >= 0 && j < b.getNumSamples() ? b.getSample(0, j) : 0.0f;
+            const float x = a.getSample(0, i);
+            e += (double) (y - x) * (y - x);
+            s += (double) x * x;
+        }
+        const double db = 10.0 * std::log10(e / juce::jmax(1e-12, s));
+        if (db < best)
+        {
+            best = db;
+            bestLag = lag;
+        }
+    }
+    return best;
+}
+} // namespace
+
+TEST_CASE("PSOLA at the same key sounds like Resample through the plugin (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    // 2026-12-15 の指摘「PSOLA が同じキーで鳴らしても Resample と違う音」「PSOLA は SPEED を落とすとガビガビ」。
+    // 本番の道（素材のレート ≠ ホストのレート、processBlock）で、PSOLA と Resample の差を測る
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const juce::ScopedValueSetter<bool> noDemo(madizer::gui::demo::enabled(), false);
+    const auto stateFile = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_diag_state.xml");
+    const auto voice = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    const int source = GENERATE(0, 1);   // 0：ユーザーの状態（44.1 kHz の短い声）、1：vaiueo2d.wav（16 kHz の長い声）
+    MadizerAudioProcessor p;
+    if (source == 0)
+    {
+        if (! stateFile.existsAsFile())
+            SKIP("madizer_diag_state.xml がない");
+        auto xml = juce::XmlDocument::parse(stateFile);
+        juce::MemoryBlock state;
+        juce::AudioProcessor::copyXmlToBinary(*xml, state);
+        p.setStateInformation(state.getData(), (int) state.getSize());
+    }
+    else
+        REQUIRE(p.loadMaterialFile(voice));
+    MadizerAudioProcessorEditor editor(p);
+    p.prepareToPlay(48000.0, 512);
+    for (int i = 0; i < 40; ++i)
+    {
+        waitForPre(p);
+        madizer::test::pumpMessages(4);
+    }
+    REQUIRE(p.getAnalysis() != nullptr);
+    setParam(p, params::grain, 0.0f);
+    setParam(p, params::attack, 0.0f);
+    setParam(p, params::release, 0.0f);
+    setParam(p, params::sustain, 1.0f);
+    setParam(p, params::unison, 1.0f);
+    const double seconds = source == 0 ? 0.3 : 1.2;
+    const int fileRate = juce::roundToInt(p.getMaterial()->sampleRate);
+    for (const float sem : { 0.0f, -3.0f })
+    {
+        setParam(p, params::sem, sem);
+        setParam(p, params::playback, 0.0f);
+        madizer::test::pumpMessages(4);
+        const auto resample = renderHeld(p, 60, seconds);
+        for (const float keep : { 100.0f, 0.0f })
+        {
+            setParam(p, params::playback, 1.0f);
+            setParam(p, params::formantKeep, keep);
+            setParam(p, params::speed, 100.0f);
+            madizer::test::pumpMessages(4);
+            const auto psola = renderHeld(p, 60, seconds);
+            int lag = 0;
+            const double db = differenceDb(resample, psola, 96, lag);
+            std::cout << "source " << source << " (" << fileRate << " Hz) SEM " << sem << " KEEP " << keep << ": PSOLA vs Resample " << db
+                      << " dB (lag " << lag << ")\n";
+            juce::WavAudioFormat wav;
+            const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_diag");
+            dir.createDirectory();
+            for (const auto& [name, buf] : { std::pair { "resample", &resample }, std::pair { "psola", &psola } })
+            {
+                auto f = dir.getChildFile(juce::String("src") + juce::String(source) + "_sem" + juce::String((int) sem) + "_keep"
+                                          + juce::String((int) keep) + "_" + name + ".wav");
+                f.deleteFile();
+                if (auto stream = f.createOutputStream())
+                    if (auto* w = wav.createWriterFor(stream.get(), 48000.0, 1, 24, {}, 0))
+                    {
+                        stream.release();
+                        std::unique_ptr<juce::AudioFormatWriter> writer(w);
+                        writer->writeFromAudioSampleBuffer(*buf, 0, buf->getNumSamples());
+                    }
+            }
+        }
+    }
+    setParam(p, params::sem, 0.0f);
+    setParam(p, params::formantKeep, 100.0f);
+    setParam(p, params::playback, 1.0f);
+    for (const float speed : { 100.0f, 50.0f, 25.0f })
+    {
+        setParam(p, params::speed, speed);
+        madizer::test::pumpMessages(4);
+        const auto out = renderHeld(p, 60, seconds * 100.0 / speed);
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_diag");
+        auto f = dir.getChildFile("src" + juce::String(source) + "_psola_speed" + juce::String((int) speed) + ".wav");
+        f.deleteFile();
+        juce::WavAudioFormat wav;
+        if (auto stream = f.createOutputStream())
+            if (auto* w = wav.createWriterFor(stream.get(), 48000.0, 1, 24, {}, 0))
+            {
+                stream.release();
+                std::unique_ptr<juce::AudioFormatWriter> writer(w);
+                writer->writeFromAudioSampleBuffer(out, 0, out.getNumSamples());
+            }
+    }
+    setParam(p, params::speed, 100.0f);
+}
+
 TEST_CASE("user state test.fst: GRAIN PERIOD loops on every press (diagnostic, 2026-12-15)", "[.][diag]")
 {
     // 2026-12-15 の指摘「グレインを設定したが、鳴らすたびにループしたりしなかったりと不安定」。FL Studio の test.fst から取り出した状態
