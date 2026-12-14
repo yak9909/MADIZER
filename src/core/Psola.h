@@ -33,11 +33,22 @@ public:
     };
 
     // sourcePosition：今の読む位置。advance：出力 1 サンプルで読む位置が進む量（向きを含む）。
-    // pitchScale：高さの倍率。formantFactor：粒を縮める倍率（1 で保つ。2 でフォルマントが 1 オクターブ上）
+    // pitchScale：高さの倍率。formantFactor：粒を縮める倍率（1 で保つ。2 でフォルマントが 1 オクターブ上）。
+    // 粒だけで作る（元の音は混ぜない。Pitch Flatten 用：量がほぼ 0 の所で元の音と行き来させないため。D-111）
     void next(const Source& source, double sourcePosition, double advance, double pitchScale, double formantFactor,
               float& left, float& right);
 
+    // dryLeft・dryRight：呼び出し元が今の位置で読んだ元の音（Resample と同じ読み方。ループの継ぎ目を含む）。
+    // 自然な速さ（SPEED 100%・伸び縮みなし）のとき、高さとフォルマントがそのままなら元の音そのもの、無声の所も元の音にする。
+    // 粒の音との間は dryFadeSeconds の 1 次の平滑で混ぜる（D-115）
+    void next(const Source& source, double sourcePosition, double advance, double pitchScale, double formantFactor,
+              float dryLeft, float dryRight, float& left, float& right);
+
+    static constexpr double dryFadeSeconds = 0.005;
+
 private:
+    // 今の読む位置が有声か（F0 があり、一番近い元のマークが 1 周期以内）
+    static bool voicedAt(const Source& source, double sourcePosition);
     // centreOut を中心に、左 leftOut・右 rightOut（出力のサンプル数）の窓で、素材の centreSource のまわりを factor 倍の速さで読んで足す
     void addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor, float gain);
 
@@ -48,6 +59,7 @@ private:
     double nextSynth = 0.0;
     double lastSpacing = 0.0;   // 前の粒との間隔（出力のサンプル数。0 なら鳴らし始め）
     bool lastVoiced = false;    // 前の粒が有声か（有声の始まりで、粒を元の印に合わせる）
+    double wet = -1.0;          // 粒の音を混ぜる割合（0 で元の音。負なら鳴らし始めで、目標の値から始める）
     juce::Random random { 0x5053 };   // 無声の粒の間隔（種を決めて結果をそろえる）
 };
 } // namespace madizer

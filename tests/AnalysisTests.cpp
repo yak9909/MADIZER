@@ -1206,6 +1206,78 @@ TEST_CASE("PSOLA at the original pitch and speed gives back a real voice", "[pso
     REQUIRE(worst < -20.0);
 }
 
+TEST_CASE("PSOLA switches between the source and grains without clicks when the pitch crosses the original (D-115)", "[psola]")
+{
+    // 高さがちょうど元のとき（FIN 0）は元の音、少しでもずれると粒の音。FIN を 0 と ±10 セントで行き来させ、
+    // 切り替わる所に元の音にない高い成分（2 階差の山）が出ないかを見る
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    REQUIRE(reader != nullptr);
+    const double fs = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, fs, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    REQUIRE(a != nullptr);
+    const int n = audio.getNumSamples();
+    const float* x = audio.getReadPointer(0);
+    const int segment = (int) (0.15 * fs);
+    const double cents[] = { 0.0, 10.0, 0.0, -10.0 };
+    Psola psola;
+    psola.prepare();
+    psola.reset();
+    const Psola::Source source { &audio, a.get(), 1.0 };
+    std::vector<float> out((size_t) n);
+    std::vector<int> switches;
+    for (int i = 0; i < n; ++i)
+    {
+        const int k = i / segment;
+        if (i > 0 && i % segment == 0)
+            switches.push_back(i);
+        const double scale = std::pow(2.0, cents[k % 4] / 1200.0);
+        float l = 0.0f, r = 0.0f;
+        psola.next(source, (double) i, 1.0, scale, 1.0, x[i], x[i], l, r);
+        out[(size_t) i] = l;
+    }
+    // 切り替えの後 10 ms で、出力の 2 階差の最大 ÷ 元の音の 2 階差の最大
+    const int window = (int) (0.01 * fs);
+    double worst = 0.0;
+    for (const int at : switches)
+    {
+        if (at + window + 1 >= n)
+            break;
+        double dOut = 0.0, dIn = 0.0;
+        for (int i = at; i < at + window; ++i)
+        {
+            dOut = std::max(dOut, (double) std::abs(out[(size_t) i + 1] - 2.0f * out[(size_t) i] + out[(size_t) i - 1]));
+            dIn = std::max(dIn, (double) std::abs(x[i + 1] - 2.0f * x[i] + x[i - 1]));
+        }
+        if (dIn > 1.0e-4)
+            worst = std::max(worst, dOut / dIn);
+    }
+    // ±10 セントの区間では粒の音を使っている（元の音と違う）
+    int differs = 0, shifted = 0;
+    for (int i = 0; i < n; ++i)
+        if (cents[(i / segment) % 4] != 0.0)
+        {
+            ++shifted;
+            differs += out[(size_t) i] != x[i] ? 1 : 0;
+        }
+    std::cout << "PSOLA FIN crossing: worst high-frequency ratio after a switch " << worst << ", grains in shifted parts "
+              << (double) differs / shifted << "\n";
+    REQUIRE((double) differs / shifted > 0.5);
+    REQUIRE(worst > 0.0);
+    REQUIRE(worst < 2.0);
+    // FIN 0 の区間は（混ぜ終わったあと。時定数の約 14 倍）元の音そのもの
+    for (int i = segment * 2 + (int) (0.08 * fs); i < segment * 3; ++i)
+        REQUIRE(out[(size_t) i] == x[i]);
+}
+
 TEST_CASE("resynth tables of neighbouring frames do not cancel when crossfaded", "[resynth]")
 {
     // 2026-12-12 夜の指摘「Resynth がガラガラ」：隣の刻みの θ が違うと、表を混ぜた途中で倍音が打ち消し合い 5 ms ごとに揺れた

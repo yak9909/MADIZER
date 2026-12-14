@@ -432,7 +432,9 @@ void SamplerVoice::methodSample(double advance, double pitchScale, double forman
     if (playback.method == PlaybackMethod::psola)
     {
         const Psola::Source source { &material->audio, analysis.get(), 1.0 / sourcePerHost };
-        psola.next(source, position, advance, pitchScale, formant, left, right);
+        float dryLeft = 0.0f, dryRight = 0.0f;
+        readSource(position, dryLeft, dryRight);   // D-115
+        psola.next(source, position, advance, pitchScale, formant, dryLeft, dryRight, left, right);
         return;
     }
     const HarmonicModel* model = analysis->harmonic.get();
@@ -833,7 +835,12 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
             wavePhase -= std::floor(wavePhase);
         }
         else if (usePsola)
-            psola.next(source, position, advance * direction, pitchScale, formant, left, right);
+        {
+            // 元の音（Resample と同じ読み方）を渡す。高さそのまま・無声の所はこれを鳴らす（D-115）
+            float dryLeft = 0.0f, dryRight = 0.0f;
+            readSource(position, dryLeft, dryRight);
+            psola.next(source, position, advance * direction, pitchScale, formant, dryLeft, dryRight, left, right);
+        }
         else if (harmonicModel != nullptr)
             resynth.next(*harmonicModel, position, advance * direction, resynthSettings, left, right);
         else

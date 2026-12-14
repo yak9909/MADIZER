@@ -22,6 +22,54 @@ void Psola::reset()
     nextSynth = (double) outTime;
     lastSpacing = 0.0;
     lastVoiced = false;
+    wet = -1.0;
+}
+
+bool Psola::voicedAt(const Source& source, double sourcePosition)
+{
+    const auto& a = *source.analysis;
+    if (a.pitchMarks.empty())
+        return false;
+    const float hz = a.f0At((int) sourcePosition);
+    if (hz <= 0.0f)
+        return false;
+    const bool fine = a.pitchMarkTimes.size() == a.pitchMarks.size();
+    const auto markAt = [&](size_t i) { return fine ? a.pitchMarkTimes[i] : (double) a.pitchMarks[i]; };
+    const auto it = std::lower_bound(a.pitchMarks.begin(), a.pitchMarks.end(), (int) std::floor(sourcePosition));
+    const size_t index = (size_t) (it - a.pitchMarks.begin());
+    double nearest = 1.0e300;
+    if (index < a.pitchMarks.size())
+        nearest = std::abs(markAt(index) - sourcePosition);
+    if (index > 0)
+        nearest = std::min(nearest, std::abs(markAt(index - 1) - sourcePosition));
+    return nearest <= a.sampleRate / hz;
+}
+
+void Psola::next(const Source& source, double sourcePosition, double advance, double pitchScale, double formantFactor,
+                 float dryLeft, float dryRight, float& left, float& right)
+{
+    // 粒の予定は元の音を出している間も進める（高さが 1 をまたいだとき、粒のすき間からフェードインしないように）
+    float grainLeft = 0.0f, grainRight = 0.0f;
+    next(source, sourcePosition, advance, pitchScale, formantFactor, grainLeft, grainRight);
+
+    constexpr double tolerance = 1.0e-9;
+    const double natural = 1.0 / source.hostPerSource;   // 自然な速さ（出力 1 サンプルで進む素材のサンプル数）
+    const bool naturalSpeed = std::abs(std::abs(advance) - natural) <= tolerance * natural;
+    const bool identity = naturalSpeed && std::abs(pitchScale - 1.0) <= tolerance && std::abs(formantFactor - 1.0) <= tolerance;
+    // 無声の所を元の音にするのは自然な速さのときだけ（遅く読むと子音が低くなる。そのときは今までの乱数の粒）
+    const double target = identity || (naturalSpeed && ! voicedAt(source, sourcePosition)) ? 0.0 : 1.0;
+    if (wet < 0.0)
+        wet = target;   // 鳴らし始めは目標の値から（START からちょうど鳴らす。D-105）
+    else
+    {
+        const double hostRate = source.analysis->sampleRate * source.hostPerSource;
+        wet += (target - wet) * std::min(1.0, 1.0 / (dryFadeSeconds * hostRate));
+        if (std::abs(target - wet) < 1.0e-6)
+            wet = target;   // 落ち着いたらちょうど元の音（か粒の音）にする
+    }
+    const auto w = (float) wet;
+    left = dryLeft + w * (grainLeft - dryLeft);
+    right = dryRight + w * (grainRight - dryRight);
 }
 
 namespace

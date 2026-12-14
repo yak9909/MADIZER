@@ -596,6 +596,7 @@ TEST_CASE("PSOLA at the same key sounds like Resample through the plugin (diagno
         setParam(p, params::sem, sem);
         setParam(p, params::playback, 0.0f);
         madizer::test::pumpMessages(4);
+        renderHeld(p, 60, 0.05);   // 高さを変えた直後の平滑が比べる側に入らないよう、一度鳴らしてから
         const auto resample = renderHeld(p, 60, seconds);
         for (const float keep : { 100.0f, 0.0f })
         {
@@ -647,6 +648,42 @@ TEST_CASE("PSOLA at the same key sounds like Resample through the plugin (diagno
             }
     }
     setParam(p, params::speed, 100.0f);
+}
+
+TEST_CASE("PSOLA at the same key and SPEED 100% is the source itself through the plugin (D-115)", "[processor][psola]")
+{
+    // 2026-12-15 の指摘「PSOLA が同じキーで鳴らしても Resample と違う音」。高さ・フォルマントがそのままで自然な速さなら、
+    // 粒を使わず元の音を出す（素材 16 kHz → ホスト 48 kHz の本番の道。遅れも 0 のはず）
+    const auto voice = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! voice.existsAsFile())
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const juce::ScopedValueSetter<bool> noDemo(madizer::gui::demo::enabled(), false);
+    MadizerAudioProcessor p;
+    REQUIRE(p.loadMaterialFile(voice));
+    waitForPre(p);
+    madizer::test::pumpMessages(20);
+    REQUIRE(p.getAnalysis() != nullptr);
+    p.prepareToPlay(48000.0, 512);
+    setParam(p, params::attack, 0.0f);
+    setParam(p, params::release, 0.0f);
+    setParam(p, params::sustain, 1.0f);
+    setParam(p, params::speed, 100.0f);
+    setParam(p, params::playback, 0.0f);
+    madizer::test::pumpMessages(4);
+    const auto resample = renderHeld(p, 60, 1.2);
+    for (const float keep : { 100.0f, 0.0f })
+    {
+        setParam(p, params::playback, 1.0f);
+        setParam(p, params::formantKeep, keep);
+        madizer::test::pumpMessages(4);
+        const auto psola = renderHeld(p, 60, 1.2);
+        int lag = 0;
+        const double db = differenceDb(resample, psola, 8, lag);
+        std::cout << "KEEP " << keep << ": PSOLA vs Resample " << db << " dB (lag " << lag << ")\n";
+        CHECK(lag == 0);
+        CHECK(db < -80.0);
+    }
 }
 
 TEST_CASE("user state test.fst: GRAIN PERIOD loops on every press (diagnostic, 2026-12-15)", "[.][diag]")
