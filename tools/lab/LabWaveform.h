@@ -19,6 +19,25 @@ public:
     std::function<void(double position)> onSeek;
     // 今の再生位置（素材の長さに対する割合。鳴っていなければ負）
     std::function<double()> getPlayPosition;
+    // ループが動いた（下の帯でドラッグ）。値は素材の長さに対する割合
+    std::function<void(double from, double to, bool final)> onLoopChanged;
+
+    static constexpr int laneHeight = 22;   // 下のループの帯
+
+    void setLoop(bool on, double f, double t)
+    {
+        loopOn = on;
+        loopFrom = f;
+        loopTo = t;
+        repaint();
+    }
+    // 検出したループの候補（割合）。current は今選んでいるもの（−1 でなし）
+    void setCandidates(std::vector<std::pair<double, double>> c, int current)
+    {
+        candidates = std::move(c);
+        currentCandidate = current;
+        repaint();
+    }
 
     void setAudio(std::shared_ptr<const juce::AudioBuffer<float>> a, double rate)
     {
@@ -71,7 +90,8 @@ public:
             return;
         }
         const int w = getWidth();
-        const float mid = area.getCentreY(), half = (area.getHeight() * 0.5f - 16.0f) / peak;   // 素材の最大値で高さをそろえる
+        const auto waveArea = area.withTrimmedBottom((float) laneHeight);
+        const float mid = waveArea.getCentreY(), half = (waveArea.getHeight() * 0.5f - 14.0f) / peak;   // 素材の最大値で高さをそろえる
         const double n = audio->getNumSamples();
         const double spp = (viewEnd - viewStart) * n / juce::jmax(1, w);   // 1 px あたりのサンプル数
 
@@ -131,8 +151,35 @@ public:
 
         // 範囲の端
         g.setColour(juce::Colour(0xffe0b050));
-        g.fillRect(xf - 1.0f, 0.0f, 2.0f, area.getHeight());
-        g.fillRect(xt - 1.0f, 0.0f, 2.0f, area.getHeight());
+        g.fillRect(xf - 1.0f, 0.0f, 2.0f, waveArea.getHeight());
+        g.fillRect(xt - 1.0f, 0.0f, 2.0f, waveArea.getHeight());
+
+        // ループの帯：候補の真ん中を点、ループを緑の帯（オフなら薄く）、ループの端を波形の上に縦の線
+        const auto lane = area.withTop(waveArea.getBottom());
+        g.setColour(juce::Colour(0xff15181d));
+        g.fillRect(lane);
+        for (int i = 0; i < (int) candidates.size(); ++i)
+        {
+            const float cx = (float) toX(0.5 * (candidates[(size_t) i].first + candidates[(size_t) i].second));
+            g.setColour(i == currentCandidate ? juce::Colours::white : juce::Colour(0xff5b8fd9));
+            g.fillEllipse(cx - 3.0f, lane.getBottom() - 8.0f, 6.0f, 6.0f);
+        }
+        const float lf = (float) toX(loopFrom), lt = (float) toX(loopTo);
+        if (lt > lf)
+        {
+            const auto green = juce::Colour(0xff50c878).withAlpha(loopOn ? 1.0f : 0.35f);
+            g.setColour(green.withMultipliedAlpha(0.35f));
+            g.fillRect(juce::Rectangle<float>(lf, lane.getY() + 2.0f, lt - lf, lane.getHeight() - 12.0f));
+            g.setColour(green);
+            g.fillRect(lf - 1.0f, lane.getY() + 2.0f, 2.0f, lane.getHeight() - 4.0f);
+            g.fillRect(lt - 1.0f, lane.getY() + 2.0f, 2.0f, lane.getHeight() - 4.0f);
+            if (loopOn)
+            {
+                g.setColour(green.withAlpha(0.7f));
+                g.fillRect(lf - 0.5f, 0.0f, 1.0f, waveArea.getHeight());
+                g.fillRect(lt - 0.5f, 0.0f, 1.0f, waveArea.getHeight());
+            }
+        }
 
         // 再生位置
         if (getPlayPosition)
@@ -154,12 +201,18 @@ public:
         g.setColour(juce::Colour(0xffe0b050));
         g.drawText(juce::String::fromUTF8("範囲 ") + seconds(from * len) + juce::String::fromUTF8(" 〜 ") + seconds(to * len)
                        + juce::String::fromUTF8("（") + seconds((to - from) * len) + juce::String::fromUTF8("）"),
-                   0, getHeight() - 15, w, 14, juce::Justification::centred);
+                   0, 2, w, 14, juce::Justification::centred);
+        g.setColour(juce::Colour(0xff50c878));
+        const auto loopText = lt > lf ? juce::String::fromUTF8("ループ ") + seconds(loopFrom * len) + juce::String::fromUTF8(" 〜 ")
+                                            + seconds(loopTo * len) + juce::String::fromUTF8("（") + juce::String((loopTo - loopFrom) * len * 1000.0, 2)
+                                            + " ms" + juce::String::fromUTF8("）") + (loopOn ? "" : juce::String::fromUTF8(" オフ"))
+                                      : juce::String::fromUTF8("ループ：この帯をドラッグして決める");
+        g.drawText(loopText, 6, (int) lane.getY() + 2, w - 12, 14, juce::Justification::centredLeft);
     }
 
     void mouseMove(const juce::MouseEvent& e) override
     {
-        setMouseCursor(edgeAt(e.x) != Drag::none ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor((e.y >= getHeight() - laneHeight ? loopEdgeAt(e.x) : edgeAt(e.x)) != Drag::none ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -167,6 +220,13 @@ public:
         if (audio == nullptr)
             return;
         downX = e.x;
+        if (e.y >= getHeight() - laneHeight)
+        {
+            drag = loopEdgeAt(e.x);
+            if (drag == Drag::none)
+                drag = Drag::loopPending;
+            return;
+        }
         drag = edgeAt(e.x);
         if (drag == Drag::none)
             drag = Drag::pending;
@@ -177,6 +237,33 @@ public:
         if (audio == nullptr || drag == Drag::none)
             return;
         const double p = toPosition(e.x);
+        if (drag == Drag::loopPending || drag == Drag::loopCreate || drag == Drag::loopFrom || drag == Drag::loopTo)
+        {
+            if (drag == Drag::loopPending)
+            {
+                if (std::abs(e.x - downX) < 4)
+                    return;
+                drag = Drag::loopCreate;
+                anchor = toPosition(downX);
+            }
+            const double minLoop = 2.0 / audio->getNumSamples();
+            const double q = juce::jlimit(from, to, p);
+            if (drag == Drag::loopFrom)
+                loopFrom = juce::jlimit(from, loopTo - minLoop, q);
+            else if (drag == Drag::loopTo)
+                loopTo = juce::jlimit(loopFrom + minLoop, to, q);
+            else
+            {
+                const double a = juce::jlimit(from, to, anchor);
+                loopFrom = juce::jmin(a, q);
+                loopTo = juce::jmax(a, q + minLoop);
+            }
+            loopOn = true;
+            if (onLoopChanged)
+                onLoopChanged(loopFrom, loopTo, false);
+            repaint();
+            return;
+        }
         if (drag == Drag::pending)
         {
             if (std::abs(e.x - downX) < 4)
@@ -209,6 +296,14 @@ public:
         {
             if (onSeek)
                 onSeek(toPosition(e.x));
+        }
+        else if (drag == Drag::loopCreate || drag == Drag::loopFrom || drag == Drag::loopTo)
+        {
+            if (onLoopChanged)
+                onLoopChanged(loopFrom, loopTo, true);
+        }
+        else if (drag == Drag::loopPending)
+        {
         }
         else if (drag != Drag::none && onRangeChanged)
             onRangeChanged(from, to, true);
@@ -253,7 +348,11 @@ private:
         pending,   // 押しただけ（動かさずに離せば再生位置）
         create,
         from,
-        to
+        to,
+        loopPending,   // 下の帯で押しただけ
+        loopCreate,
+        loopFrom,
+        loopTo
     };
 
     float sampleAt(int i) const
@@ -277,6 +376,16 @@ private:
         return df <= dt ? Drag::from : Drag::to;
     }
 
+    Drag loopEdgeAt(int x) const
+    {
+        if (audio == nullptr || loopTo <= loopFrom)
+            return Drag::none;
+        const double df = std::abs(x - toX(loopFrom)), dt = std::abs(x - toX(loopTo));
+        if (juce::jmin(df, dt) > 6.0)
+            return Drag::none;
+        return df <= dt ? Drag::loopFrom : Drag::loopTo;
+    }
+
     juce::String seconds(double s) const { return juce::String(s, 3) + "s"; }
 
     static constexpr int blockSize = 256;
@@ -286,6 +395,10 @@ private:
     float peak = 1e-6f;
     double from = 0.0, to = 1.0, viewStart = 0.0, viewEnd = 1.0, anchor = 0.0;
     int downX = 0;
+    bool loopOn = false;
+    double loopFrom = 0.0, loopTo = 0.0;
+    std::vector<std::pair<double, double>> candidates;
+    int currentCandidate = -1;
     Drag drag = Drag::none;
 };
 } // namespace lab

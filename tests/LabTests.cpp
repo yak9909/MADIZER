@@ -1,4 +1,5 @@
 // 聞き比べの Lab の書き出し（tools/lab/LabRender）を本物の声で確かめる（2026-12-15）
+#include "lab/LabLoop.h"
 #include "lab/LabRender.h"
 #include "lab/LabWaveform.h"
 
@@ -328,5 +329,148 @@ TEST_CASE("Lab: how long does each analysis stage take? (diagnostic)", "[.][diag
         std::cout << file.getFileName() << " " << audio.getNumSamples() / reader->sampleRate << " s @" << reader->sampleRate
                   << " ch" << audio.getNumChannels() << ": YIN " << (t1 - t0) / 1000 << " s, Harvest+model " << (t2 - t1) / 1000
                   << " s, bands " << (t3 - t2) / 1000 << " s\n";
+    }
+}
+
+namespace
+{
+// 隣どうしのサンプルの差の、継ぎ目の前後（±2）での最大と、全体の 99.5 パーセンタイル
+std::pair<float, float> seamJump(const juce::AudioBuffer<float>& b, const std::vector<int>& seams)
+{
+    std::vector<float> d;
+    for (int i = 1; i < b.getNumSamples(); ++i)
+        d.push_back(std::abs(b.getSample(0, i) - b.getSample(0, i - 1)));
+    float atSeam = 0.0f;
+    for (const int s : seams)
+        for (int i = juce::jmax(1, s - 2); i <= juce::jmin(b.getNumSamples() - 1, s + 2); ++i)
+            atSeam = juce::jmax(atSeam, d[(size_t) (i - 1)]);
+    std::sort(d.begin(), d.end());
+    return { atSeam, d[(size_t) (d.size() * 995 / 1000)] };
+}
+
+// 出力の中で読む位置が折り返した所
+std::vector<int> wrapsOf(const lab::ReadPath& p, int len)
+{
+    std::vector<int> out;
+    for (int i = 1; i < len; ++i)
+        if (p.at(i) < p.at(i - 1))
+            out.push_back(i);
+    return out;
+}
+} // namespace
+
+TEST_CASE("Lab loops: Wave and Spec find loops, and looped renders join without jumps (2026-12-15)", "[lab]")
+{
+    const auto m = loadVoice();
+    REQUIRE(m.analysis != nullptr);
+    const double n = m.audio.getNumSamples();
+    lab::Globals g;
+    g.from = 0.25;
+    g.to = 0.75;
+
+    const auto wave = lab::findLoops(lab::LoopFinder::wave, m, g.from * n, g.to * n, 1);
+    REQUIRE(! wave.empty());
+    const auto& best = wave.front();
+    CHECK(best.start >= g.from * n);
+    CHECK(best.end <= g.to * n);
+    // 1 周期：長さがその所の F0 の周期に近い
+    const double f0 = m.analysis->f0At((int) best.start);
+    REQUIRE(f0 > 0.0);
+    CHECK(std::abs(std::log((best.end - best.start) / (m.sampleRate / f0))) < 0.1);
+    const auto wave4 = lab::findLoops(lab::LoopFinder::wave, m, g.from * n, g.to * n, 4);
+    REQUIRE(! wave4.empty());
+    CHECK(std::abs(std::log((wave4.front().end - wave4.front().start) / (4.0 * m.sampleRate / f0))) < 0.1);
+
+    const auto spec = lab::findLoops(lab::LoopFinder::spec, m, g.from * n, g.to * n);
+    REQUIRE(! spec.empty());
+    CHECK(spec.front().end - spec.front().start > 0.05 * m.sampleRate);
+    std::cout << "lab loop: wave " << best.start / n << "-" << best.end / n << " (" << (best.end - best.start) << " samples, f0 " << f0
+              << "), spec " << spec.front().start / m.sampleRate << "-" << spec.front().end / m.sampleRate << " s\n";
+
+    const auto madizerLoops = lab::findLoops(lab::LoopFinder::madizer, m, g.from * n, g.to * n);
+    CHECK(! madizerLoops.empty());
+
+    // Wave のループで Resample と Additive・PSOLA を 1 秒書き出す：長さどおり、継ぎ目で値が飛ばない
+    g.loop = true;
+    g.loopFrom = best.start / n;
+    g.loopTo = best.end / n;
+    g.holdSeconds = 1.0;
+    std::atomic<bool> cancel { false };
+    for (const auto method : { lab::Method::resample, lab::Method::psola, lab::Method::additive })
+    {
+        const auto out = lab::render(method, m, g, {}, 48000.0, cancel);
+        CHECK(out.getNumSamples() == 48000);
+        const auto path = lab::readPathFor(method, m, g, 48000.0);
+        const auto seams = wrapsOf(path, out.getNumSamples());
+        CHECK(seams.size() > 5);
+        const auto [atSeam, typical] = seamJump(out, seams);
+        std::cout << "lab loop method " << (int) method << ": seams " << seams.size() << ", jump " << atSeam << " vs p99.5 " << typical << "\n";
+        CHECK(atSeam <= 1.5f * typical);
+    }
+
+    // Spec のループで Additive：継ぎ目でも発振器を始め直さない（値が飛ばない）
+    g.loopFrom = spec.front().start / n;
+    g.loopTo = spec.front().end / n;
+    g.holdSeconds = 2.0;
+    const auto add = lab::render(lab::Method::additive, m, g, {}, 48000.0, cancel);
+    const auto seams = wrapsOf(lab::readPathFor(lab::Method::additive, m, g, 48000.0), add.getNumSamples());
+    CHECK(! seams.empty());
+    const auto [atSeam, typical] = seamJump(add, seams);
+    std::cout << "lab spec loop additive: seams " << seams.size() << ", jump " << atSeam << " vs p99.5 " << typical << "\n";
+    CHECK(atSeam <= 1.5f * typical);
+
+    // ループを切ると前と同じ長さ（範囲の終わりまで）
+    g.loop = false;
+    const auto plain = lab::render(lab::Method::resample, m, g, {}, 48000.0, cancel);
+    CHECK(std::abs(plain.getNumSamples() - (int) (0.5 * n * 48000.0 / m.sampleRate)) <= 2);
+}
+
+TEST_CASE("Lab: how much attack does each method keep after onsets? (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
+    {
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        lab::Globals g;
+        std::atomic<bool> cancel { false };
+        const double outRate = m.sampleRate;   // 出力を素材と同じレートにして、時刻をそのまま比べる
+        const auto source = lab::render(lab::Method::resample, m, g, {}, outRate, cancel);
+        // 頭のあと 20 ms の高い成分（1 次の差）のエネルギー ÷ 頭の前後 200 ms の全体のエネルギー（音量の差を除く）
+        const auto attack = [&](const juce::AudioBuffer<float>& b) {
+            double sum = 0.0;
+            int count = 0;
+            for (const auto& o : m.analysis->onsets)
+            {
+                if (o.strength < 0.3f)
+                    continue;
+                const int s = o.sample, e = s + (int) (0.02 * outRate), w0 = s - (int) (0.1 * outRate), w1 = s + (int) (0.1 * outRate);
+                if (w0 < 1 || w1 >= b.getNumSamples())
+                    continue;
+                double hf = 0.0, all = 0.0;
+                for (int i = s; i < e; ++i)
+                    hf += std::pow(b.getSample(0, i) - b.getSample(0, i - 1), 2.0);
+                for (int i = w0; i < w1; ++i)
+                    all += std::pow(b.getSample(0, i), 2.0);
+                if (all > 1e-9)
+                {
+                    sum += 10.0 * std::log10(hf / all + 1e-12);
+                    ++count;
+                }
+            }
+            return count > 0 ? sum / count : 0.0;
+        };
+        const double ref = attack(source);
+        lab::MethodParams p;
+        std::cout << (file == juce::File() ? juce::String("vaiueo2d") : file.getFileName()) << " onsets " << m.analysis->onsets.size()
+                  << ": source " << ref << " dB\n";
+        const auto resynth = lab::render(lab::Method::resynth, m, g, p, outRate, cancel);
+        std::cout << "  resynth " << attack(resynth) - ref << " dB vs source\n";
+        for (const double ms : { 0.0, 15.0, 30.0, 60.0 })
+        {
+            p.attackMs = ms;
+            const auto add = lab::render(lab::Method::additive, m, g, p, outRate, cancel);
+            std::cout << "  additive attack " << ms << " ms: " << attack(add) - ref << " dB vs source\n";
+        }
     }
 }

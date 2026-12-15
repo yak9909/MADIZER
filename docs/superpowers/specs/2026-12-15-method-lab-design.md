@@ -73,6 +73,19 @@ KEY [-24..+24 st]  SPEED [10..200 %]  KEEP [0..100 %]  SHIFT [-12..+12 st]  FROM
 - 解析は切り取った範囲（前後 0.1 秒の余白）だけ（2026-12-15 のユーザーの指摘「Harvest と倍音のモデルによる解析が長過ぎます」。素材 1 秒あたり約 1.4 秒）。`Analyser`（別のスレッド）が解析し、範囲を変えると途中でやめてやり直す。解析が済んだ範囲の中に収まる範囲は使い回す。解析が済むまでは Resample・STRETCH だけを書き出し、ほかの方式は「解析待ち」と出す。新しい素材は範囲を全体に戻す。調べ用テスト `Lab: how long does each analysis stage take?`。
 - 確かめたこと：`[additive]`（のこぎり波で、頭の 50 ms の倍音の部分との相関 0.977・音量差 0.0 dB、SPEED 25% でくり返しの一致 0.9994・音量の揺れ 0.03%、雑音の素材で +1.2 dB）、`[lab]`（vaiueo2d、KEY +7・SPEED 50% で、5 方式とも時刻を合わせた高さの比が +6.95〜+7.14 半音、長さは SPEED どおり、PSOLA の ±0 は Resample と同じ音）。
 
+## 5-2. ループの検出と設定・Additive のアタック（2026-12-15 夕）
+ユーザーの要望：「ループの検出と設定をできるように。Spinal のループの検出方法（Wave/Spec）も参考に」。聞き比べの評価：「総合は Additive。ただしアタック感は Resynth の方が好き」。
+
+- Spinal で確かめたこと（Spinal.vst3 の文字列。リポジトリの外のメモ `spinal-loop-notes.md` も）：LOOP の鳴らし方を WAVE と SPECT から選ぶ（状態の `loopSpect`）。ループ点も鳴らし方ごとに別に持つ（`loopStart/End` と `spectLoopStart/End`、SPECT には FADE IN/OUT ms）。WAVE は FIND LOOP（「Loop IN / OUT onto one pitch period」）と SEAM MATCH（「Match LOOP OUT height and slope to LOOP IN」）、SPECT は AUTO LOOP（「the first steady part of the voice after PLAY」）。
+- Lab の作り（`tools/lab/LabLoop.*`、値は自分で決めた。D-100）
+  - 検出のしかた：MADIZER（製品の `findLoopCandidates`、D-107）／Wave（周期に合わせる。周期の数 1・2・4・8）／Spec（安定した所）。範囲の中で探し、候補はよい順。波形の下の帯に候補の真ん中を点で出し、◀ ▶ は今のループの真ん中から左右で一番近い候補へ（D-114 と同じ考え）。
+  - Wave：隣り合う周期の印の間を周期とし（その所の F0 の周期の 1.5 倍より長いものは除く）、形を 64 点に読み直す。長さの中央値の 0.8〜1.25 倍の周期だけを使い、平均の形を作る。一次は 2.5·|ln(長さ÷中央値)| ＋ 0.6·形の距離 で上位 48 個。二次は長さを ±2.5% で探し直し（粗く、そのあと 0.1 サンプル刻み）、点数＝次の周期との正規化した相関 − 0.4·|ln(エネルギーの比)| − 0.6·形の距離 − 2.5·|ln(長さ÷(周期の数·中央値))|。最後に長さは変えずに頭を 1 周期の中で 0.5 サンプル刻みにずらし、頭と終わりの前後 ±3 サンプルの差の二乗和が一番小さい所に置く。
+  - Spec：有声で、有声の一番大きい刻みから 36 dB 以内の刻みを使う。範囲の頭から、平均の高さから 30 セント以内・平均の包絡（20 帯にまとめた dB）からの差の RMS が 5 dB 以内の刻みを伸ばす（最長 0.8 秒）。0.12 秒以上の最初の所を 1 番にし、ほかは時刻の順（0.05 秒以上）。両端を min(長さの 12%, 15 ms) だけ内側にする。
+  - 設定：下の帯をドラッグしてループを作り、緑の端をつかんで動かす。「ループ（押し続け）」で切り替え。鳴らす長さ（秒）だけ書き出す。読む位置はプラグインと同じく、ループの終わりで頭へ折り返す（`ReadPath`）。Resample・STRETCH は FADE %（プラグインの `SamplerVoice::prepareLoopFade`・`loopFadeGains` と同じ式、D-103）。STRETCH は読み直す所で折り返してから伸ばす（プラグインの STRETCH のループの扱いと同じかは確かめていない）。Additive は「継ぎ目 ms」で、終わりの手前で倍音と雑音の表をループの頭の手前の所へ移していき、発振器は回したままにする（Spinal の SPECT のループに学んだ形。`AdditiveSynth::Settings::blendPosition/blendWeight`）。PSOLA・Resynth は折り返すだけ。
+  - ループ点は範囲とは別に持つ。動かしても書き出し直すだけで、解析はやり直さない。
+- Additive のアタック（「アタック ms（頭だけ元の残り）」、初期値 30 ms）：帯域の雑音のとき、発音の頭（解析の onsets）の 3 ms 手前から、頭のあと attack ms までは倍音でない成分を元の残り（今の Resynth と同じ粒）にし、そのあと attack/2 で帯域の雑音へ戻す。測った値（調べ用テスト `Lab: how much attack ...`。頭のあと 20 ms の 1 次の差のエネルギー ÷ 前後 200 ms のエネルギー、元の音との差）：test_A でアタックなし +6.4 dB、15 ms +0.06 dB、30 ms +0.15 dB、60 ms +0.31 dB（Resynth は 0 dB）。vaiueo2d はアタックなし +2.2 dB、30 ms −1.0 dB。
+- テスト `Lab loops: Wave and Spec find loops, ...`：vaiueo2d の範囲 25〜75% で、Wave の 1 番は 163 サンプル（F0 136 Hz の周期どおり）、4 周期も周期の 4 倍。Spec は 0.267〜0.343 秒。Wave のループで 1 秒書き出すと、継ぎ目の隣どうしの差は全体の 99.5 パーセンタイルの 1.5 倍以下（Resample 0.003 対 0.052、Additive 0.029 対 0.096）。Spec のループの Additive も同じ（0.038 対 0.092）。
+
 ## 6. 試験の進め方
 1. Lab を作り、vaiueo2d とユーザーの素材で鳴ることを確かめる。Lab の今の方式の音が、テストの書き出しと同じになることも確かめる。
 2. ユーザーに渡し、聞き比べの観点を伝える。

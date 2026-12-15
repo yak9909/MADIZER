@@ -1,5 +1,6 @@
 // MADIZER Lab：再生方式の聞き比べプレーヤー（設計書 docs/superpowers/specs/2026-12-15-method-lab-design.md）。
 // 素材を読み、方式ごとに範囲全体を裏で書き出して、数字キーで切り替えながらループで鳴らす。試験用なので画面の文字は日本語
+#include "LabLoop.h"
 #include "LabRender.h"
 #include "LabWaveform.h"
 
@@ -273,7 +274,7 @@ public:
         levelMatch.onClick = [this] { refreshPlayerGain(); };
         levelMatch.setWantsKeyboardFocus(false);
         addAndMakeVisible(levelMatch);
-        loopToggle.setButtonText(U8("ループ"));
+        loopToggle.setButtonText(U8("くり返し再生"));
         loopToggle.setToggleState(true, juce::dontSendNotification);
         loopToggle.onClick = [this] { player.setLoop(loopToggle.getToggleState()); };
         loopToggle.setWantsKeyboardFocus(false);
@@ -298,12 +299,21 @@ public:
             }
         };
         waveform.onSeek = [this](double p) { seekToSource(p); };
-        waveform.getPlayPosition = [this] {
-            if (selected < 0)
-                return -1.0;
-            const auto g = readGlobals();
-            return g.from + player.getFraction() * (g.to - g.from);
+        waveform.getPlayPosition = [this] { return playPositionInSource(); };
+        waveform.onLoopChanged = [this](double f, double t, bool final) {
+            loopFrom = f;
+            loopTo = t;
+            if (! loopOn.getToggleState())
+                loopOn.setToggleState(true, juce::dontSendNotification);
+            if (final)
+            {
+                currentCandidate = -1;
+                refreshLoopView();
+                player.rewind();
+                changed(-1);
+            }
         };
+        setupLoopControls();
 
         for (int i = 0; i < (int) Method::count; ++i)
         {
@@ -339,6 +349,7 @@ public:
                              [&p](int v) { p.noiseSource = v; });
                     addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
                     addCombo(i, U8("始めの位相"), { U8("元の位相"), U8("ばらばら"), "0" }, 0, [&p](int v) { p.phase = v; });
+                    addSlider(i, U8("アタック ms（頭だけ元の残り）"), 0, 120, 1, 30, [&p](double v) { p.attackMs = v; });
                     break;
                 default:
                     break;
@@ -348,7 +359,7 @@ public:
         deviceManager.initialiseWithDefaultDevices(0, 2);
         sourcePlayer.setSource(&player);
         deviceManager.addAudioCallback(&sourcePlayer);
-        setSize(1240, 790);
+        setSize(1240, 850);
         analyser.onStatus = [this](const juce::String& s) { setStatusAsync(s); };
         analyser.onDone = [this] { notify(); };
         analyser.startThread();
@@ -387,7 +398,7 @@ public:
         g.setFont(juce::FontOptions(fontName, 13.0f, juce::Font::plain));
         g.drawText(U8("数字キー 1〜5：方式を切り替えて鳴らす　Space：止める・鳴らす　Esc：頭へ　つまみを動かすと裏で書き出し直します（書き出し中は前の音）"),
                    12, getHeight() - 26, getWidth() - 24, 20, juce::Justification::centredLeft);
-        g.drawText(U8("波形：ドラッグで範囲を切り取る（黄色の端はつかんで動かせる）　クリック：そこから鳴らす　ホイール：拡大縮小（Shift＋ホイール：左右へ送る）　ダブルクリック：全体"),
+        g.drawText(U8("波形：ドラッグで範囲を切り取る（黄色の端はつかめる）　クリック：そこから鳴らす　ホイール：拡大縮小（Shift：左右へ）　ダブルクリック：全体　下の帯：ドラッグでループ（緑の端はつかめる）"),
                    12, getHeight() - 46, getWidth() - 24, 20, juce::Justification::centredLeft);
     }
 
@@ -410,7 +421,33 @@ public:
             globalLabels[i]->setBounds(cell.removeFromTop(18));
             globals[i]->setBounds(cell);
         }
-        waveform.setBounds(12, 126, getWidth() - 24, 120);
+        waveform.setBounds(12, 126, getWidth() - 24, 128);
+        {
+            auto bar = juce::Rectangle<int>(12, 258, getWidth() - 24, 46);
+            const auto cell = [&bar](int width) { return bar.removeFromLeft(width).reduced(4, 0); };
+            auto c = cell(150);
+            loopOn.setBounds(c.withTrimmedTop(18));
+            c = cell(190);
+            loopLabels[0]->setBounds(c.removeFromTop(18));
+            finderBox.setBounds(c.removeFromTop(26));
+            c = cell(100);
+            loopLabels[1]->setBounds(c.removeFromTop(18));
+            cyclesBox.setBounds(c.removeFromTop(26));
+            c = cell(70);
+            detectButton.setBounds(c.withTrimmedTop(18).removeFromTop(26));
+            c = cell(36);
+            prevButton.setBounds(c.withTrimmedTop(18).removeFromTop(26));
+            c = cell(36);
+            nextButton.setBounds(c.withTrimmedTop(18).removeFromTop(26));
+            c = cell(150);
+            candidateLabel.setBounds(c.withTrimmedTop(18).removeFromTop(26));
+            for (int k = 0; k < 3; ++k)
+            {
+                c = cell(juce::jmax(120, bar.getWidth() / (3 - k)));
+                loopLabels[(size_t) (2 + k)]->setBounds(c.removeFromTop(18));
+                loopSliders[(size_t) k]->setBounds(c.removeFromTop(26));
+            }
+        }
         for (int i = 0; i < (int) Method::count; ++i)
         {
             auto& row = rows[(size_t) i];
@@ -464,7 +501,7 @@ public:
 private:
     juce::Rectangle<int> rowBounds(int i) const
     {
-        const int top = 256, h = 96;
+        const int top = 310, h = 96;
         return { 12, top + i * h, getWidth() - 24, h };
     }
 
@@ -556,7 +593,161 @@ private:
             g.to = juce::jmin(1.0, g.from + 0.0001);
         if (g.to <= g.from)
             g.from = g.to - 0.0001;
+        // ループ（範囲の中に収める）
+        g.loopFrom = juce::jlimit(g.from, g.to, loopFrom);
+        g.loopTo = juce::jlimit(g.from, g.to, loopTo);
+        g.loop = loopOn.getToggleState() && g.loopTo > g.loopFrom;
+        g.holdSeconds = loopSliders[0]->getValue();
+        g.waveFade = loopSliders[1]->getValue() / 100.0;
+        g.spectFadeSeconds = loopSliders[2]->getValue() / 1000.0;
         return g;
+    }
+
+    void setupLoopControls()
+    {
+        loopOn.setButtonText(U8("ループ（押し続け）"));
+        loopOn.setWantsKeyboardFocus(false);
+        loopOn.onClick = [this] {
+            refreshLoopView();
+            player.rewind();
+            changed(-1);
+        };
+        addAndMakeVisible(loopOn);
+        finderBox.addItemList({ U8("MADIZER（今の候補）"), U8("Wave（周期に合わせる）"), U8("Spec（安定した所）") }, 1);
+        finderBox.setSelectedItemIndex(1, juce::dontSendNotification);
+        finderBox.setWantsKeyboardFocus(false);
+        addAndMakeVisible(finderBox);
+        cyclesBox.addItemList({ "1", "2", "4", "8" }, 1);
+        cyclesBox.setSelectedItemIndex(0, juce::dontSendNotification);
+        cyclesBox.setWantsKeyboardFocus(false);
+        addAndMakeVisible(cyclesBox);
+        addButton(detectButton, U8("検出"), [this] { detectLoop(); });
+        addButton(prevButton, U8("◀"), [this] { stepCandidate(-1); });
+        addButton(nextButton, U8("▶"), [this] { stepCandidate(1); });
+        candidateLabel.setText(U8("候補なし"), juce::dontSendNotification);
+        addAndMakeVisible(candidateLabel);
+        const char* names[] = { "検出のしかた", "周期の数（Wave）", "鳴らす長さ 秒", "FADE %（Resample・STRETCH）", "継ぎ目 ms（Additive）" };
+        for (size_t k = 0; k < loopLabels.size(); ++k)
+        {
+            loopLabels[k] = std::make_unique<juce::Label>();
+            loopLabels[k]->setText(U8(names[k]), juce::dontSendNotification);
+            loopLabels[k]->setFont(juce::FontOptions(fontName, 12.0f, juce::Font::plain));
+            addAndMakeVisible(*loopLabels[k]);
+        }
+        const double ranges[3][4] = { { 1, 10, 0.5, 4 }, { 0, 50, 1, 0 }, { 0, 200, 1, 30 } };
+        for (size_t k = 0; k < loopSliders.size(); ++k)
+        {
+            loopSliders[k] = std::make_unique<juce::Slider>();
+            styleSlider(*loopSliders[k], ranges[k][0], ranges[k][1], ranges[k][2], ranges[k][3]);
+            loopSliders[k]->onValueChange = [this] { changed(-1); };
+            addAndMakeVisible(*loopSliders[k]);
+        }
+    }
+
+    void refreshLoopView()
+    {
+        std::vector<std::pair<double, double>> c;
+        for (const auto& f : candidates)
+            c.emplace_back(f.from, f.to);
+        waveform.setLoop(loopOn.getToggleState(), loopFrom, loopTo);
+        waveform.setCandidates(c, currentCandidate);
+        juce::String text;
+        if (currentCandidate >= 0)
+        {
+            const auto& f = candidates[(size_t) currentCandidate];
+            text = U8("よい順 ") + juce::String(currentCandidate + 1) + " / " + juce::String((int) candidates.size()) + U8(" 番");
+            const double seconds = (f.to - f.from) * sourceSeconds;
+            if (f.cycles > 0 && seconds > 0.0)
+                text += U8("（") + juce::String(f.cycles / seconds, 1) + U8(" Hz）");
+        }
+        else
+            text = candidates.empty() ? U8("候補なし") : U8("候補 ") + juce::String((int) candidates.size()) + U8(" 個");
+        candidateLabel.setText(text, juce::dontSendNotification);
+    }
+
+    // 範囲の中のループを検出し、よい順の 1 番を選ぶ（解析が要る）
+    void detectLoop()
+    {
+        Segment seg;
+        {
+            const juce::ScopedLock sl(bufferLock);
+            seg = segment;
+        }
+        const auto g = readGlobals();
+        if (seg.material == nullptr || ! seg.analysed || ! covers(seg, g))
+        {
+            statusLabel.setText(U8("解析が済んでから検出できます（状態の欄に進み具合が出ます）"), juce::dontSendNotification);
+            return;
+        }
+        const double segN = seg.material->audio.getNumSamples(), scale = seg.to - seg.from;
+        const auto local = toSegment(g, seg);
+        const auto finder = (LoopFinder) finderBox.getSelectedItemIndex();
+        const int cycles = cyclesBox.getText().getIntValue();
+        const auto found = findLoops(finder, *seg.material, local.from * segN, local.to * segN, cycles);
+        candidates.clear();
+        for (const auto& f : found)
+            candidates.push_back({ seg.from + f.start / segN * scale, seg.from + f.end / segN * scale, f.cycles, f.score });
+        if (candidates.empty())
+        {
+            currentCandidate = -1;
+            refreshLoopView();
+            statusLabel.setText(finderBox.getText() + U8("：範囲の中にループが見つかりませんでした"), juce::dontSendNotification);
+            return;
+        }
+        statusLabel.setText(finderBox.getText() + U8("：候補 ") + juce::String((int) candidates.size())
+                                + U8(" 個。よい順の 1 番を選びました（◀ ▶ で左右の候補へ。下の帯の点）"),
+                            juce::dontSendNotification);
+        applyCandidate(0);
+    }
+
+    void applyCandidate(int index)
+    {
+        currentCandidate = index;
+        loopFrom = candidates[(size_t) index].from;
+        loopTo = candidates[(size_t) index].to;
+        loopOn.setToggleState(true, juce::dontSendNotification);
+        refreshLoopView();
+        player.rewind();
+        changed(-1);
+    }
+
+    // ◀ ▶：今のループの真ん中から、左（右）で一番近い候補へ（D-114 と同じ考え）
+    void stepCandidate(int direction)
+    {
+        if (candidates.empty())
+            return;
+        const double centre = 0.5 * (loopFrom + loopTo);
+        int best = -1;
+        double bestDistance = 1e9;
+        for (int i = 0; i < (int) candidates.size(); ++i)
+        {
+            const double c = 0.5 * (candidates[(size_t) i].from + candidates[(size_t) i].to);
+            const double d = (c - centre) * direction;
+            if (i != currentCandidate && d > 1e-12 && d < bestDistance)
+                bestDistance = d, best = i;
+        }
+        if (best >= 0)
+            applyCandidate(best);
+    }
+
+    // 出力の再生位置を素材の位置（割合）に直す。ループや方式の読む速さを考える
+    double playPositionInSource()
+    {
+        if (selected < 0)
+            return -1.0;
+        Segment seg;
+        std::shared_ptr<const juce::AudioBuffer<float>> buffer;
+        {
+            const juce::ScopedLock sl(bufferLock);
+            seg = segment;
+            buffer = rows[(size_t) selected].buffer;
+        }
+        const auto g = readGlobals();
+        if (seg.material == nullptr || buffer == nullptr || ! covers(seg, g))
+            return g.from + player.getFraction() * (g.to - g.from);
+        const auto path = readPathFor(rows[(size_t) selected].method, *seg.material, toSegment(g, seg), outRate);
+        const double pos = path.at((int) (player.getFraction() * buffer->getNumSamples()));
+        return seg.from + pos / seg.material->audio.getNumSamples() * (seg.to - seg.from);
     }
 
     // 素材の中の位置（割合）から鳴らす。範囲の外なら範囲の端
@@ -565,7 +756,27 @@ private:
         if (! loaded)
             return;
         const auto g = readGlobals();
-        player.setFraction((juce::jlimit(g.from, g.to, p) - g.from) / (g.to - g.from));
+        double fraction = (juce::jlimit(g.from, g.to, p) - g.from) / (g.to - g.from);
+        if (selected >= 0)
+        {
+            Segment seg;
+            std::shared_ptr<const juce::AudioBuffer<float>> buffer;
+            {
+                const juce::ScopedLock sl(bufferLock);
+                seg = segment;
+                buffer = rows[(size_t) selected].buffer;
+            }
+            if (seg.material != nullptr && buffer != nullptr && covers(seg, g))
+            {
+                // 出力の何サンプル目がその位置か（ループの終わりより後は、ループの終わり）
+                const auto path = readPathFor(rows[(size_t) selected].method, *seg.material, toSegment(g, seg), outRate);
+                double pos = (juce::jlimit(g.from, g.to, p) - seg.from) / (seg.to - seg.from) * seg.material->audio.getNumSamples();
+                if (path.loop)
+                    pos = juce::jmin(pos, path.loopEnd - path.advance);
+                fraction = juce::jlimit(0.0, 1.0, (pos - path.start) / path.advance / buffer->getNumSamples());
+            }
+        }
+        player.setFraction(fraction);
         if (selected < 0)
             select(0, true);
         else
@@ -580,6 +791,7 @@ private:
             globalsSnapshot = readGlobals();
             waveform.setRange(globalsSnapshot.from, globalsSnapshot.to);
         }
+        refreshLoopView();
         for (int i = 0; i < (int) Method::count; ++i)
             if (row < 0 || row == i
                 || (row == (int) Method::stretch && i == (int) Method::psola))   // PSOLA の「キーへ移す」は STRETCH の音を使う
@@ -732,6 +944,8 @@ private:
         const double span = seg.to - seg.from;
         g.from = (g.from - seg.from) / span;
         g.to = (g.to - seg.from) / span;
+        g.loopFrom = (g.loopFrom - seg.from) / span;
+        g.loopTo = (g.loopTo - seg.from) / span;
         return g;
     }
 
@@ -839,7 +1053,12 @@ private:
             fileLabel.setText(name, juce::dontSendNotification);
             waveform.setAudio(audio, rate);
             loaded = true;
-            // 新しい素材は全体から
+            // 新しい素材は全体から（ループと候補も消す）
+            sourceSeconds = audio->getNumSamples() / rate;
+            loopFrom = loopTo = 0.0;
+            loopOn.setToggleState(false, juce::dontSendNotification);
+            candidates.clear();
+            currentCandidate = -1;
             globals[4]->setValue(0.0, juce::dontSendNotification);
             globals[5]->setValue(100.0, juce::dontSendNotification);
             player.rewind();
@@ -939,6 +1158,21 @@ private:
     juce::AudioSourcePlayer sourcePlayer;
     Player player;
     WaveformView waveform;
+    juce::ToggleButton loopOn;
+    juce::ComboBox finderBox, cyclesBox;
+    juce::TextButton detectButton, prevButton, nextButton;
+    juce::Label candidateLabel;
+    std::array<std::unique_ptr<juce::Slider>, 3> loopSliders;   // 鳴らす長さ、FADE、継ぎ目
+    std::array<std::unique_ptr<juce::Label>, 5> loopLabels;
+    double loopFrom = 0.0, loopTo = 0.0, sourceSeconds = 0.0;   // ループ（素材の長さに対する割合）
+    struct FoundLoop
+    {
+        double from = 0.0, to = 0.0;
+        int cycles = 0;
+        float score = 0.0f;
+    };
+    std::vector<FoundLoop> candidates;
+    int currentCandidate = -1;
     juce::TextButton open, save;
     juce::ToggleButton levelMatch, loopToggle;
     juce::Label fileLabel, statusLabel;

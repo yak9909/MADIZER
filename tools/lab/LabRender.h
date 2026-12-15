@@ -6,6 +6,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 
 // 聞き比べの Lab（設計書 docs/superpowers/specs/2026-12-15-method-lab-design.md）：方式ごとに範囲全体を書き出す
@@ -26,6 +27,12 @@ struct Globals
     double keep = 1.0;        // KEEP（0〜1）
     double shift = 0.0;       // SHIFT（半音）
     double from = 0.0, to = 1.0;   // 範囲（素材の長さに対する割合）
+    // ループ（押し続けたとき）：読む位置が loopTo に来たら loopFrom へ戻る。holdSeconds の長さだけ書き出す
+    bool loop = false;
+    double loopFrom = 0.0, loopTo = 1.0;   // 素材の長さに対する割合（範囲の中）
+    double holdSeconds = 4.0;
+    double waveFade = 0.0;                 // Resample・STRETCH のクロスフェード（ループの長さに対する割合。プラグインの FADE と同じ式、D-103）
+    double spectFadeSeconds = 0.03;        // Additive の継ぎ目で表を混ぜる長さ（素材の秒）
     double pitchScale() const;
     double formant() const;   // プラグインと同じ式：2^((SHIFT + (1 − KEEP)·KEY) / 12)
     bool identity() const;
@@ -55,7 +62,26 @@ struct MethodParams
     int noiseSource = 0;       // 0 Bands、1 Residual
     double blurMs = 0.0;
     int phase = 0;             // 0 Source、1 Random、2 Zero
+    double attackMs = 30.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
 };
+
+// 出力 i 番目のサンプルで読む素材の位置（ループの折り返しつき）
+struct ReadPath
+{
+    double start = 0.0, advance = 1.0;
+    bool loop = false;
+    double loopStart = 0.0, loopEnd = 0.0;
+    double at(int i) const
+    {
+        const double u = start + i * advance;
+        if (loop && u >= loopEnd && loopEnd > loopStart)
+            return loopStart + std::fmod(u - loopStart, loopEnd - loopStart);
+        return u;
+    }
+};
+
+// 出力の i 番目が素材のどこか（画面の再生位置に使う）。method の読む速さで
+ReadPath readPathFor(Method method, const Material& m, const Globals& g, double outRate);
 
 // 書き出す（重い。裏のスレッドで）。cancel が立ったら途中でやめて空を返す
 juce::AudioBuffer<float> render(Method method, const Material& m, const Globals& g, const MethodParams& p, double outRate,
