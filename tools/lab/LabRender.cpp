@@ -317,14 +317,11 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         const auto image = harmor::analyse(m.audio, m.sampleRate, span.start, span.end, as, cancel);
         if (cancel || image.rows == 0)
             return {};
-        std::vector<double> at((size_t) len + 1);
+        std::vector<double> at((size_t) len + 1), blendAt((size_t) len + 1);
+        std::vector<float> weightAt((size_t) len + 1);
         Positions positions(m, g, path);
-        for (auto& v : at)
-        {
-            double bp = 0.0;
-            float w = 0.0f;
-            positions.next(v, bp, w);
-        }
+        for (size_t k = 0; k < at.size(); ++k)
+            positions.next(at[k], blendAt[k], weightAt[k]);
         harmor::PlaySettings ps;
         ps.pitchScale = r;
         ps.formant = f;
@@ -335,7 +332,12 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         ps.loop = path.loop;
         ps.loopStart = path.loopStart;
         ps.loopEnd = path.loopEnd;
-        return harmor::render(image, len, [&at](int i) { return at[(size_t) juce::jmin(i, (int) at.size() - 1)]; }, outRate, ps, cancel);
+        return harmor::render(image, len,
+                              [&](int i, double& pos, double& bp, float& w) {
+                                  const auto k = (size_t) juce::jmin(i, (int) at.size() - 1);
+                                  pos = at[k], bp = blendAt[k], w = weightAt[k];
+                              },
+                              outRate, ps, cancel);
     }
 
     if (m.analysis == nullptr || m.analysis->harmonic == nullptr)

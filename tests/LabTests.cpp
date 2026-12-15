@@ -397,7 +397,7 @@ TEST_CASE("Lab loops: Wave and Spec find loops, and looped renders join without 
     g.loopTo = best.end / n;
     g.holdSeconds = 1.0;
     std::atomic<bool> cancel { false };
-    for (const auto method : { lab::Method::resample, lab::Method::psola, lab::Method::additive })
+    for (const auto method : { lab::Method::resample, lab::Method::psola, lab::Method::additive, lab::Method::harmor })
     {
         const auto out = lab::render(method, m, g, {}, 48000.0, cancel);
         CHECK(out.getNumSamples() == 48000);
@@ -419,6 +419,11 @@ TEST_CASE("Lab loops: Wave and Spec find loops, and looped renders join without 
     const auto [atSeam, typical] = seamJump(add, seams);
     std::cout << "lab spec loop additive: seams " << seams.size() << ", jump " << atSeam << " vs p99.5 " << typical << "\n";
     CHECK(atSeam <= 1.5f * typical);
+    // Harmor 式も同じ（発振器は回したまま。2026-12-16）
+    const auto harm = lab::render(lab::Method::harmor, m, g, {}, 48000.0, cancel);
+    const auto [harmSeam, harmTypical] = seamJump(harm, wrapsOf(lab::readPathFor(lab::Method::harmor, m, g, 48000.0), harm.getNumSamples()));
+    std::cout << "lab spec loop harmor: jump " << harmSeam << " vs p99.5 " << harmTypical << "\n";
+    CHECK(harmSeam <= 1.5f * harmTypical);
 
     // ループを切ると前と同じ長さ（範囲の終わりまで）
     g.loop = false;
@@ -916,7 +921,13 @@ TEST_CASE("Lab Harmor: at SPEED 100% and the original key it follows the source,
     slow.speed = 0.99;
     p.harmorSharp = 1.0;
     const auto s99 = lab::render(lab::Method::harmor, m, slow, p, m.sampleRate, cancel);
-    std::cout << "lab harmor 99% vs source: " << windowedCorrelation(res, s99, m.sampleRate) << "\n";
+    // 時刻が少しずつずれるので、頭の 0.1 秒だけで比べる
+    juce::AudioBuffer<float> head100(1, (int) (0.1 * m.sampleRate)), head99(1, (int) (0.1 * m.sampleRate));
+    head100.copyFrom(0, 0, harm, 0, 0, head100.getNumSamples());
+    head99.copyFrom(0, 0, s99, 0, 0, head99.getNumSamples());
+    const double c99 = windowedCorrelation(head100, head99, m.sampleRate);
+    std::cout << "lab harmor 99% vs 100% (first 0.1 s): " << c99 << "\n";
+    CHECK(c99 > 0.9);
 }
 
 TEST_CASE("Lab Harmor: how close is each setting to the source at SPEED 100%? (diagnostic, 2026-12-16)", "[.][diag]")
@@ -946,5 +957,84 @@ TEST_CASE("Lab Harmor: how close is each setting to the source at SPEED 100%? (d
                     std::cout << name << " harmor sharp " << sharp << " lockRef " << ref << " keep " << keep << ": correlation "
                               << windowedCorrelation(res, out, m.sampleRate) << ", level " << 20.0 * std::log10(rmsOf(out) / rmsOf(res)) << " dB\n";
                 }
+    }
+}
+
+namespace
+{
+// 荒れの目安：5 ms ごとの音量（dB）の隣どうしの差の平均（声のある所だけ）と、4 kHz より上の成分の割合（1 次の差分のエネルギーで近似しない。
+// 簡単な 2 次の高域通過）
+std::pair<double, double> roughness(const juce::AudioBuffer<float>& b, double rate)
+{
+    const int win = (int) (0.005 * rate);
+    std::vector<double> db;
+    double peak = 0.0;
+    for (int w = 0; (w + 1) * win <= b.getNumSamples(); ++w)
+    {
+        double e = 0.0;
+        for (int i = w * win; i < (w + 1) * win; ++i)
+            e += (double) b.getSample(0, i) * b.getSample(0, i);
+        e = std::sqrt(e / win);
+        peak = juce::jmax(peak, e);
+        db.push_back(20.0 * std::log10(e + 1e-9));
+    }
+    const double floorDb = 20.0 * std::log10(peak + 1e-9) - 30.0;
+    double sum = 0.0;
+    int count = 0;
+    for (size_t k = 1; k < db.size(); ++k)
+        if (db[k] > floorDb && db[k - 1] > floorDb)
+            sum += std::abs(db[k] - db[k - 1]), ++count;
+    // 高い所：4 kHz の 2 次の高域通過（RBJ）
+    const double w0 = 2.0 * juce::MathConstants<double>::pi * 4000.0 / rate, alpha = std::sin(w0) / (2.0 * 0.7071);
+    const double c = std::cos(w0), a0 = 1.0 + alpha;
+    const double b0 = (1.0 + c) / 2.0 / a0, b1 = -(1.0 + c) / a0, b2 = b0, a1 = -2.0 * c / a0, a2 = (1.0 - alpha) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0, hi = 0.0, all = 0.0;
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const double x = b.getSample(0, i);
+        const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1, x1 = x, y2 = y1, y1 = y;
+        hi += y * y, all += x * x;
+    }
+    return { sum / juce::jmax(1, count), hi / juce::jmax(1e-12, all) };
+}
+} // namespace
+
+TEST_CASE("Lab Harmor: roughness when slowed down, per setting (diagnostic, 2026-12-16)", "[.][diag]")
+{
+    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
+    {
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        const std::atomic<bool> cancel { false };
+        lab::Globals g;
+        g.from = file == juce::File() ? 0.2 : 0.05;
+        g.to = file == juce::File() ? 0.8 : 0.1;
+        const auto name = file == juce::File() ? juce::String("vaiueo2d") : file.getFileName();
+        const auto ref = roughness(lab::render(lab::Method::resample, m, g, {}, m.sampleRate, cancel), m.sampleRate);
+        std::cout << name << " source: fluctuation " << ref.first << " dB, high " << ref.second << "\n";
+        for (const double speed : { 0.5, 0.25 })
+        {
+            lab::Globals s = g;
+            s.speed = speed;
+            for (const auto method : { lab::Method::stretch, lab::Method::additive, lab::Method::resynth })
+            {
+                const auto r = roughness(lab::render(method, m, s, {}, m.sampleRate, cancel), m.sampleRate);
+                std::cout << name << " speed " << speed << " method " << (int) method << ": fluctuation " << r.first << ", high " << r.second << "\n";
+            }
+            for (const double sharp : { 1.0, -1.0, 0.0 })
+                for (const double lockRef : { 0.01, 0.1, 1.0 })
+                {
+                    if (sharp <= 0.0 && lockRef != 1.0)
+                        continue;
+                    lab::MethodParams p;
+                    p.harmorSharp = sharp;
+                    p.harmorLockReference = lockRef;
+                    const auto r = roughness(lab::render(lab::Method::harmor, m, s, p, m.sampleRate, cancel), m.sampleRate);
+                    std::cout << name << " speed " << speed << " harmor sharp " << sharp << " lockRef " << lockRef << ": fluctuation " << r.first
+                              << ", high " << r.second << "\n";
+                }
+        }
     }
 }

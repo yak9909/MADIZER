@@ -322,6 +322,7 @@ void Player::start(const Image& im, double position, double rate, const PlaySett
     targetAmp.assign(k, 0.0f);
     targetPhase.assign(k, 0.0f);
     envelope.assign(k, 0.0f);
+    onsetApplied.assign(k, -1);
     counter = 0;
     offset = 0.0;
     // 鳴らし始め：発振器の位相を画像の位相にそのまま合わせ、大きさも画像の値から始める
@@ -342,6 +343,20 @@ void Player::update(const Image& im, double position, double advance, const Play
     const double next = position + offset + advance * u;   // 次の直しの時の読む位置
     const double column = (next - im.start) / im.hop;
     columnValues(im, column, s);
+    if (s.blendWeight > 0.0f)
+    {
+        mixAmp = targetAmp;
+        mixPhase = targetPhase;
+        mixIncrement = baseIncrement;
+        columnValues(im, (s.blendPosition + advance * u - im.start) / im.hop, s);
+        const float w = juce::jlimit(0.0f, 1.0f, s.blendWeight);
+        for (size_t r = 0; r < targetAmp.size(); ++r)
+        {
+            targetAmp[r] = (1.0f - w) * mixAmp[r] + w * targetAmp[r];
+            baseIncrement[r] = (1.0 - w) * mixIncrement[r] + w * baseIncrement[r];
+            targetPhase[r] = mixPhase[r];
+        }
+    }
     const int col = juce::jlimit(0, im.columns - 1, (int) std::floor(column));
     const int* mk = im.mark.data() + (size_t) col * (size_t) im.rows;
 
@@ -366,6 +381,11 @@ void Player::update(const Image& im, double position, double advance, const Play
             double target = 0.0, weight = 0.0;
             if (m == Image::onset || m == Image::reonset)
             {
+                // 高さを変えているときは、画像の位相は元の高さで進むので、刻みの間ずっと追うとその間だけ元の高さで鳴る。
+                // そのときは刻みごとに 1 回だけ合わせる（私の判断。Harmor の高さを変えたときの扱いは読んでいない）
+                if (std::abs(s.pitchScale - 1.0) > 1e-9 && onsetApplied[r] == col)
+                    continue;
+                onsetApplied[r] = col;
                 target = targetPhase[r];
                 weight = onsetWeight;
             }
@@ -423,25 +443,31 @@ float Player::next(const Image& im, double position, double advance, const PlayS
     return (float) sum;
 }
 
-juce::AudioBuffer<float> render(const Image& image, int length, const std::function<double(int)>& positionAt, double outRate,
-                                const PlaySettings& s, const std::atomic<bool>& cancel)
+juce::AudioBuffer<float> render(const Image& image, int length, const std::function<void(int, double&, double&, float&)>& at, double outRate,
+                                PlaySettings s, const std::atomic<bool>& cancel)
 {
     juce::AudioBuffer<float> out(2, juce::jmax(1, length));
     out.clear();
     if (image.rows == 0 || length <= 0)
         return out;
     Player player;
-    player.start(image, positionAt(0), outRate, s);
+    double pos = 0.0, nextPos = 0.0, nextBlend = 0.0;
+    float nextWeight = 0.0f;
+    at(0, pos, s.blendPosition, s.blendWeight);
+    player.start(image, pos, outRate, s);
     double advance = image.sampleRate / outRate;
     for (int i = 0; i < length; ++i)
     {
         if ((i & 4095) == 0 && cancel)
             return {};
-        const double pos = positionAt(i);
-        const double step = positionAt(i + 1) - pos;
+        at(i + 1, nextPos, nextBlend, nextWeight);
+        const double step = nextPos - pos;
         if (step >= 0.0 && step < 64.0)   // ループの折り返しでは前の進みを使う
             advance = step;
         const float v = player.next(image, pos, advance, s);
+        pos = nextPos;
+        s.blendPosition = nextBlend;
+        s.blendWeight = nextWeight;
         out.setSample(0, i, v);
         out.setSample(1, i, v);
     }

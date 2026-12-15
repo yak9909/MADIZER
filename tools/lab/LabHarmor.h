@@ -66,6 +66,9 @@ struct PlaySettings
     // ループ（素材のサンプル）：ループの範囲で位相を直す重みを 1 から 0 へ下げる（くり返しで同じ位相へ引き戻し続けない）
     bool loop = false;
     double loopStart = 0.0, loopEnd = 0.0;
+    // ループの継ぎ目：もう 1 つの読む位置の振幅と周波数をこの重みで混ぜる（ほかの方式の「継ぎ目 ms」と同じ。位相の目標は今の位置のまま）
+    double blendPosition = 0.0;
+    float blendWeight = 0.0f;
 };
 
 // 発振器の束（1 ボイス分）
@@ -86,13 +89,16 @@ private:
     std::vector<double> rotRe, rotIm, zRe, zIm;
     std::vector<float> targetAmp, targetPhase, envelope;
     std::vector<double> baseIncrement;
+    std::vector<float> mixAmp, mixPhase;
+    std::vector<int> onsetApplied;   // 行ごとに、立ち上がりの位相を合わせた刻み（高さを変えたときは刻みごとに 1 回だけ合わせる）
+    std::vector<double> mixIncrement;
     int counter = 0;
     double offset = 0.0;   // 立ち上がりの時間の保ちで足す読む位置のずれ（素材のサンプル）
     double lastPosition = 0.0;
     bool started = false;
 };
 
-// 範囲全体を書き出す（Lab 用）。positions(i) は出力 i の読む位置、advance は元の速さに対する 1 サンプルの進み
-juce::AudioBuffer<float> render(const Image& image, int length, const std::function<double(int)>& positionAt, double outRate,
-                                const PlaySettings& s, const std::atomic<bool>& cancel);
+// 範囲全体を書き出す（Lab 用）。at(i, 読む位置, 継ぎ目の相手の位置, 重み) で出力 i の読む位置を返す
+juce::AudioBuffer<float> render(const Image& image, int length, const std::function<void(int, double&, double&, float&)>& at, double outRate,
+                                PlaySettings s, const std::atomic<bool>& cancel);
 } // namespace lab::harmor
