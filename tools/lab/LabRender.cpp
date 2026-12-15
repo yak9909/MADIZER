@@ -368,7 +368,8 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         s.harmonics = p.harmonics;
         s.noise = (float) p.noise;
         s.blurSeconds = p.blurMs / 1000.0;
-        s.freeResidual = p.exactAtNatural == 0;
+        s.freeResidual = p.exactAtNatural == 2;
+        s.scatterRamp = p.exactAtNatural == 0 ? 0.25 : 0.0;
         // ループの継ぎ目（Additive と同じ「継ぎ目 ms」）
         Positions positions(m, g, path);
         for (int i = 0; i < len; ++i)
@@ -415,7 +416,7 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         rs.sourcePerHost = natural;
         rs.harmonics = 0;
         rs.noise = (float) p.noise;
-        rs.freeResidual = true;   // Additive は元の音に戻る作りではないので、残りもいつも散らす（SPEED 100% と 99% をつなぐ）
+        rs.scatterRamp = 0.25;   // Resynth の案と同じ（いつも散らすと SPEED 100% で大きく劣化した）
     }
     // ループの継ぎ目：終わりの手前 F で、表を次に読む所の手前へ移していく（発振器は回したまま）
     Positions positions(m, g, path);

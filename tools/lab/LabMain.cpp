@@ -342,7 +342,7 @@ public:
                     addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
                     addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
                     addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
-                    addCombo(i, U8("SPEED 100% のとき"), { U8("再合成のまま（99% とつながる）"), U8("元の音に戻す（プラグインの今）") }, 0,
+                    addCombo(i, U8("SPEED 100% のとき"), { U8("なめらかに近づける（案）"), U8("プラグインの今"), U8("いつも散らす（劣化した案）") }, 0,
                              [&p](int v) { p.exactAtNatural = v; });
                     break;
                 case Method::additive:

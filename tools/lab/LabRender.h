@@ -66,7 +66,9 @@ struct MethodParams
     int noiseSource = 1;       // 0 Bands、1 Residual（2026-12-15 のユーザーの評価で Residual を初期値に）
     double blurMs = 0.0;       // Additive と Resynth
     int phase = 0;             // 0 Source、1 Random、2 Zero
-    int exactAtNatural = 0;    // Resynth：SPEED 100% で元の音に戻す（1。プラグインの今）か、再合成のまま（0）か
+    // Resynth：SPEED 100% 付近の残りの扱い。0 なめらかに近づける（案。99% を 100% に近づける）、1 プラグインの今（1% より
+    // ずれたら全部散らす）、2 いつも散らす（前の案。100% で大きく劣化した）
+    int exactAtNatural = 0;
     double attackMs = 15.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
 };
 
