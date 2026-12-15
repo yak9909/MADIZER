@@ -21,7 +21,7 @@
   - プラグインの画面を変えることと、本番のボイスに入れること（聞き比べで決まってから）。
   - リアルタイムでの CPU の軽さ（Lab は書き出してから鳴らす）。
 - 失敗とみなすこと
-  - Lab の音がプラグインの音と違う：今の方式（Resample・STRETCH・PSOLA・Resynth）は、プラグインと同じ部品（`core/Psola`・`core/Resynth`・同じ解析）で鳴らす。
+  - Lab の音がプラグインの音と違う：今の方式（Resample・STRETCH・PSOLA・Resynth）は、プラグインと同じ部品（`core/Psola`・`core/Resynth`・同じ解析）で鳴らす。ただし、プラグインを通した音と同じかを確かめたのは PSOLA の ±0 だけ（Resample と同じ音）。キーを変えたときの一致は確かめていない（STRETCH はプラグインと違い、範囲全体を `exact` で書き出す）。
   - 聞き比べで音量の差が判断を狂わせる：各方式の音量をそろえるスイッチ（LEVEL MATCH。元の音の RMS に合わせる）を置く。
 
 ## 3. 方式の選び（Approaches）

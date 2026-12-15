@@ -54,7 +54,11 @@ const char* methodFileName(Method m)
 class Player : public juce::AudioSource
 {
 public:
-    void prepareToPlay(int, double) override {}
+    void prepareToPlay(int, double rate) override
+    {
+        edge = juce::jmax(1, (int) (0.004 * rate));   // 端と切り替えのフェード 4 ms
+        gapLength = (int) (0.25 * rate);              // ループで頭へ戻る前の無音（端のプチッと継ぎ目を方式の音と間違えないように）
+    }
     void releaseResources() override {}
 
     void setBuffer(std::shared_ptr<const juce::AudioBuffer<float>> b, float g)
@@ -62,6 +66,7 @@ public:
         const juce::ScopedLock sl(lock);
         buffer = std::move(b);
         gain = g;
+        sinceSwitch = 0;   // 切り替えた所はフェードインで入る
     }
     void setGain(float g)
     {
@@ -92,8 +97,17 @@ public:
         int index = juce::jlimit(0, len - 1, (int) (fraction * len));
         for (int i = 0; i < info.numSamples; ++i)
         {
+            if (gapLeft > 0)   // 頭へ戻る前の無音
+            {
+                --gapLeft;
+                continue;
+            }
+            // 端（頭と終わり）と切り替えた所は 4 ms のフェード
+            const float ramp = juce::jmin(1.0f, (float) juce::jmin(index, len - 1 - index, sinceSwitch) / (float) edge);
+            ++sinceSwitch;
             for (int c = 0; c < info.buffer->getNumChannels(); ++c)
-                info.buffer->setSample(c, info.startSample + i, buffer->getSample(juce::jmin(c, buffer->getNumChannels() - 1), index) * gain);
+                info.buffer->setSample(c, info.startSample + i,
+                                       buffer->getSample(juce::jmin(c, buffer->getNumChannels() - 1), index) * gain * ramp);
             if (++index >= len)
             {
                 if (! loop)
@@ -103,6 +117,7 @@ public:
                     break;
                 }
                 index = 0;
+                gapLeft = gapLength;
             }
         }
         fraction = (double) index / len;
@@ -112,6 +127,7 @@ private:
     juce::CriticalSection lock;
     std::shared_ptr<const juce::AudioBuffer<float>> buffer;
     float gain = 1.0f;
+    int edge = 192, gapLength = 12000, gapLeft = 0, sinceSwitch = 1 << 30;
     std::atomic<bool> playing { false }, loop { true };
     std::atomic<double> fraction { 0.0 };
 };

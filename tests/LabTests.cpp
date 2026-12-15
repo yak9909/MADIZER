@@ -13,17 +13,19 @@
 
 namespace
 {
-lab::Material loadVoice()
+lab::Material loadVoice(juce::File file = {})
 {
     lab::Material m;
-    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (file == juce::File())
+        file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (reader == nullptr)
         return m;
-    m.audio.setSize(1, (int) reader->lengthInSamples);
-    reader->read(&m.audio, 0, m.audio.getNumSamples(), 0, true, false);
+    const int channels = juce::jmin(2, (int) reader->numChannels);
+    m.audio.setSize(channels, (int) juce::jmin<juce::int64>(reader->lengthInSamples, (juce::int64) (reader->sampleRate * 20.0)));
+    reader->read(&m.audio, 0, m.audio.getNumSamples(), 0, true, channels > 1);
     m.sampleRate = reader->sampleRate;
     madizer::AnalysisSettings settings;
     auto quick = madizer::analyse(m.audio, m.sampleRate, settings);
@@ -60,6 +62,92 @@ double semitonesAgainst(const madizer::Analysis& source, const juce::AudioBuffer
     return d[d.size() / 2];
 }
 } // namespace
+
+TEST_CASE("Lab: do the PSOLA unvoiced knobs remove the parts left at the original pitch? (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    // ユーザーの指摘「キーを変えると、無声と判断された所の音が残る」。KEY +7・SPEED 100% で、出力の有声の刻みのうち、
+    // 元の高さ（±1 半音）のままのものの割合を、つまみごとに比べる。元の高さは YIN（取りこぼしの少ない方）と Harvest の両方で見る
+    std::vector<juce::File> files { juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav"),
+                                    juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_B.wav") };
+    const auto state = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_diag_state.xml");
+    if (auto xml = juce::XmlDocument::parse(state))
+        files.push_back(juce::File(xml->getStringAttribute("materialPath")));
+    const double outRate = 48000.0;
+    const std::atomic<bool> cancel { false };
+    for (const auto& file : files)
+    {
+        if (! file.existsAsFile())
+            continue;
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        juce::AudioBuffer<float> mono(1, m.audio.getNumSamples());
+        mono.copyFrom(0, 0, m.audio, 0, 0, m.audio.getNumSamples());
+        const auto yin = madizer::analyse(mono, m.sampleRate, madizer::AnalysisSettings {});
+        // 2：STRETCH（キーへ移す音）と元の音の時刻のずれ（KEY 0・SPEED 100%）
+        {
+            const lab::Globals zero;
+            const auto st = lab::render(lab::Method::stretch, m, zero, {}, outRate, cancel);
+            const auto rs = lab::render(lab::Method::resample, m, zero, {}, outRate, cancel);
+            int bestLag = 0;
+            double best = -1e9;
+            for (int lag = -2400; lag <= 2400; lag += 1)
+            {
+                double c = 0.0;
+                for (int i = 2400; i + 2400 < rs.getNumSamples(); i += 2)
+                    c += (double) rs.getSample(0, i) * st.getSample(0, juce::jlimit(0, st.getNumSamples() - 1, i + lag));
+                if (c > best)
+                {
+                    best = c;
+                    bestLag = lag;
+                }
+            }
+            std::cout << file.getFileName() << ": STRETCH lag against the source " << bestLag << " samples\n";
+        }
+        struct Case
+        {
+            const char* name;
+            lab::MethodParams p;
+        };
+        std::vector<Case> cases;
+        cases.push_back({ "default", {} });
+        cases.push_back({ "reach 3", {} });
+        cases.back().p.reach = 3.0;
+        cases.push_back({ "reach 6", {} });
+        cases.back().p.reach = 6.0;
+        cases.push_back({ "shifted", {} });
+        cases.back().p.unvoiced = 1;
+        cases.push_back({ "unvoiced -12 dB", {} });
+        cases.back().p.unvoicedGainDb = -12.0;
+        lab::Globals g;
+        g.semitones = 7.0;
+        for (const auto& c : cases)
+        {
+            const auto out = lab::render(lab::Method::psola, m, g, c.p, outRate, cancel);
+            juce::AudioBuffer<float> o(1, out.getNumSamples());
+            o.copyFrom(0, 0, out, 0, 0, out.getNumSamples());
+            const auto a = harvestOf(o, outRate);
+            int voiced = 0, original = 0, shifted = 0;
+            for (int f = 0; a != nullptr && f < a->frameCount(); ++f)
+            {
+                if (a->f0[(size_t) f] <= 0.0f)
+                    continue;
+                const double t = f * a->framePeriodSec;
+                const int sf = juce::jlimit(0, m.analysis->frameCount() - 1, (int) std::lround(t / m.analysis->framePeriodSec));
+                const int yf = juce::jlimit(0, yin->frameCount() - 1, (int) std::lround(t / yin->framePeriodSec));
+                const float ref = m.analysis->f0[(size_t) sf] > 0.0f ? m.analysis->f0[(size_t) sf] : yin->f0[(size_t) yf];
+                if (ref <= 0.0f)
+                    continue;
+                ++voiced;
+                const double d = 12.0 * std::log2(a->f0[(size_t) f] / ref);
+                original += std::abs(d) < 1.0 ? 1 : 0;
+                shifted += std::abs(d - 7.0) < 1.0 ? 1 : 0;
+            }
+            std::cout << file.getFileName() << " PSOLA +7 " << c.name << ": voiced frames " << voiced << ", left at the original pitch "
+                      << 100.0 * original / juce::jmax(1, voiced) << " %, at the key " << 100.0 * shifted / juce::jmax(1, voiced) << " %\n";
+        }
+    }
+}
 
 TEST_CASE("Lab renders every method at the key and SPEED, and PSOLA at ±0 is the source (2026-12-15)", "[lab]")
 {
