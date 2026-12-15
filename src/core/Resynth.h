@@ -28,20 +28,6 @@ public:
         double sourcePerHost = 1.0;   // 素材のサンプルレート ÷ ホストのサンプルレート
         int harmonics = HarmonicModel::maxHarmonics;
         float noise = 1.0f;           // 残りの大きさ（0〜1）
-        // BLUR（2026-12-15。Lab の聞き比べで Additive の BLUR が好評だったため、Resynth にも）：倍音の大きさを、刻みが進むたびに
-        // 1 次の平滑でならす（時定数は秒。位相は元のまま）。0 なら今までと同じ作り
-        double blurSeconds = 0.0;
-        // ループの継ぎ目：blendWeight が 0 より大きいと、倍音を blendPosition の所の倍音と混ぜる（Additive と同じ考え。Lab）
-        double blendPosition = 0.0;
-        float blendWeight = 0.0f;
-        // SPEED 100% でも残りの粒を散らす（元の速さで粒をそろえて元の音に戻す作りを使わない）。
-        // 2026-12-15 のユーザーの指摘「SPEED 99% と 100% で違いすぎる。100% で無理やり元の音にしているように聞こえる」。Lab の案。
-        // false（初期値）なら今までどおり（D-098：±0 で元の音）
-        bool freeResidual = false;
-        // 速さのずれに合わせて、粒を散らす量と音量の補正を少しずつ変える（0 なら今までどおり、1% より大きくずれたら全部散らす）。
-        // 値は「全部散らすずれ」（0.25 なら SPEED 75% で今と同じ）。2026-12-15：100% でも散らすと音が大きく劣化した
-        // （ユーザーの評価）ので、逆に 99% を 100% に近づける案。Lab の案
-        double scatterRamp = 0.0;
     };
     // 鳴らし始め（位置を決めたあと）
     void start(const HarmonicModel& m, double position, int direction);
@@ -50,9 +36,6 @@ public:
 
 private:
     void ensureTables(const HarmonicModel& m, int frame, const HarmonicTableBuilder::Params& p);
-    // BLUR・継ぎ目のときの表：刻み frame の倍音（混ぜてならしたもの）。advanceSmooth なら平滑を 1 刻み進める
-    bool buildSmoothed(const HarmonicModel& m, int frame, int blendFrame, const HarmonicTableBuilder::Params& p, const Settings& s,
-                       bool advanceSmooth, int hostSamples, float* table);
 
     HarmonicTableBuilder builder;
     std::array<std::vector<float>, 2> tables;
@@ -60,9 +43,6 @@ private:
     int frameA = -10;
     HarmonicTableBuilder::Params builtWith;
     int sinceBuild = 0;
-    bool smoothPath = false, smoothStarted = false;   // BLUR・継ぎ目の作りで表を作っているか
-    int smoothCount = 0;
-    std::vector<float> smoothAmp, lastPhase, tmpAmp, tmpPhase, tmpAmpB, tmpPhaseB;
     double psi = 0.0;
     double hostRate = 44100.0;
 

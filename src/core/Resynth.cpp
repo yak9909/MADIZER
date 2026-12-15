@@ -1,7 +1,6 @@
 #include "core/Resynth.h"
 
 #include <cmath>
-#include <complex>
 
 namespace madizer
 {
@@ -11,8 +10,6 @@ void Resynth::prepare(double rate)
     gainCoef = (float) (1.0 - std::exp(-1.0 / (0.05 * rate)));
     for (auto& t : tables)
         t.assign((size_t) HarmonicTableBuilder::tableSize, 0.0f);
-    for (auto* v : { &smoothAmp, &lastPhase, &tmpAmp, &tmpPhase, &tmpAmpB, &tmpPhaseB })
-        v->assign((size_t) HarmonicTableBuilder::tableSize / 2, 0.0f);
     window.resize((size_t) grainLength);
     for (int i = 0; i < grainLength; ++i)   // ハン窓（周期の形）。4 重に重ねると和が 2
         window[(size_t) i] = 0.5f - 0.5f * (float) std::cos(6.283185307179586 * i / grainLength);
@@ -22,8 +19,6 @@ void Resynth::reset()
 {
     frameA = -10;
     voiced = { false, false };
-    smoothPath = smoothStarted = false;
-    smoothCount = 0;
     sinceBuild = 0;
     psi = 0.0;
     for (auto& g : grains)
@@ -66,46 +61,6 @@ void Resynth::ensureTables(const HarmonicModel& m, int frame, const HarmonicTabl
     sinceBuild = 0;
 }
 
-bool Resynth::buildSmoothed(const HarmonicModel& m, int frame, int blendFrame, const HarmonicTableBuilder::Params& p, const Settings& s,
-                            bool advanceSmooth, int hostSamples, float* table)
-{
-    const int maxCount = HarmonicTableBuilder::tableSize / 2;
-    int n = HarmonicTableBuilder::partials(m, frame, p, tmpAmp.data(), tmpPhase.data(), maxCount);
-    for (int k = n; k < maxCount; ++k)
-        tmpAmp[(size_t) k] = 0.0f;
-    if (blendFrame >= 0)
-    {
-        // 継ぎ目：大きさは直線で、位相は複素数の和の向き（大きさが 0 に近いときは重い方の位相）
-        const float w = juce::jlimit(0.0f, 1.0f, s.blendWeight);
-        const int nb = HarmonicTableBuilder::partials(m, blendFrame, p, tmpAmpB.data(), tmpPhaseB.data(), maxCount);
-        for (int k = 0; k < juce::jmax(n, nb); ++k)
-        {
-            const float a = k < n ? tmpAmp[(size_t) k] : 0.0f, b = k < nb ? tmpAmpB[(size_t) k] : 0.0f;
-            const float pa = k < n ? tmpPhase[(size_t) k] : tmpPhaseB[(size_t) k], pb = k < nb ? tmpPhaseB[(size_t) k] : pa;
-            const auto z = std::polar(a * (1.0f - w), pa) + std::polar(b * w, pb);
-            tmpAmp[(size_t) k] = a * (1.0f - w) + b * w;
-            tmpPhase[(size_t) k] = std::abs(z) > 1e-9f ? std::arg(z) : (w < 0.5f ? pa : pb);
-        }
-        n = juce::jmax(n, nb);
-    }
-    // 平滑：鳴らし始めは今の値から。刻みが進むたびに、経った時間（ホストのサンプル）で近づける
-    const float c = s.blurSeconds > 0.0 ? (float) (1.0 - std::exp(-(double) hostSamples / (s.blurSeconds * hostRate))) : 1.0f;
-    for (int k = 0; k < maxCount; ++k)
-    {
-        if (! smoothStarted)
-            smoothAmp[(size_t) k] = tmpAmp[(size_t) k];
-        else if (advanceSmooth)
-            smoothAmp[(size_t) k] += c * (tmpAmp[(size_t) k] - smoothAmp[(size_t) k]);
-        if (k < n)
-            lastPhase[(size_t) k] = tmpPhase[(size_t) k];
-    }
-    smoothStarted = true;
-    // 有声の刻みでは、その刻みの倍音の数まで（高さが上がって折り返さないように）。無声の刻みでは、前の倍音を消えていくまで鳴らす
-    if (n > 0)
-        smoothCount = n;
-    return builder.buildFrom(smoothAmp.data(), lastPhase.data(), smoothCount, table);
-}
-
 void Resynth::next(const HarmonicModel& m, double position, double advance, const Settings& s, float& left, float& right)
 {
     // ---- 倍音 ----
@@ -116,36 +71,7 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
     p.nyquistHz = 0.5 * hostRate * s.sourcePerHost;   // 表の周波数は素材のサンプルレートで数える（出す周波数 × 素材 ÷ ホスト）
     double alpha = 0.0;
     const int frame = m.frameFor(position, alpha);
-    if (s.blurSeconds > 0.0 || s.blendWeight > 0.0f)
-    {
-        // BLUR・継ぎ目：刻みが進むたびに、ならした倍音で表を作る（刻みの中ではつまみの変化を待つ）
-        if (! smoothPath)
-            frameA = -10;
-        smoothPath = true;
-        const int blendFrame = s.blendWeight > 0.0f ? m.frameFor(s.blendPosition, alpha) : -1;
-        m.frameFor(position, alpha);   // alpha は読む位置のもの
-        if (frame != frameA)
-        {
-            const int elapsed = juce::jmax(1, sinceBuild);
-            if (frame == frameA + 1)
-            {
-                std::swap(tables[0], tables[1]);
-                voiced[0] = voiced[1];
-            }
-            else
-                voiced[0] = buildSmoothed(m, frame, blendFrame, p, s, false, elapsed, tables[0].data());
-            voiced[1] = buildSmoothed(m, frame + 1, blendFrame < 0 ? -1 : blendFrame + 1, p, s, true, elapsed, tables[1].data());
-            frameA = frame;
-            sinceBuild = 0;
-        }
-    }
-    else
-    {
-        if (smoothPath)
-            frameA = -10;   // 今までの作りへ戻る（表を作り直す）
-        smoothPath = smoothStarted = false;
-        ensureTables(m, frame, p);
-    }
+    ensureTables(m, frame, p);
     ++sinceBuild;
     float h = 0.0f;
     if (voiced[0] || voiced[1])
@@ -164,12 +90,6 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
     // ---- 残り ----
     const int dir = advance >= 0.0 ? 1 : -1;
     const double readStep = s.sourcePerHost;   // 粒の中は元の速さで読む
-    const double deviation = std::abs(std::abs(advance) - readStep) / readStep;
-    // 散らす量（0〜1）：今までは 1% より大きくずれたら 1。scatterRamp があれば、ずれに比例して 0 から 1 へ
-    const double amount = s.freeResidual ? 1.0
-                          : s.scatterRamp > 0.0 ? juce::jlimit(0.0, 1.0, deviation / s.scatterRamp)
-                                                 : (deviation > 0.01 ? 1.0 : 0.0);
-    const bool scatter = amount > 0.0;
     if (untilGrain <= 0)
     {
         for (auto& g : grains)
@@ -177,10 +97,10 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
             {
                 double from = position;
                 // 元の速さでないときは、粒の読み始めを少し散らす（同じ所のくり返しで櫛のような音になるのを避ける）
-                if (scatter)
+                if (std::abs(std::abs(advance) - readStep) > 0.01 * readStep)
                 {
                     seed = seed * 1664525u + 1013904223u;
-                    from += ((double) (seed >> 8) / 16777216.0 - 0.5) * grainHop * readStep * amount;
+                    from += ((double) (seed >> 8) / 16777216.0 - 0.5) * grainHop * readStep;
                 }
                 g = { from, 0, dir };
                 break;
@@ -225,8 +145,7 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
     }
     // 元の速さなら粒はそろっているので、4 重のハン窓の和 2 で割る。速さが違うと粒は互いに無関係（読み始めを散らす）になり、
     // 大きさは窓の 2 乗の和（1.5）の平方根で割るのが合う（割らないと残りが約 4 dB 小さくなる）。切り替えは 50 ms でなめらかに
-    // そろった粒の和は 2、無関係な粒の和は √1.5。散らす量で間をとる
-    const float target = (float) (1.0 / (2.0 * (1.0 - amount) + 1.2247449 * amount));
+    const float target = std::abs(std::abs(advance) - readStep) > 0.01 * readStep ? 0.8164966f : 0.5f;
     residualGain += (target - residualGain) * gainCoef;
     // 高さを変えるときは、有声の所の残りを弱める：有声の所の残りには、倍音で表しきれなかった元の高さの成分が入っていて、
     // 高さを変えると元の高さの影として聞こえる（2026-12-12 夜。そろわない倍音を残りに回したので、残りが −17 → −11.7 dB に増えた）。

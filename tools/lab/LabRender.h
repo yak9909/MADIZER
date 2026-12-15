@@ -64,13 +64,11 @@ struct MethodParams
     int harmonics = 512;
     double noise = 1.0;        // 0〜2
     // Additive
-    int noiseSource = 1;       // 0 Bands、1 Residual（2026-12-15 のユーザーの評価で Residual を初期値に）
-    double blurMs = 0.0;       // Additive と Resynth
+    // 2026-12-16：ユーザーの指示で Resynth・Additive を 12/15 夕の聞き比べのときの形に戻した（Residual の初期値・アタック・
+    // Resynth の BLUR と SPEED 100% 付近の扱いは外した）
+    int noiseSource = 0;       // 0 Bands、1 Residual
+    double blurMs = 0.0;       // Additive
     int phase = 0;             // 0 Source、1 Random、2 Zero
-    // Resynth：SPEED 100% 付近の残りの扱い。0 なめらかに近づける（案。99% を 100% に近づける）、1 プラグインの今（1% より
-    // ずれたら全部散らす）、2 いつも散らす（前の案。100% で大きく劣化した）
-    int exactAtNatural = 0;
-    double attackMs = 15.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
     // Harmor 式（値は仮。LabHarmor.h）
     double harmorSharp = 1.0;      // -1〜+1：位相の直しの強さ（2 乗）と、負は立ち上がりだけ・正は立ち上がり＋山へのそろえ
     int harmorKeepEvery = 4;       // ビンを何本に 1 本残すか（4：行の間隔 約 86 Hz、2：約 43 Hz）
