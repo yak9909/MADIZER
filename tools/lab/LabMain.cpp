@@ -353,8 +353,6 @@ public:
                     addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
                     addCombo(i, U8("始めの位相"), { U8("元の位相"), U8("ばらばら"), "0" }, 0, [&p](int v) { p.phase = v; });
                     addSlider(i, U8("アタック ms（頭だけ元の残り）"), 0, 120, 1, 15, [&p](double v) { p.attackMs = v; });
-                    addSlider(i, U8("山にそろえる %（Harmor 案）"), 0, 100, 1, 100, [&p](double v) { p.phaseLock = v / 100.0; });
-                    addSlider(i, U8("頭で元の位相へ %（Harmor 案）"), 0, 100, 1, 100, [&p](double v) { p.onsetPull = v / 100.0; });
                     break;
                 default:
                     break;

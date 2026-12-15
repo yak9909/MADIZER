@@ -703,14 +703,12 @@ TEST_CASE("Lab: Resynth at SPEED 100% joins 99% when it stays resynthesis (diagn
         lab::Globals g;
         g.from = file == juce::File() ? 0.2 : 0.05;
         g.to = file == juce::File() ? 0.8 : 0.1;
-        for (const auto method : { lab::Method::resynth, lab::Method::additive })
-        {
         const auto render = [&](double speed, int exact) {
             lab::Globals s = g;
             s.speed = speed;
             lab::MethodParams p;
             p.exactAtNatural = exact;
-            return lab::render(method, m, s, p, rate, cancel);
+            return lab::render(lab::Method::resynth, m, s, p, rate, cancel);
         };
         const auto ref = render(refSpeed, 0);
         const auto match = [&](const juce::AudioBuffer<float>& out, double speed) {
@@ -745,8 +743,7 @@ TEST_CASE("Lab: Resynth at SPEED 100% joins 99% when it stays resynthesis (diagn
         const auto name = file == juce::File() ? juce::String("vaiueo2d") : file.getFileName();
         std::cout << name << " vs 99%: 100% resynthesis " << match(render(1.0, 0), 1.0) << ", 100% source (plugin) "
                   << match(render(1.0, 1), 1.0) << ", 98% " << match(render(0.98, 0), 0.98) << ", 99% again (other grains) "
-                  << match(render(0.99, 0), 0.99) << " (method " << (int) method << ")\n";
-        }
+                  << match(render(0.99, 0), 0.99) << "\n";
     }
 }
 
@@ -855,45 +852,4 @@ TEST_CASE("Lab: with the Lab defaults, Resynth at SPEED 100% and the original ke
     }
     std::cout << "lab resynth 100% vs resample: " << 10.0 * std::log10(d / e + 1e-30) << " dB\n";
     CHECK(10.0 * std::log10(d / e + 1e-30) < -40.0);
-}
-
-TEST_CASE("Lab: Additive phase lock and onset pull bring it closer to the source (diagnostic, 2026-12-16)", "[.][diag]")
-{
-    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
-    {
-        const auto m = loadVoice(file);
-        if (m.analysis == nullptr)
-            continue;
-        std::atomic<bool> cancel { false };
-        lab::Globals g;
-        g.from = file == juce::File() ? 0.2 : 0.05;
-        g.to = file == juce::File() ? 0.8 : 0.1;
-        const auto res = lab::render(lab::Method::resample, m, g, {}, m.sampleRate, cancel);
-        const auto name = file == juce::File() ? juce::String("vaiueo2d") : file.getFileName();
-        for (const auto [lock, pull] : { std::pair { 0.0, 0.0 }, { 1.0, 0.0 }, { 0.0, 1.0 }, { 1.0, 1.0 }, { 0.0, 2.0 }, { 1.0, 2.0 } })
-        {
-            lab::MethodParams p;
-            p.phaseLock = lock;
-            p.onsetPull = pull;
-            const auto add = lab::render(lab::Method::additive, m, g, p, m.sampleRate, cancel);
-            // 20 ms ごとの相関（時刻はそろっている。ずらさない）の平均と、差のエネルギー
-            const int win = (int) (0.02 * m.sampleRate);
-            double sum = 0.0, e = 0.0, d = 0.0;
-            int count = 0;
-            for (int w = 0; (w + 1) * win <= juce::jmin(res.getNumSamples(), add.getNumSamples()); ++w)
-            {
-                double ab = 0.0, aa = 0.0, bb = 0.0;
-                for (int i = w * win; i < (w + 1) * win; ++i)
-                {
-                    const double a = res.getSample(0, i), b = add.getSample(0, i);
-                    ab += a * b, aa += a * a, bb += b * b;
-                    e += a * a, d += (a - b) * (a - b);
-                }
-                if (aa > 1e-9 && bb > 1e-9)
-                    sum += ab / std::sqrt(aa * bb), ++count;
-            }
-            std::cout << name << " additive lock " << lock << " pull " << pull << ": correlation with the source " << sum / juce::jmax(1, count)
-                      << ", difference " << 10.0 * std::log10(d / e) << " dB\n";
-        }
-    }
 }

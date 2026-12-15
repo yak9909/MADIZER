@@ -116,7 +116,6 @@ void AdditiveSynth::prepare(double rate)
     tmpB.assign(k, 0.0f);
     tmpC.assign(k, 0.0f);
     tmpPhase.assign(k, 0.0f);
-    tmpPhaseB.assign(k, 0.0f);
     for (int b = 0; b < bands; ++b)
     {
         const auto c = design(hostRate, b);
@@ -214,14 +213,6 @@ double AdditiveSynth::targetsAt(const HarmonicModel& m, const NoiseBands* noise,
 void AdditiveSynth::update(const HarmonicModel& m, const NoiseBands* noise, double position, const Settings& s)
 {
     double f0 = targetsAt(m, noise, position, s, ampTarget.data(), gainTarget.data());
-    // 基本波の速さを Φ の傾き（その刻みの間の位相の進み＝瞬時周波数）から取る（Harmor が測った瞬時周波数で発振器を回すのにあたる）。
-    // F0 をつないだ値で回すと Φ から少しずつずれ、SPEED 100% でも元の音の波形からずれていった（2026-12-16 に測った）
-    if (s.followPhaseSlope && f0 > 0.0 && s.blendWeight <= 0.0f)
-    {
-        const double omega = m.omegaAt(position);
-        if (omega > 0.0)
-            f0 = omega * m.sampleRate / twoPi;
-    }
     if (s.blendWeight > 0.0f)
     {
         // ループの継ぎ目：もう 1 つの位置の表と混ぜる（大きさは直線、F0 は両方が有声なら直線）
@@ -268,46 +259,6 @@ void AdditiveSynth::update(const HarmonicModel& m, const NoiseBands* noise, doub
             osc[(size_t) k] = std::polar(1.0, (double) (k + 1) * base);
     }
     active = newActive;
-    // 位相のそろえ（Settings の説明）
-    if ((s.relativeLock > 0.0f || s.absolutePull > 0.0f) && active > 0 && m.frames() > 0)
-    {
-        double alpha = 0.0;
-        const int frame = m.frameFor(position, alpha);
-        const int fa = juce::jlimit(0, m.frames() - 1, frame), fb = juce::jlimit(0, m.frames() - 1, frame + 1);
-        HarmonicTableBuilder::Params p;
-        p.pitchScale = s.pitchScale;
-        p.formant = s.formant;
-        p.harmonics = s.harmonics;
-        p.nyquistHz = 0.45 * hostRate;
-        const auto wrap = [](double x) { return x - twoPi * std::floor(x / twoPi + 0.5); };
-        // θ_k は前後の刻みの値を、割合で（2π の飛びを避けて）つなぐ。一番近い刻みだけだと、刻みが変わるたびに目標が跳ぶ
-        int count = HarmonicTableBuilder::partials(m, fa, p, tmpC.data(), tmpPhase.data(), (int) tmpC.size());
-        const int countB = HarmonicTableBuilder::partials(m, fb, p, tmpB.data(), tmpPhaseB.data(), (int) tmpB.size());
-        for (int k = 0; k < juce::jmin(count, countB); ++k)
-            tmpPhase[(size_t) k] = (float) (tmpPhase[(size_t) k] + alpha * wrap(tmpPhaseB[(size_t) k] - tmpPhase[(size_t) k]));
-        if (count == 0 && countB > 0)
-        {
-            count = countB;
-            std::copy(tmpPhaseB.begin(), tmpPhaseB.begin() + countB, tmpPhase.begin());
-        }
-        if (count > 0)
-        {
-            double base = std::arg(osc[0]);
-            if (s.absolutePull > 0.0f && std::abs(s.pitchScale - 1.0) < 1e-9)
-                base += (double) juce::jlimit(0.0f, 1.0f, s.absolutePull) * wrap(m.phaseAt(position) + tmpPhase[0] - base);
-            osc[0] = std::polar(1.0, base);
-            // 山にそろえるのは時定数 5 ms（仮）で少しずつ寄せる（一気に合わせると、読む位置が跳んだ所で倍音の位相が跳ぶ）。
-            // 頭で元の位相へ寄せるのは呼ぶ側の重みのまま
-            const double lockRate = 1.0 - std::exp(-(double) block / (0.005 * hostRate));
-            const double w = juce::jlimit(0.0, 1.0, juce::jmax((double) s.relativeLock * lockRate, (double) s.absolutePull));
-            for (int k = 1; k < juce::jmin(active, count); ++k)
-            {
-                const double current = std::arg(osc[(size_t) k]);
-                const double target = (double) (k + 1) * (base - tmpPhase[0]) + tmpPhase[(size_t) k];
-                osc[(size_t) k] = std::polar(1.0, current + w * wrap(target - current));
-            }
-        }
-    }
     for (int k = 0; k < active; ++k)
         osc[(size_t) k] /= std::abs(osc[(size_t) k]);   // 掛け算の誤差で大きさがずれないように
 

@@ -50,15 +50,6 @@ public:
         // （発振器は回したまま、表だけをループの頭の手前へ移していく。Lab の Spec のループ。2026-12-15）
         double blendPosition = 0.0;
         float blendWeight = 0.0f;
-        // 位相のそろえ（2026-12-15。Harmor の再合成の解析に学んだ。~/research/plugin-analysis/harmor-resynth-notes.md）：
-        // relativeLock：倍音 k の位相を「k × 基本波の今の位相 ＋ 元の音の θ_k」へ、大きさを決め直すたびにこの割合で寄せる
-        //   （Harmor が山に属するビンを山の位相にそろえるのにあたる。声の波形の形を保つ）。
-        // absolutePull：基本波の位相を元の音の Φ（読む位置の所）へこの割合で寄せる（高さを変えていないときだけ。
-        //   Harmor が立ち上がりのビンを画像の位相へ寄せるのにあたる。呼ぶ側が発音の頭の近くで大きくする）。
-        // どちらも速さによらず同じ処理（SPEED 100% だけの特別な道を作らない）
-        float relativeLock = 0.0f;
-        float absolutePull = 0.0f;
-        bool followPhaseSlope = true;   // 基本波の速さを Φ の傾き（瞬時周波数）から取る（false なら刻みの F0 をつなぐ。前の作り）
     };
 
     void prepare(double hostRate);
@@ -77,7 +68,7 @@ private:
     double lastF0 = 0.0;
     std::vector<std::complex<double>> osc, step;   // 倍音ごとの今の位相と 1 サンプルの回転
     std::vector<float> amp, ampTarget, ampFrom;    // 倍音ごとの大きさ（ならしたもの）、目標、ブロックの頭の値
-    std::vector<float> tmpA, tmpB, tmpC, tmpPhase, tmpPhaseB;
+    std::vector<float> tmpA, tmpB, tmpC, tmpPhase;
     int active = 0;   // 鳴らしている倍音の数
     int blockPos = 0;
     bool started = false;

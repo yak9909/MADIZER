@@ -69,8 +69,6 @@ struct MethodParams
     // Resynth：SPEED 100% 付近の残りの扱い。0 なめらかに近づける（案。99% を 100% に近づける）、1 プラグインの今（1% より
     // ずれたら全部散らす）、2 いつも散らす（前の案。100% で大きく劣化した）
     int exactAtNatural = 0;
-    // Additive の位相のそろえ（Harmor の再合成の解析に学んだ案。値は仮）：山にそろえる割合、頭で元の位相へ寄せる割合
-    double phaseLock = 1.0, onsetPull = 1.0;
     double attackMs = 15.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
 };
 
