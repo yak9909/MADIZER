@@ -86,6 +86,13 @@ KEY [-24..+24 st]  SPEED [10..200 %]  KEEP [0..100 %]  SHIFT [-12..+12 st]  FROM
 - Additive のアタック（「アタック ms（頭だけ元の残り）」、初期値 15 ms）：ループで一度折り返したあとはかけない（押し続けた音でアタックが鳴るのは鳴らし始めの 1 回だけ）。帯域の雑音のとき、発音の頭（解析の onsets）の 3 ms 手前から、頭のあと attack ms までは倍音でない成分を元の残り（今の Resynth と同じ粒）にし、そのあと attack/2 で帯域の雑音へ戻す。測った値（調べ用テスト `Lab: how much attack ...`。頭のあと 20 ms の 1 次の差のエネルギー ÷ 前後 200 ms のエネルギー、元の音との差）：test_A でアタックなし +6.4 dB、15 ms +0.06 dB、30 ms +0.15 dB、60 ms +0.31 dB（Resynth は 0 dB）。vaiueo2d はアタックなし +2.2 dB、30 ms −1.0 dB。アタックなしでも頭の高い成分は元より多かったので、「頭がなまる」という見立てはこの測り方では確かめられていない。言えるのは、15 ms 以上で頭の音が元の音（Resynth）にそろうところまで。KEY +7 では、元の残りが元の高さを持ち込む（test_A の発音の頭の窓で、出力のうち元の音と相関する割合：アタックなし 0.04%、15 ms 1.1%、30 ms 2.8%）。そのため初期値は 15 ms にした。
 - テスト `Lab loops: Wave and Spec find loops, ...`：vaiueo2d の範囲 25〜75% で、Wave の 1 番は 163 サンプル（F0 136 Hz の周期どおり）、4 周期も周期の 4 倍。Spec は 0.267〜0.343 秒。Wave のループで 1 秒書き出すと、継ぎ目の隣どうしの差は全体の 99.5 パーセンタイルの 1.5 倍以下（Resample 0.003 対 0.052、Additive 0.029 対 0.096）。Spec のループの Additive も同じ（0.038 対 0.092）。KEY +7・SPEED 50%（調べ用テスト `Lab: loops and the attack at KEY +7 ...`）：vaiueo2d の Wave のループはどの方式も 1 倍未満（Resynth 0.95 倍）。Spec のループでは Resynth が 2.3 倍（Resynth にはループのつなぎの工夫がない。プラグインと同じ）、ほかは 1 倍未満。テスト `Lab loops: the attack sounds only before the first wrap`。
 
+## 5-3. Resynth の BLUR と継ぎ目（2026-12-15 夜）
+ユーザーの評価：「Additive の NOISE の作り方は元の残りが良い。BLUR ms はとても良い。Resynth にも同じのを追加できるなら Resynth だけを採りたい。できなければ Additive も選択肢に。Additive のループは Resynth より綺麗。周期の数はいらない」。
+- `Resynth::Settings` に `blurSeconds`（倍音の大きさを、刻みが進むたびに 1 次の平滑でならす。時定数はホストの時間。位相は元のまま）と、ループの継ぎ目の混ぜ合わせ（`blendPosition`・`blendWeight`。大きさは直線、位相は複素数の和の向き）を足した。表は `HarmonicTableBuilder::buildFrom`（倍音の大きさと位相の並びから作る）で作る。どちらも 0 なら今までと同じ通り道（プラグインの音は変わらない。`[resynth]` のテストが通る）。
+- Lab：Resynth の行に「BLUR ms」、継ぎ目 ms は Additive と Resynth の両方に効く。Additive の NOISE の作り方の初期値は「元の残り」。周期の数は画面から外した（Wave はいつも 1 周期）。
+- 測った値（テスト `Lab: Resynth with BLUR, ...`、vaiueo2d）：BLUR 100 ms で元の Resynth との差 −5.1 dB・音量 −0.5 dB。Spec のループの継ぎ目の跳び（全体の 99.5 パーセンタイルとの比）：継ぎ目 0 ms で 3.3 倍（BLUR 100 ms で 2.5 倍）、継ぎ目 30 ms で 0.55 倍。
+- 声のループの調べ（`~/research/voice-loop-sustain/`、詳細レポート `digest.html`）：Bonada 2008 の博士論文は、持続を「ゆっくり動く平均」と「そこからの揺らぎのテンプレート」に分け、テンプレートをループの始まりと終わりを毎回ランダムにしてループする（10688〜10694 行）。Quatieri らは、高さのなめらかな成分と揺らぎを分けて別々に伸ばす。KVR では、倍音の大きさの軌跡をならして持続させる案（SMS）が挙がっている。
+
 ## 6. 試験の進め方
 1. Lab を作り、vaiueo2d とユーザーの素材で鳴ることを確かめる。Lab の今の方式の音が、テストの書き出しと同じになることも確かめる。
 2. ユーザーに渡し、聞き比べの観点を伝える。
