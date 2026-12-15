@@ -75,6 +75,8 @@ public:
     };
     // 刻み frame の 1 周期（table は tableSize）。倍音がなければ 0 で埋めて false
     bool build(const HarmonicModel& m, int frame, const Params& p, float* table);
+    // 倍音 k（1〜n）の大きさと位相の並びから 1 周期を作る（partials と同じ形。Resynth の BLUR・ループの継ぎ目。2026-12-15）
+    bool buildFrom(const float* amps, const float* phases, int n, float* table);
     // build と同じ式で、倍音 k（1〜返り値）の大きさと位相を出す（read で読んだ値が Σ amps[k−1]·cos(k·φ + phases[k−1]) になる）。
     // 倍音の少ない高い音で、逆 FFT の代わりに直接足すため（GRAIN の PERIOD の粒。2026-12-13）。maxCount は tableSize / 2 あれば足りる
     static int partials(const HarmonicModel& m, int frame, const Params& p, float* amps, float* phases, int maxCount);

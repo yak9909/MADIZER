@@ -341,11 +341,12 @@ public:
                 case Method::resynth:
                     addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
                     addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
+                    addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
                     break;
                 case Method::additive:
                     addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
                     addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
-                    addCombo(i, U8("NOISE の作り方"), { U8("帯域の雑音（案）"), U8("元の残り（今の Resynth と同じ）") }, 0,
+                    addCombo(i, U8("NOISE の作り方"), { U8("帯域の雑音"), U8("元の残り（今の Resynth と同じ）") }, 1,
                              [&p](int v) { p.noiseSource = v; });
                     addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
                     addCombo(i, U8("始めの位相"), { U8("元の位相"), U8("ばらばら"), "0" }, 0, [&p](int v) { p.phase = v; });
@@ -430,9 +431,6 @@ public:
             c = cell(190);
             loopLabels[0]->setBounds(c.removeFromTop(18));
             finderBox.setBounds(c.removeFromTop(26));
-            c = cell(100);
-            loopLabels[1]->setBounds(c.removeFromTop(18));
-            cyclesBox.setBounds(c.removeFromTop(26));
             c = cell(70);
             detectButton.setBounds(c.withTrimmedTop(18).removeFromTop(26));
             c = cell(36);
@@ -619,20 +617,20 @@ private:
         addAndMakeVisible(finderBox);
         cyclesBox.addItemList({ "1", "2", "4", "8" }, 1);
         cyclesBox.setSelectedItemIndex(0, juce::dontSendNotification);
-        cyclesBox.setWantsKeyboardFocus(false);
-        addAndMakeVisible(cyclesBox);
+        cyclesBox.setWantsKeyboardFocus(false);   // 周期の数は使わない（2026-12-15 のユーザーの判断。いつも 1 周期）
         addButton(detectButton, U8("検出"), [this] { detectLoop(); });
         addButton(prevButton, U8("◀"), [this] { stepCandidate(-1); });
         addButton(nextButton, U8("▶"), [this] { stepCandidate(1); });
         candidateLabel.setText(U8("候補なし"), juce::dontSendNotification);
         addAndMakeVisible(candidateLabel);
-        const char* names[] = { "検出のしかた", "周期の数（Wave）", "鳴らす長さ 秒", "FADE %（Resample・STRETCH）", "継ぎ目 ms（Additive）" };
+        const char* names[] = { "検出のしかた", "周期の数（Wave）", "鳴らす長さ 秒", "FADE %（Resample・STRETCH）", "継ぎ目 ms（Additive・Resynth）" };
         for (size_t k = 0; k < loopLabels.size(); ++k)
         {
             loopLabels[k] = std::make_unique<juce::Label>();
             loopLabels[k]->setText(U8(names[k]), juce::dontSendNotification);
             loopLabels[k]->setFont(juce::FontOptions(fontName, 12.0f, juce::Font::plain));
-            addAndMakeVisible(*loopLabels[k]);
+            if (k != 1)
+                addAndMakeVisible(*loopLabels[k]);
         }
         const double ranges[3][4] = { { 1, 10, 0.5, 4 }, { 0, 50, 1, 0 }, { 0, 200, 1, 30 } };
         for (size_t k = 0; k < loopSliders.size(); ++k)
@@ -682,7 +680,7 @@ private:
         const double segN = seg.material->audio.getNumSamples(), scale = seg.to - seg.from;
         const auto local = toSegment(g, seg);
         const auto finder = (LoopFinder) finderBox.getSelectedItemIndex();
-        const int cycles = cyclesBox.getText().getIntValue();
+        const int cycles = 1;
         const auto found = findLoops(finder, *seg.material, local.from * segN, local.to * segN, cycles);
         candidates.clear();
         for (const auto& f : found)

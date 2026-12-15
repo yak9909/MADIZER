@@ -59,8 +59,8 @@ struct MethodParams
     int harmonics = 512;
     double noise = 1.0;        // 0〜2
     // Additive
-    int noiseSource = 0;       // 0 Bands、1 Residual
-    double blurMs = 0.0;
+    int noiseSource = 1;       // 0 Bands、1 Residual（2026-12-15 のユーザーの評価で Residual を初期値に）
+    double blurMs = 0.0;       // Additive と Resynth
     int phase = 0;             // 0 Source、1 Random、2 Zero
     double attackMs = 15.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
 };

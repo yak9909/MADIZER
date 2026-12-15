@@ -294,12 +294,23 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         s.sourcePerHost = natural;
         s.harmonics = p.harmonics;
         s.noise = (float) p.noise;
+        s.blurSeconds = p.blurMs / 1000.0;
+        // ループの継ぎ目（Additive と同じ「継ぎ目 ms」）
+        const double loopLength = path.loopEnd - path.loopStart;
+        const double spectFade = path.loop ? juce::jmin(g.spectFadeSeconds * m.sampleRate, 0.5 * loopLength, path.loopStart) : 0.0;
         for (int i = 0; i < len; ++i)
         {
             if ((i & 4095) == 0 && cancel)
                 return {};
+            const double pos = path.at(i);
+            s.blendWeight = 0.0f;
+            if (spectFade >= 1.0 && pos >= path.loopEnd - spectFade)
+            {
+                s.blendPosition = pos - loopLength;
+                s.blendWeight = (float) ((pos - (path.loopEnd - spectFade)) / spectFade);
+            }
             float l = 0.0f, rr = 0.0f;
-            rs.next(model, path.at(i), advance, s, l, rr);
+            rs.next(model, pos, advance, s, l, rr);
             out.setSample(0, i, l);
             out.setSample(1, i, rr);
         }
