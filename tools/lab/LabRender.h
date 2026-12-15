@@ -49,6 +49,7 @@ enum class Method
     psola,
     resynth,
     additive,
+    harmor,   // Harmor 式（2026-12-16。LabHarmor.h）
     count
 };
 
@@ -70,6 +71,13 @@ struct MethodParams
     // ずれたら全部散らす）、2 いつも散らす（前の案。100% で大きく劣化した）
     int exactAtNatural = 0;
     double attackMs = 15.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
+    // Harmor 式（値は仮。LabHarmor.h）
+    double harmorSharp = 1.0;      // -1〜+1：位相の直しの強さ（2 乗）と、負は立ち上がりだけ・正は立ち上がり＋山へのそろえ
+    int harmorKeepEvery = 4;       // ビンを何本に 1 本残すか（4：行の間隔 約 86 Hz、2：約 43 Hz）
+    double harmorHopMs = 6.0;      // 刻みの間隔
+    bool harmorTransientLock = true;
+    int harmorUpdateSamples = 64;  // 発振器を直す間隔
+    double harmorLockReference = 1.0;    // 山の仲間をそろえる重みが最大になる振幅（重みは振幅に比例。2026-12-16 に測って決めた）
 };
 
 // 出力 i 番目のサンプルで読む素材の位置（ループの折り返しつき）

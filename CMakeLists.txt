@@ -130,6 +130,7 @@ add_executable(madizer_tests
     tests/RenderTool.cpp
     tests/LabTests.cpp
     tools/lab/LabRender.cpp
+    tools/lab/LabHarmor.cpp
     tools/lab/LabLoop.cpp
     tools/lab/LabSustain.cpp)
 
@@ -141,6 +142,7 @@ target_compile_definitions(madizer_tests PRIVATE $<TARGET_PROPERTY:MADIZER,COMPI
 add_executable(madizer_lab WIN32
     tools/lab/LabMain.cpp
     tools/lab/LabRender.cpp
+    tools/lab/LabHarmor.cpp
     tools/lab/LabLoop.cpp
     tools/lab/LabSustain.cpp)
 target_link_libraries(madizer_lab PRIVATE MADIZER signalsmith-stretch)

@@ -1,4 +1,5 @@
 #include "LabRender.h"
+#include "LabHarmor.h"
 #include "LabSustain.h"
 
 #include "core/HarmonicModel.h"
@@ -304,6 +305,37 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
                 out.setSample(c, i, fade.read(m, c, pos));
         }
         return out;
+    }
+
+    if (method == Method::harmor)
+    {
+        // Harmor 式：倍音のモデルを使わず、範囲（ループなら範囲全体）の STFT の画像を作って鳴らす
+        const auto span = spanOf(m, g);
+        harmor::AnalysisSettings as;
+        as.keepEvery = p.harmorKeepEvery;
+        as.hopSeconds = p.harmorHopMs / 1000.0;
+        const auto image = harmor::analyse(m.audio, m.sampleRate, span.start, span.end, as, cancel);
+        if (cancel || image.rows == 0)
+            return {};
+        std::vector<double> at((size_t) len + 1);
+        Positions positions(m, g, path);
+        for (auto& v : at)
+        {
+            double bp = 0.0;
+            float w = 0.0f;
+            positions.next(v, bp, w);
+        }
+        harmor::PlaySettings ps;
+        ps.pitchScale = r;
+        ps.formant = f;
+        ps.sharp = p.harmorSharp;
+        ps.transientLock = p.harmorTransientLock;
+        ps.updateSamples = p.harmorUpdateSamples;
+        ps.lockReference = p.harmorLockReference;
+        ps.loop = path.loop;
+        ps.loopStart = path.loopStart;
+        ps.loopEnd = path.loopEnd;
+        return harmor::render(image, len, [&at](int i) { return at[(size_t) juce::jmin(i, (int) at.size() - 1)]; }, outRate, ps, cancel);
     }
 
     if (m.analysis == nullptr || m.analysis->harmonic == nullptr)

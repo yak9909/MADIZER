@@ -853,3 +853,98 @@ TEST_CASE("Lab: with the Lab defaults, Resynth at SPEED 100% and the original ke
     std::cout << "lab resynth 100% vs resample: " << 10.0 * std::log10(d / e + 1e-30) << " dB\n";
     CHECK(10.0 * std::log10(d / e + 1e-30) < -40.0);
 }
+
+namespace
+{
+// 20 ms ごとの相関（時刻はそろっている。ずらさない）の平均
+double windowedCorrelation(const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, double rate)
+{
+    const int win = (int) (0.02 * rate);
+    double sum = 0.0;
+    int count = 0;
+    for (int w = 0; (w + 1) * win <= juce::jmin(a.getNumSamples(), b.getNumSamples()); ++w)
+    {
+        double ab = 0.0, aa = 0.0, bb = 0.0;
+        for (int i = w * win; i < (w + 1) * win; ++i)
+        {
+            const double x = a.getSample(0, i), y = b.getSample(0, i);
+            ab += x * y, aa += x * x, bb += y * y;
+        }
+        if (aa > 1e-9 && bb > 1e-9)
+            sum += ab / std::sqrt(aa * bb), ++count;
+    }
+    return sum / juce::jmax(1, count);
+}
+
+double rmsOf(const juce::AudioBuffer<float>& b)
+{
+    double e = 0.0;
+    for (int i = 0; i < b.getNumSamples(); ++i)
+        e += (double) b.getSample(0, i) * b.getSample(0, i);
+    return std::sqrt(e / juce::jmax(1, b.getNumSamples()));
+}
+} // namespace
+
+TEST_CASE("Lab Harmor: at SPEED 100% and the original key it follows the source, and the phase steering is what does it (2026-12-16)", "[lab]")
+{
+    const auto m = loadVoice();
+    if (m.audio.getNumSamples() == 0)
+        SKIP("external/World/test/vaiueo2d.wav がない");
+    const std::atomic<bool> cancel { false };
+    lab::Globals g;
+    g.from = 0.2;
+    g.to = 0.8;
+    const auto res = lab::render(lab::Method::resample, m, g, {}, m.sampleRate, cancel);
+    lab::MethodParams p;
+    const auto harm = lab::render(lab::Method::harmor, m, g, p, m.sampleRate, cancel);
+    REQUIRE(harm.getNumSamples() == res.getNumSamples());
+    p.harmorSharp = 0.0;
+    const auto free = lab::render(lab::Method::harmor, m, g, p, m.sampleRate, cancel);
+    p.harmorSharp = -1.0;
+    const auto onsetsOnly = lab::render(lab::Method::harmor, m, g, p, m.sampleRate, cancel);
+    const double c = windowedCorrelation(res, harm, m.sampleRate), c0 = windowedCorrelation(res, free, m.sampleRate),
+                 cA = windowedCorrelation(res, onsetsOnly, m.sampleRate);
+    const double level = 20.0 * std::log10(rmsOf(harm) / rmsOf(res));
+    std::cout << "lab harmor vs source: correlation sharp +100 " << c << ", sharp -100 " << cA << ", sharp 0 " << c0 << ", level " << level
+              << " dB\n";
+    CHECK(c > 0.9);
+    CHECK(c > c0);
+    CHECK(std::abs(level) < 1.5);
+
+    // 99% は 100% とつながる（100% だけの特別な道はない）
+    lab::Globals slow = g;
+    slow.speed = 0.99;
+    p.harmorSharp = 1.0;
+    const auto s99 = lab::render(lab::Method::harmor, m, slow, p, m.sampleRate, cancel);
+    std::cout << "lab harmor 99% vs source: " << windowedCorrelation(res, s99, m.sampleRate) << "\n";
+}
+
+TEST_CASE("Lab Harmor: how close is each setting to the source at SPEED 100%? (diagnostic, 2026-12-16)", "[.][diag]")
+{
+    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
+    {
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        const std::atomic<bool> cancel { false };
+        lab::Globals g;
+        g.from = file == juce::File() ? 0.2 : 0.05;
+        g.to = file == juce::File() ? 0.8 : 0.1;
+        const auto res = lab::render(lab::Method::resample, m, g, {}, m.sampleRate, cancel);
+        const auto name = file == juce::File() ? juce::String("vaiueo2d") : file.getFileName();
+        for (const double sharp : { -1.0, -0.5, 0.0, 0.5, 1.0 })
+            for (const double ref : { 0.01, 0.1, 1.0 })
+                for (const int keep : { 4, 2 })
+                {
+                    if (sharp <= 0.0 && ref != 0.01)
+                        continue;
+                    lab::MethodParams p;
+                    p.harmorSharp = sharp;
+                    p.harmorLockReference = ref;
+                    p.harmorKeepEvery = keep;
+                    const auto out = lab::render(lab::Method::harmor, m, g, p, m.sampleRate, cancel);
+                    std::cout << name << " harmor sharp " << sharp << " lockRef " << ref << " keep " << keep << ": correlation "
+                              << windowedCorrelation(res, out, m.sampleRate) << ", level " << 20.0 * std::log10(rmsOf(out) / rmsOf(res)) << " dB\n";
+                }
+    }
+}

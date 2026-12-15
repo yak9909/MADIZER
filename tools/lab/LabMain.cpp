@@ -34,6 +34,7 @@ juce::String methodName(Method m)
         case Method::psola: return "3  PSOLA";
         case Method::resynth: return U8("4  Resynth（今）");
         case Method::additive: return U8("5  Additive（案：加算合成）");
+        case Method::harmor: return U8("6  Harmor 式（案）");
         default: return "";
     }
 }
@@ -47,6 +48,7 @@ const char* methodFileName(Method m)
         case Method::psola: return "3_psola";
         case Method::resynth: return "4_resynth";
         case Method::additive: return "5_additive";
+        case Method::harmor: return "6_harmor";
         default: return "";
     }
 }
@@ -233,7 +235,7 @@ private:
 
 bool needsAnalysis(Method m)
 {
-    return m != Method::resample && m != Method::stretch;
+    return m != Method::resample && m != Method::stretch && m != Method::harmor;   // Harmor 式は自分で STFT を作る
 }
 
 struct Row
@@ -354,6 +356,15 @@ public:
                     addCombo(i, U8("始めの位相"), { U8("元の位相"), U8("ばらばら"), "0" }, 0, [&p](int v) { p.phase = v; });
                     addSlider(i, U8("アタック ms（頭だけ元の残り）"), 0, 120, 1, 15, [&p](double v) { p.attackMs = v; });
                     break;
+                case Method::harmor:
+                    addSlider(i, U8("SHARP %（−：立ち上がりだけ ＋：山にもそろえる）"), -100, 100, 1, 100, [&p](double v) { p.harmorSharp = v / 100.0; });
+                    addCombo(i, U8("行の間隔"), { U8("ビン 4 本に 1 本（約 86 Hz）"), U8("2 本に 1 本（約 43 Hz）") }, 0,
+                             [&p](int v) { p.harmorKeepEvery = v == 0 ? 4 : 2; });
+                    addSlider(i, U8("刻み ms"), 2, 20, 0.5, 6, [&p](double v) { p.harmorHopMs = v; });
+                    addCombo(i, U8("立ち上がりの時間"), { U8("保つ（元の速さ）"), U8("SPEED のまま") }, 0, [&p](int v) { p.harmorTransientLock = v == 0; });
+                    addSlider(i, U8("直す間隔（サンプル）"), 8, 512, 8, 64, [&p](double v) { p.harmorUpdateSamples = (int) v; });
+                    addSlider(i, U8("山にそろえる基準（振幅）"), 0.01, 2, 0.01, 1, [&p](double v) { p.harmorLockReference = v; });
+                    break;
                 default:
                     break;
             }
@@ -362,7 +373,7 @@ public:
         deviceManager.initialiseWithDefaultDevices(0, 2);
         sourcePlayer.setSource(&player);
         deviceManager.addAudioCallback(&sourcePlayer);
-        setSize(1240, 896);
+        setSize(1240, 992);
         analyser.onStatus = [this](const juce::String& s) { setStatusAsync(s); };
         analyser.onDone = [this] { notify(); };
         analyser.startThread();
@@ -399,7 +410,7 @@ public:
         }
         g.setColour(juce::Colours::grey);
         g.setFont(juce::FontOptions(fontName, 13.0f, juce::Font::plain));
-        g.drawText(U8("数字キー 1〜5：方式を切り替えて鳴らす　Space：止める・鳴らす　Esc：頭へ　つまみを動かすと裏で書き出し直します（書き出し中は前の音）"),
+        g.drawText(U8("数字キー 1〜6：方式を切り替えて鳴らす　Space：止める・鳴らす　Esc：頭へ　つまみを動かすと裏で書き出し直します（書き出し中は前の音）"),
                    12, getHeight() - 26, getWidth() - 24, 20, juce::Justification::centredLeft);
         g.drawText(U8("波形：ドラッグで範囲を切り取る（黄色の端はつかめる）　クリック：そこから鳴らす　ホイール：拡大縮小（Shift：左右へ）　ダブルクリック：全体　下の帯：ドラッグでループ（緑の端はつかめる）"),
                    12, getHeight() - 46, getWidth() - 24, 20, juce::Justification::centredLeft);
