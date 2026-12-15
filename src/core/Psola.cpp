@@ -29,24 +29,37 @@ void Psola::reset()
     wet = -1.0;
 }
 
-bool Psola::voicedAt(const Source& source, double sourcePosition)
+double Psola::periodNear(const Source& source, double sourcePosition, double reach)
 {
     const auto& a = *source.analysis;
     if (a.pitchMarks.empty())
-        return false;
-    const float hz = a.f0At((int) sourcePosition);
-    if (hz <= 0.0f)
-        return false;
+        return 0.0;
     const bool fine = a.pitchMarkTimes.size() == a.pitchMarks.size();
     const auto markAt = [&](size_t i) { return fine ? a.pitchMarkTimes[i] : (double) a.pitchMarks[i]; };
     const auto it = std::lower_bound(a.pitchMarks.begin(), a.pitchMarks.end(), (int) std::floor(sourcePosition));
-    const size_t index = (size_t) (it - a.pitchMarks.begin());
-    double nearest = 1.0e300;
-    if (index < a.pitchMarks.size())
-        nearest = std::abs(markAt(index) - sourcePosition);
-    if (index > 0)
-        nearest = std::min(nearest, std::abs(markAt(index - 1) - sourcePosition));
-    return nearest <= a.sampleRate / hz;
+    size_t index = (size_t) (it - a.pitchMarks.begin());
+    if (index >= a.pitchMarks.size() || (index > 0 && std::abs(markAt(index - 1) - sourcePosition) < std::abs(markAt(index) - sourcePosition)))
+        index = index > 0 ? index - 1 : 0;
+    const double nearest = std::abs(markAt(index) - sourcePosition);
+    double period = 0.0;
+    const float hz = a.f0At((int) sourcePosition);
+    if (hz > 0.0f)
+        period = a.sampleRate / hz;
+    else if (reach > 1.0 && a.pitchMarks.size() > 1)
+    {
+        // F0 が 0 の所：近い方の隣の印との間隔を周期とみなす（離れすぎた印どうしは周期ではない）
+        const double next = index + 1 < a.pitchMarks.size() ? markAt(index + 1) - markAt(index) : 1.0e300;
+        const double previous = index > 0 ? markAt(index) - markAt(index - 1) : 1.0e300;
+        period = std::min(next, previous);
+        if (period > a.sampleRate / 50.0)
+            period = 0.0;
+    }
+    return period > 0.0 && nearest <= reach * period ? period : 0.0;
+}
+
+bool Psola::voicedAt(const Source& source, double sourcePosition, double reach)
+{
+    return periodNear(source, sourcePosition, reach) > 0.0;
 }
 
 void Psola::next(const Source& source, double sourcePosition, double advance, double pitchScale, double formantFactor,
@@ -60,20 +73,31 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
     const double natural = 1.0 / source.hostPerSource;   // 自然な速さ（出力 1 サンプルで進む素材のサンプル数）
     const bool naturalSpeed = std::abs(std::abs(advance) - natural) <= tolerance * natural;
     const bool identity = naturalSpeed && std::abs(pitchScale - 1.0) <= tolerance && std::abs(formantFactor - 1.0) <= tolerance;
-    // 無声の所を元の音にするのは自然な速さのときだけ（遅く読むと子音が低くなる。そのときは今までの乱数の粒）
-    const double target = identity || (naturalSpeed && ! voicedAt(source, sourcePosition)) ? 0.0 : 1.0;
+    // 無声の所を元の音にするのは自然な速さのときだけ（遅く読むと子音が低くなる。そのときは今までの乱数の粒）。
+    // 呼び出し元が時刻のそろった音を渡すとき（dryAtAnySpeed）は、どんな速さでも元の音
+    const bool dryUsable = naturalSpeed || tuning.dryAtAnySpeed;
+    const double target = identity || (dryUsable && ! voicedAt(source, sourcePosition, tuning.reach)) ? 0.0 : 1.0;
+    const double gainTarget = identity ? 1.0 : (double) tuning.unvoicedGain;
     if (wet < 0.0)
+    {
         wet = target;   // 鳴らし始めは目標の値から（START からちょうど鳴らす。D-105）
+        dryGain = gainTarget;
+    }
     else
     {
         const double hostRate = source.analysis->sampleRate * source.hostPerSource;
-        wet += (target - wet) * std::min(1.0, 1.0 / (dryFadeSeconds * hostRate));
+        const double k = std::min(1.0, 1.0 / (juce::jmax(1.0e-4, tuning.fadeSeconds) * hostRate));
+        wet += (target - wet) * k;
+        dryGain += (gainTarget - dryGain) * k;
         if (std::abs(target - wet) < 1.0e-6)
             wet = target;   // 落ち着いたらちょうど元の音（か粒の音）にする
+        if (std::abs(gainTarget - dryGain) < 1.0e-6)
+            dryGain = gainTarget;
     }
     const auto w = (float) wet;
-    left = dryLeft + w * (grainLeft - dryLeft);
-    right = dryRight + w * (grainRight - dryRight);
+    const auto g = (float) dryGain;
+    left = g * dryLeft + w * (grainLeft - g * dryLeft);
+    right = g * dryRight + w * (grainRight - g * dryRight);
 }
 
 namespace
@@ -137,18 +161,18 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
     for (int guard = 0; guard < 64; ++guard)
     {
         const double predicted = sourcePosition + (nextSynth - (double) outTime) * advance;
-        const float hz = a.f0At((int) predicted);
+        // 有声のときの周期（F0 から。Tuning::reach が 1 より大きければ、F0 が 0 の所も周期の位置の間隔から）
+        const double nearPeriod = periodNear(source, predicted, tuning.reach);
         double centre = predicted, spacing = 0.0, leftLimit = maxWidth, rightLimit = maxWidth;
         bool voiced = false;
-        if (hz > 0.0f && ! a.pitchMarks.empty())
+        if (nearPeriod > 0.0)
         {
-            const double period = fs / hz;
-            // 読む位置に一番近い元のマーク（Praat の PointProcess_getNearestIndex）。1 周期より離れていれば無声として扱う
+            const double period = nearPeriod;
+            // 読む位置に一番近い元のマーク（Praat の PointProcess_getNearestIndex）。reach 周期より離れていれば無声として扱う（periodNear で済み）
             const auto it = std::lower_bound(a.pitchMarks.begin(), a.pitchMarks.end(), (int) std::floor(predicted));
             size_t index = (size_t) (it - a.pitchMarks.begin());
             if (index >= a.pitchMarks.size() || (index > 0 && std::abs(markAt(index - 1) - predicted) < std::abs(markAt(index) - predicted)))
                 index = index > 0 ? index - 1 : 0;
-            if (std::abs(markAt(index) - predicted) <= period)
             {
                 voiced = true;
                 const double reach = 1.5 * period;

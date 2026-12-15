@@ -577,6 +577,86 @@ TEST_CASE("wavetables play at the key's pitch, from the sample or a built-in wav
     REQUIRE(makeWavetableFromAnalysis(*analyseSignal(noise(1.0, fs), fs)) == nullptr);
 }
 
+#include "core/AdditiveSynth.h"
+
+TEST_CASE("additive resynthesis follows the key, keeps the harmonic part, and stays clean when slowed (2026-12-15)", "[additive]")
+{
+    const double fs = 44100.0;
+    const auto x = sawtooth(220.0, 1.0, fs);
+    const auto a = analyse(bufferOf(x), fs, AnalysisSettings {});
+    REQUIRE(a->harmonic != nullptr);
+    const auto& m = *a->harmonic;
+    const auto bands = AdditiveSynth::buildNoiseBands(m);
+    const auto render = [&](double scale, double speed, float noise, int samples) {
+        AdditiveSynth synth;
+        synth.prepare(fs);
+        AdditiveSynth::Settings s;
+        s.pitchScale = scale;
+        s.noise = noise;
+        double position = 0.1 * fs;
+        synth.start(m, position, s);
+        std::vector<float> out((size_t) samples);
+        for (int i = 0; i < samples; ++i)
+        {
+            out[(size_t) i] = synth.next(m, bands.get(), position, s);
+            position += speed;
+        }
+        return out;
+    };
+    // 元の高さ・元の速さ：倍音の部分（元の音 − 残り）とよく似る（位相は鳴らし始めに元へ合わせ、そのあとは自由に回る）
+    // （頭の 50 ms で波形の相関。そのあとは位相が自由に回って少しずつずれるので、音量だけを見る）
+    const auto same = render(1.0, 1.0, 0.0f, (int) (0.5 * fs));
+    double xy = 0.0, xx = 0.0, yy = 0.0, hAll = 0.0, yAll = 0.0;
+    const float* res = m.residual.getReadPointer(0);
+    for (int i = 0; i < (int) same.size(); ++i)
+    {
+        const double h = (double) x[(size_t) i + 4410] - res[i + 4410];
+        if (i < 2205)
+        {
+            xy += h * same[(size_t) i];
+            xx += h * h;
+            yy += (double) same[(size_t) i] * same[(size_t) i];
+        }
+        hAll += h * h;
+        yAll += (double) same[(size_t) i] * same[(size_t) i];
+    }
+    const double corr = xy / std::sqrt(xx * yy);
+    std::cout << "additive 0 st: correlation with the harmonic part (first 50 ms) " << corr << ", level " << 10.0 * std::log10(yAll / hAll)
+              << " dB\n";
+    CHECK(corr > 0.95);
+    CHECK(std::abs(10.0 * std::log10(yAll / hAll)) < 1.5);
+    // キーの高さ
+    const auto up = render(std::pow(2.0, 7.0 / 12.0), 1.0, 0.0f, (int) (0.5 * fs));
+    CHECK(voicedMedian(track(PitchMethod::yin, up, fs)) == Catch::Approx(220.0 * std::pow(2.0, 7.0 / 12.0)).epsilon(0.02));
+    // SPEED 25%：くり返しがきれい（粒のくり返しがない）で、音量の揺れも小さい
+    const auto slow = render(1.0, 0.25, 0.0f, (int) (1.0 * fs));
+    const std::vector<float> body(slow.begin() + 4410, slow.end());
+    const double r = periodicity(body, fs / 220.0), ripple = loudnessRipple(body, fs / 220.0);
+    std::cout << "additive SPEED 25%: periodicity " << r << ", ripple " << ripple << "\n";
+    CHECK(r > 0.999);
+    CHECK(ripple < 0.02);
+    // 雑音：ノイズの素材なら、雑音だけで元に近い大きさ
+    const auto n = noise(1.0, fs);
+    const auto an = analyse(bufferOf(n), fs, AnalysisSettings {});
+    const auto nb = AdditiveSynth::buildNoiseBands(*an->harmonic);
+    AdditiveSynth synth;
+    synth.prepare(fs);
+    AdditiveSynth::Settings s;
+    synth.start(*an->harmonic, 0.0, s);
+    double ein = 0.0, eout = 0.0;
+    for (int i = 0; i < (int) (0.8 * fs); ++i)
+    {
+        const float v = synth.next(*an->harmonic, nb.get(), (double) i, s);
+        if (i > 2205)
+        {
+            eout += (double) v * v;
+            ein += (double) n[(size_t) i] * n[(size_t) i];
+        }
+    }
+    std::cout << "additive on noise: level " << 10.0 * std::log10(eout / ein) << " dB\n";
+    CHECK(std::abs(10.0 * std::log10(eout / ein)) < 3.0);
+}
+
 TEST_CASE("resynthesis plays the harmonics at the key's pitch with about the original loudness")
 {
     const double fs = 44100.0;

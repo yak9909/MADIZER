@@ -46,13 +46,29 @@ public:
 
     static constexpr double dryFadeSeconds = 0.005;
 
+    // 無声の扱いの調整（2026-12-15 の指摘「キーを変えると無声と判断された所の音が残る。調整できるように」。聞き比べの Lab で決める）。
+    // 初期値は D-115 のまま
+    struct Tuning
+    {
+        // 有声とみなす、一番近い周期の位置までの距離（周期の何倍か）。1 より大きいときは、F0 が 0 の所でも
+        // 周期の位置の間隔を周期として使う（声の消え際・周期の位置が抜けた所も粒で高さを変える）
+        double reach = 1.0;
+        double fadeSeconds = dryFadeSeconds;   // 元の音と粒の音を混ぜる時定数
+        // どんな速さでも無声の所に元の音を使う（呼び出し元が、出力と時刻のそろった音を渡すとき。Lab の Shifted）
+        bool dryAtAnySpeed = false;
+        float unvoicedGain = 1.0f;   // 無声の所の元の音の大きさ（高さ・フォルマントがそのままのときは掛けない）
+    };
+    Tuning tuning;
+
     // 試し（2026-12-15。窓を測って比べるため。製品では使わない）：有声の粒を左右対称のハン（半幅 1 周期）にし、
     // √(高さの倍率) の補正をやめ、出力を重みの和（1 未満なら 1）で割る
     bool normalisedWindows = false;
 
 private:
     // 今の読む位置が有声か（F0 があり、一番近い元のマークが 1 周期以内）
-    static bool voicedAt(const Source& source, double sourcePosition);
+    static bool voicedAt(const Source& source, double sourcePosition, double reach);
+    // 有声のときの周期（素材のサンプル）。F0 があれば fs ÷ F0、reach が 1 より大きく F0 が 0 なら近くの周期の位置の間隔。無声なら 0
+    static double periodNear(const Source& source, double sourcePosition, double reach);
     // centreOut を中心に、左 leftOut・右 rightOut（出力のサンプル数）の窓で、素材の centreSource のまわりを factor 倍の速さで読んで足す
     void addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor, float gain);
 
@@ -65,6 +81,7 @@ private:
     double lastSpacing = 0.0;   // 前の粒との間隔（出力のサンプル数。0 なら鳴らし始め）
     bool lastVoiced = false;    // 前の粒が有声か（有声の始まりで、粒を元の印に合わせる）
     double wet = -1.0;          // 粒の音を混ぜる割合（0 で元の音。負なら鳴らし始めで、目標の値から始める）
+    double dryGain = 1.0;       // 元の音に掛ける大きさ（Tuning::unvoicedGain へなめらかに寄せる）
     juce::Random random { 0x5053 };   // 無声の粒の間隔（種を決めて結果をそろえる）
 };
 } // namespace madizer

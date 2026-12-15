@@ -1,0 +1,724 @@
+// MADIZER Lab：再生方式の聞き比べプレーヤー（設計書 docs/superpowers/specs/2026-12-15-method-lab-design.md）。
+// 素材を読み、方式ごとに範囲全体を裏で書き出して、数字キーで切り替えながらループで鳴らす。試験用なので画面の文字は日本語
+#include "LabRender.h"
+
+#include "core/AdditiveSynth.h"
+#include "core/Analysis.h"
+
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+
+#include <array>
+#include <memory>
+
+namespace lab
+{
+namespace
+{
+const juce::String fontName = "Meiryo UI";
+
+// 日本語の文字列は UTF-8 として読む（juce::String は const char* を ASCII として扱う）
+juce::String U8(const char* s)
+{
+    return juce::String::fromUTF8(s);
+}
+
+juce::String methodName(Method m)
+{
+    switch (m)
+    {
+        case Method::resample: return U8("1  Resample（元）");
+        case Method::stretch: return U8("2  STRETCH（Signalsmith）");
+        case Method::psola: return "3  PSOLA";
+        case Method::resynth: return U8("4  Resynth（今）");
+        case Method::additive: return U8("5  Additive（案：加算合成）");
+        default: return "";
+    }
+}
+
+const char* methodFileName(Method m)
+{
+    switch (m)
+    {
+        case Method::resample: return "1_resample";
+        case Method::stretch: return "2_stretch";
+        case Method::psola: return "3_psola";
+        case Method::resynth: return "4_resynth";
+        case Method::additive: return "5_additive";
+        default: return "";
+    }
+}
+} // namespace
+
+// 書き出した音をループで鳴らす。方式を切り替えても、範囲の中の同じ割合の所から続ける
+class Player : public juce::AudioSource
+{
+public:
+    void prepareToPlay(int, double) override {}
+    void releaseResources() override {}
+
+    void setBuffer(std::shared_ptr<const juce::AudioBuffer<float>> b, float g)
+    {
+        const juce::ScopedLock sl(lock);
+        buffer = std::move(b);
+        gain = g;
+    }
+    void setGain(float g)
+    {
+        const juce::ScopedLock sl(lock);
+        gain = g;
+    }
+    void setPlaying(bool p)
+    {
+        const juce::ScopedLock sl(lock);
+        playing = p;
+    }
+    bool isPlaying() const { return playing; }
+    void setLoop(bool l) { loop = l; }
+    void rewind()
+    {
+        const juce::ScopedLock sl(lock);
+        fraction = 0.0;
+    }
+    double getFraction() const { return fraction; }
+
+    void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override
+    {
+        info.clearActiveBufferRegion();
+        const juce::ScopedLock sl(lock);
+        if (! playing || buffer == nullptr || buffer->getNumSamples() == 0)
+            return;
+        const int len = buffer->getNumSamples();
+        int index = juce::jlimit(0, len - 1, (int) (fraction * len));
+        for (int i = 0; i < info.numSamples; ++i)
+        {
+            for (int c = 0; c < info.buffer->getNumChannels(); ++c)
+                info.buffer->setSample(c, info.startSample + i, buffer->getSample(juce::jmin(c, buffer->getNumChannels() - 1), index) * gain);
+            if (++index >= len)
+            {
+                if (! loop)
+                {
+                    playing = false;
+                    index = 0;
+                    break;
+                }
+                index = 0;
+            }
+        }
+        fraction = (double) index / len;
+    }
+
+private:
+    juce::CriticalSection lock;
+    std::shared_ptr<const juce::AudioBuffer<float>> buffer;
+    float gain = 1.0f;
+    std::atomic<bool> playing { false }, loop { true };
+    std::atomic<double> fraction { 0.0 };
+};
+
+struct Row
+{
+    Method method = Method::resample;
+    MethodParams params;
+    std::shared_ptr<const juce::AudioBuffer<float>> buffer;
+    float matchGain = 1.0f;
+    std::atomic<int> wanted { 0 };
+    int rendered = -1;
+    std::atomic<bool> cancel { false };
+    double seconds = 0.0;   // 書き出しにかかった時間
+
+    std::unique_ptr<juce::TextButton> play;
+    std::unique_ptr<juce::Label> name, status;
+    std::vector<std::unique_ptr<juce::Component>> controls;
+    std::vector<std::unique_ptr<juce::Label>> controlLabels;
+};
+
+class MainComponent : public juce::Component,
+                      private juce::Timer,
+                      private juce::Thread,
+                      public juce::FileDragAndDropTarget
+{
+public:
+    MainComponent() : juce::Thread("lab render")
+    {
+        formats.registerBasicFormats();
+        setWantsKeyboardFocus(true);
+
+        addButton(open, U8("素材を開く…"), [this] { chooseFile(); });
+        addButton(save, U8("WAV に書き出す"), [this] { saveWavs(); });
+        addAndMakeVisible(fileLabel);
+        addAndMakeVisible(statusLabel);
+        fileLabel.setText(U8("素材なし（ファイルを窓に落とすか「素材を開く」）"), juce::dontSendNotification);
+        levelMatch.setButtonText(U8("音量をそろえる"));
+        levelMatch.setToggleState(true, juce::dontSendNotification);
+        levelMatch.onClick = [this] { refreshPlayerGain(); };
+        levelMatch.setWantsKeyboardFocus(false);
+        addAndMakeVisible(levelMatch);
+        loopToggle.setButtonText(U8("ループ"));
+        loopToggle.setToggleState(true, juce::dontSendNotification);
+        loopToggle.onClick = [this] { player.setLoop(loopToggle.getToggleState()); };
+        loopToggle.setWantsKeyboardFocus(false);
+        addAndMakeVisible(loopToggle);
+
+        addGlobal(U8("KEY（半音）"), -24, 24, 1, 0);
+        addGlobal(U8("SPEED（%）"), 10, 200, 1, 100);
+        addGlobal(U8("KEEP（%）"), 0, 100, 1, 100);
+        addGlobal(U8("SHIFT（半音）"), -12, 12, 0.1, 0);
+        addGlobal(U8("FROM（%）"), 0, 100, 0.1, 0);
+        addGlobal(U8("TO（%）"), 0, 100, 0.1, 100);
+
+        for (int i = 0; i < (int) Method::count; ++i)
+        {
+            auto& row = rows[(size_t) i];
+            row.method = (Method) i;
+            row.play = std::make_unique<juce::TextButton>(U8("▶"));
+            row.play->setWantsKeyboardFocus(false);
+            row.play->onClick = [this, i] { select(i, true); };
+            addAndMakeVisible(*row.play);
+            row.name = std::make_unique<juce::Label>();
+            row.name->setText(methodName(row.method), juce::dontSendNotification);
+            addAndMakeVisible(*row.name);
+            row.status = std::make_unique<juce::Label>();
+            row.status->setJustificationType(juce::Justification::centredRight);
+            addAndMakeVisible(*row.status);
+            auto& p = row.params;
+            switch (row.method)
+            {
+                case Method::psola:
+                    addCombo(i, U8("無声の所"), { U8("元の高さ（今）"), U8("キーへ移す（STRETCH）") }, 0, [&p](int v) { p.unvoiced = v; });
+                    addSlider(i, U8("無声の大きさ dB"), -40, 6, 0.5, 0, [&p](double v) { p.unvoicedGainDb = v; });
+                    addSlider(i, U8("有声の届く範囲（周期）"), 1, 6, 0.1, 1, [&p](double v) { p.reach = v; });
+                    addSlider(i, U8("混ぜる時間 ms"), 1, 40, 0.5, 5, [&p](double v) { p.fadeMs = v; });
+                    break;
+                case Method::resynth:
+                    addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
+                    addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
+                    break;
+                case Method::additive:
+                    addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
+                    addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
+                    addCombo(i, U8("NOISE の作り方"), { U8("帯域の雑音（案）"), U8("元の残り（今の Resynth と同じ）") }, 0,
+                             [&p](int v) { p.noiseSource = v; });
+                    addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
+                    addCombo(i, U8("始めの位相"), { U8("元の位相"), U8("ばらばら"), "0" }, 0, [&p](int v) { p.phase = v; });
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        deviceManager.initialiseWithDefaultDevices(0, 2);
+        sourcePlayer.setSource(&player);
+        deviceManager.addAudioCallback(&sourcePlayer);
+        setSize(1240, 660);
+        startThread();
+        startTimerHz(10);
+    }
+
+    ~MainComponent() override
+    {
+        for (auto& r : rows)
+            r.cancel = true;
+        signalThreadShouldExit();
+        notify();
+        stopThread(10000);
+        deviceManager.removeAudioCallback(&sourcePlayer);
+        sourcePlayer.setSource(nullptr);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(juce::Colour(0xff15171b));
+        g.setColour(juce::Colour(0xff2a2e35));
+        for (int i = 0; i < (int) Method::count; ++i)
+            g.fillRect(rowBounds(i).reduced(0, 2));
+        if (selected >= 0)
+        {
+            g.setColour(juce::Colour(0xff8fa8c8));
+            g.drawRect(rowBounds(selected).reduced(0, 2), 2);
+            // 再生位置
+            const auto b = rowBounds(selected).reduced(0, 2);
+            const int x = b.getX() + (int) (player.getFraction() * b.getWidth());
+            g.drawVerticalLine(x, (float) b.getBottom() - 6.0f, (float) b.getBottom());
+        }
+        g.setColour(juce::Colours::grey);
+        g.setFont(juce::FontOptions(fontName, 13.0f, juce::Font::plain));
+        g.drawText(U8("数字キー 1〜5：方式を切り替えて鳴らす　Space：止める・鳴らす　Esc：頭へ　つまみを動かすと裏で書き出し直します（書き出し中は前の音）"),
+                   12, getHeight() - 26, getWidth() - 24, 20, juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto top = getLocalBounds().reduced(12).removeFromTop(28);
+        open.setBounds(top.removeFromLeft(120));
+        top.removeFromLeft(8);
+        save.setBounds(top.removeFromRight(130));
+        top.removeFromRight(8);
+        levelMatch.setBounds(top.removeFromRight(130));
+        loopToggle.setBounds(top.removeFromRight(80));
+        fileLabel.setBounds(top);
+        statusLabel.setBounds(12, 44, getWidth() - 24, 22);
+        auto globalsArea = juce::Rectangle<int>(12, 72, getWidth() - 24, 48);
+        const int w = globalsArea.getWidth() / (int) globals.size();
+        for (size_t i = 0; i < globals.size(); ++i)
+        {
+            auto cell = globalsArea.removeFromLeft(w).reduced(4, 0);
+            globalLabels[i]->setBounds(cell.removeFromTop(18));
+            globals[i]->setBounds(cell);
+        }
+        for (int i = 0; i < (int) Method::count; ++i)
+        {
+            auto& row = rows[(size_t) i];
+            auto b = rowBounds(i).reduced(8, 8);
+            auto head = b.removeFromLeft(250);
+            row.play->setBounds(head.removeFromLeft(36).withSizeKeepingCentre(36, 36));
+            head.removeFromLeft(8);
+            row.name->setBounds(head.removeFromTop(28));
+            row.status->setBounds(b.removeFromRight(250).removeFromTop(28));
+            const int n = (int) row.controls.size();
+            if (n == 0)
+                continue;
+            const int cw = juce::jmin(190, b.getWidth() / n);
+            for (int k = 0; k < n; ++k)
+            {
+                auto cell = b.removeFromLeft(cw).reduced(4, 0);
+                row.controlLabels[(size_t) k]->setBounds(cell.removeFromTop(18));
+                row.controls[(size_t) k]->setBounds(cell.removeFromTop(28));
+            }
+        }
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        const auto c = key.getTextCharacter();
+        if (c >= '1' && c <= '0' + (int) Method::count)
+        {
+            select(c - '1', true);
+            return true;
+        }
+        if (key == juce::KeyPress::spaceKey)
+        {
+            player.setPlaying(! player.isPlaying());
+            return true;
+        }
+        if (key == juce::KeyPress::escapeKey)
+        {
+            player.rewind();
+            return true;
+        }
+        return false;
+    }
+
+    bool isInterestedInFileDrag(const juce::StringArray&) override { return true; }
+    void filesDropped(const juce::StringArray& files, int, int) override
+    {
+        if (! files.isEmpty())
+            load(juce::File(files[0]));
+    }
+
+private:
+    juce::Rectangle<int> rowBounds(int i) const
+    {
+        const int top = 132, h = 96;
+        return { 12, top + i * h, getWidth() - 24, h };
+    }
+
+    void addButton(juce::TextButton& b, const juce::String& text, std::function<void()> f)
+    {
+        b.setButtonText(text);
+        b.onClick = std::move(f);
+        b.setWantsKeyboardFocus(false);
+        addAndMakeVisible(b);
+    }
+
+    void styleSlider(juce::Slider& s, double min, double max, double step, double value)
+    {
+        s.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 56, 22);
+        s.setRange(min, max, step);
+        s.setValue(value, juce::dontSendNotification);
+        s.setDoubleClickReturnValue(true, value);
+        s.setWantsKeyboardFocus(false);
+    }
+
+    void addGlobal(const juce::String& name, double min, double max, double step, double value)
+    {
+        auto s = std::make_unique<juce::Slider>();
+        styleSlider(*s, min, max, step, value);
+        s->onValueChange = [this] { changed(-1); };
+        addAndMakeVisible(*s);
+        auto l = std::make_unique<juce::Label>();
+        l->setText(name, juce::dontSendNotification);
+        addAndMakeVisible(*l);
+        globals.push_back(std::move(s));
+        globalLabels.push_back(std::move(l));
+    }
+
+    void addSlider(int row, const juce::String& name, double min, double max, double step, double value, std::function<void(double)> set)
+    {
+        auto s = std::make_unique<juce::Slider>();
+        styleSlider(*s, min, max, step, value);
+        auto* raw = s.get();
+        s->onValueChange = [this, row, raw, set] {
+            {
+                const juce::ScopedLock sl(paramLock);
+                set(raw->getValue());
+            }
+            changed(row);
+        };
+        addControl(row, name, std::move(s));
+    }
+
+    void addCombo(int row, const juce::String& name, const juce::StringArray& items, int value, std::function<void(int)> set)
+    {
+        auto c = std::make_unique<juce::ComboBox>();
+        c->addItemList(items, 1);
+        c->setSelectedItemIndex(value, juce::dontSendNotification);
+        c->setWantsKeyboardFocus(false);
+        auto* raw = c.get();
+        c->onChange = [this, row, raw, set] {
+            {
+                const juce::ScopedLock sl(paramLock);
+                set(raw->getSelectedItemIndex());
+            }
+            changed(row);
+        };
+        addControl(row, name, std::move(c));
+    }
+
+    void addControl(int row, const juce::String& name, std::unique_ptr<juce::Component> c)
+    {
+        auto& r = rows[(size_t) row];
+        addAndMakeVisible(*c);
+        auto l = std::make_unique<juce::Label>();
+        l->setText(name, juce::dontSendNotification);
+        l->setFont(juce::FontOptions(fontName, 12.0f, juce::Font::plain));
+        addAndMakeVisible(*l);
+        r.controls.push_back(std::move(c));
+        r.controlLabels.push_back(std::move(l));
+    }
+
+    Globals readGlobals() const
+    {
+        Globals g;
+        g.semitones = globals[0]->getValue();
+        g.speed = globals[1]->getValue() / 100.0;
+        g.keep = globals[2]->getValue() / 100.0;
+        g.shift = globals[3]->getValue();
+        g.from = globals[4]->getValue() / 100.0;
+        g.to = globals[5]->getValue() / 100.0;
+        if (g.to <= g.from)
+            g.to = juce::jmin(1.0, g.from + 0.01);
+        return g;
+    }
+
+    // row が −1 なら全部の方式（共通のつまみ）
+    void changed(int row)
+    {
+        {
+            const juce::ScopedLock sl(paramLock);
+            globalsSnapshot = readGlobals();
+        }
+        for (int i = 0; i < (int) Method::count; ++i)
+            if (row < 0 || row == i
+                || (row == (int) Method::stretch && i == (int) Method::psola))   // PSOLA の「キーへ移す」は STRETCH の音を使う
+            {
+                rows[(size_t) i].wanted++;
+                rows[(size_t) i].cancel = true;
+            }
+        notify();
+    }
+
+    void select(int i, bool play)
+    {
+        selected = i;
+        auto& row = rows[(size_t) i];
+        std::shared_ptr<const juce::AudioBuffer<float>> b;
+        float g = 1.0f;
+        {
+            const juce::ScopedLock sl(bufferLock);
+            b = row.buffer;
+            g = row.matchGain;
+        }
+        player.setBuffer(b, levelMatch.getToggleState() ? g : 1.0f);
+        if (play)
+            player.setPlaying(true);
+        repaint();
+    }
+
+    void refreshPlayerGain()
+    {
+        if (selected < 0)
+            return;
+        const juce::ScopedLock sl(bufferLock);
+        player.setGain(levelMatch.getToggleState() ? rows[(size_t) selected].matchGain : 1.0f);
+    }
+
+    void chooseFile()
+    {
+        chooser = std::make_unique<juce::FileChooser>(U8("素材を選ぶ"), lastFile, formats.getWildcardForAllFormats());
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [this](const juce::FileChooser& fc) {
+                                 if (fc.getResult().existsAsFile())
+                                     load(fc.getResult());
+                             });
+    }
+
+    void load(const juce::File& file)
+    {
+        {
+            const juce::ScopedLock sl(paramLock);
+            pendingFile = file;
+        }
+        lastFile = file;
+        fileLabel.setText(file.getFileName() + U8("（解析中…）"), juce::dontSendNotification);
+        for (auto& r : rows)
+            r.cancel = true;
+        notify();
+    }
+
+    // ---- 裏のスレッド：読み込みと解析、書き出し ----
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            wait(200);
+            if (threadShouldExit())
+                break;
+            juce::File file;
+            {
+                const juce::ScopedLock sl(paramLock);
+                std::swap(file, pendingFile);
+            }
+            if (file != juce::File())
+                analyseFile(file);
+            if (material == nullptr)
+                continue;
+            wait(120);   // つまみを動かしている間は待つ（動かし終わってから書き出す）
+            // 鳴らしている方式を先に
+            std::vector<int> order;
+            if (selected >= 0)
+                order.push_back(selected);
+            for (int i = 0; i < (int) Method::count; ++i)
+                if (i != selected)
+                    order.push_back(i);
+            for (const int i : order)
+            {
+                if (threadShouldExit() || ! pendingFileEmpty())
+                    break;
+                auto& row = rows[(size_t) i];
+                const int version = row.wanted.load();
+                if (version == row.rendered)
+                    continue;
+                row.cancel = false;
+                Globals g;
+                MethodParams p;
+                {
+                    const juce::ScopedLock sl(paramLock);
+                    g = globalsSnapshot;
+                    p = row.params;
+                }
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                auto out = std::make_shared<juce::AudioBuffer<float>>(render(row.method, *material, g, p, outRate, row.cancel));
+                if (row.cancel || version != row.wanted.load())
+                    continue;
+                const float gain = matchGain(*out, g);
+                {
+                    const juce::ScopedLock sl(bufferLock);
+                    row.buffer = out;
+                    row.matchGain = gain;
+                    row.rendered = version;
+                    row.seconds = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+                }
+                if (i == selected)
+                    juce::MessageManager::callAsync([this, i] { select(i, false); });
+            }
+        }
+    }
+
+    bool pendingFileEmpty()
+    {
+        const juce::ScopedLock sl(paramLock);
+        return pendingFile == juce::File();
+    }
+
+    void analyseFile(const juce::File& file)
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if (reader == nullptr)
+        {
+            setStatusAsync(file.getFileName() + U8(" を読めませんでした"));
+            return;
+        }
+        auto m = std::make_shared<Material>();
+        const int channels = juce::jmin(2, (int) reader->numChannels);
+        const int n = (int) juce::jmin<juce::int64>(reader->lengthInSamples, (juce::int64) (reader->sampleRate * 60.0));
+        m->audio.setSize(channels, n);
+        reader->read(&m->audio, 0, n, 0, true, channels > 1);
+        m->sampleRate = reader->sampleRate;
+        setStatusAsync(U8("解析中（YIN）…"));
+        madizer::AnalysisSettings settings;
+        auto quick = madizer::analyse(m->audio, m->sampleRate, settings, [this] { return threadShouldExit(); });
+        if (quick == nullptr)
+            return;
+        setStatusAsync(U8("解析中（Harvest と倍音のモデル）…"));
+        m->analysis = madizer::refinePitch(*quick, madizer::PitchMethod::harvest, settings, [this] { return threadShouldExit(); }, &m->audio);
+        if (m->analysis == nullptr)
+            return;
+        if (m->analysis->harmonic != nullptr)
+            m->bands = madizer::AdditiveSynth::buildNoiseBands(*m->analysis->harmonic);
+        material = m;
+        // String::formatted は UTF-8 の書式を読めないので、つないで作る
+        const auto name = file.getFileName() + U8("（") + juce::String(n / m->sampleRate, 2) + U8(" 秒、") + juce::String((int) m->sampleRate)
+                          + U8(" Hz、周期の位置 ") + juce::String((int) m->analysis->pitchMarks.size()) + U8(" 個）");
+        juce::MessageManager::callAsync([this, name] {
+            fileLabel.setText(name, juce::dontSendNotification);
+            changed(-1);
+            if (selected < 0)
+                select(0, false);
+        });
+        setStatusAsync(U8("解析が済みました。数字キーで方式を選んで鳴らせます"));
+    }
+
+    // 音量をそろえる：範囲の元の音（Resample の ±0）の RMS に合わせる
+    float matchGain(const juce::AudioBuffer<float>& b, const Globals& g) const
+    {
+        const auto& a = material->audio;
+        const int from = (int) (g.from * a.getNumSamples()), to = (int) (g.to * a.getNumSamples());
+        double ref = 0.0, out = 0.0;
+        for (int i = from; i < to; ++i)
+            ref += (double) a.getSample(0, i) * a.getSample(0, i);
+        ref /= juce::jmax(1, to - from);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            out += (double) b.getSample(0, i) * b.getSample(0, i);
+        out /= juce::jmax(1, b.getNumSamples());
+        if (out <= 1e-12 || ref <= 1e-12)
+            return 1.0f;
+        return (float) juce::jlimit(0.1, 10.0, std::sqrt(ref / out));
+    }
+
+    void setStatusAsync(const juce::String& s)
+    {
+        juce::MessageManager::callAsync([this, s] { statusLabel.setText(s, juce::dontSendNotification); });
+    }
+
+    void timerCallback() override
+    {
+        for (auto& r : rows)
+        {
+            juce::String s;
+            {
+                const juce::ScopedLock sl(bufferLock);
+                if (material == nullptr)
+                    s = "";
+                else if (r.rendered != r.wanted.load())
+                    s = U8("書き出し中…");
+                else if (r.buffer != nullptr)
+                    s = juce::String(r.buffer->getNumSamples() / outRate, 2) + U8(" 秒（書き出し ") + juce::String(r.seconds, 1) + U8(" 秒）")
+                        + (levelMatch.getToggleState() ? juce::String::formatted("  %+.1f dB", juce::Decibels::gainToDecibels(r.matchGain))
+                                                       : juce::String());
+            }
+            r.status->setText(s, juce::dontSendNotification);
+        }
+        repaint();
+    }
+
+    void saveWavs()
+    {
+        if (material == nullptr)
+            return;
+        const auto g = readGlobals();
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_lab");
+        dir.createDirectory();
+        const auto tag = lastFile.getFileNameWithoutExtension()
+                         + juce::String::formatted("_key%+d_speed%d_keep%d", (int) g.semitones, (int) std::lround(g.speed * 100),
+                                                   (int) std::lround(g.keep * 100));
+        int written = 0;
+        juce::WavAudioFormat wav;
+        for (auto& r : rows)
+        {
+            std::shared_ptr<const juce::AudioBuffer<float>> b;
+            float gain = 1.0f;
+            {
+                const juce::ScopedLock sl(bufferLock);
+                b = r.buffer;
+                gain = levelMatch.getToggleState() ? r.matchGain : 1.0f;
+            }
+            if (b == nullptr)
+                continue;
+            juce::AudioBuffer<float> copy(*b);
+            copy.applyGain(gain);
+            auto f = dir.getChildFile(tag + "_" + methodFileName(r.method) + ".wav");
+            f.deleteFile();
+            if (auto stream = f.createOutputStream())
+            {
+                const auto options = juce::AudioFormatWriterOptions {}.withSampleRate(outRate).withNumChannels(2).withBitsPerSample(24);
+                std::unique_ptr<juce::OutputStream> out(stream.release());
+                if (auto writer = wav.createWriterFor(out, options))
+                {
+                    writer->writeFromAudioSampleBuffer(copy, 0, copy.getNumSamples());
+                    ++written;
+                }
+            }
+        }
+        statusLabel.setText(juce::String(written) + U8(" 個の WAV を書き出しました：") + dir.getFullPathName(), juce::dontSendNotification);
+    }
+
+    juce::AudioFormatManager formats;
+    juce::AudioDeviceManager deviceManager;
+    juce::AudioSourcePlayer sourcePlayer;
+    Player player;
+    juce::TextButton open, save;
+    juce::ToggleButton levelMatch, loopToggle;
+    juce::Label fileLabel, statusLabel;
+    std::vector<std::unique_ptr<juce::Slider>> globals;
+    std::vector<std::unique_ptr<juce::Label>> globalLabels;
+    std::array<Row, (size_t) Method::count> rows;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::File lastFile, pendingFile;
+    juce::CriticalSection paramLock, bufferLock;
+    Globals globalsSnapshot;
+    std::shared_ptr<const Material> material;
+    std::atomic<int> selected { -1 };
+    const double outRate = 48000.0;
+};
+
+class LabApplication : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override { return "MADIZER Lab"; }
+    const juce::String getApplicationVersion() override { return "0.1"; }
+    void initialise(const juce::String& commandLine) override
+    {
+        juce::LookAndFeel::getDefaultLookAndFeel().setDefaultSansSerifTypefaceName(fontName);
+        window = std::make_unique<Window>();
+        auto file = juce::File::createFileWithoutCheckingPath(commandLine.unquoted().trim());
+        if (commandLine.isNotEmpty() && file.existsAsFile())
+            window->content->filesDropped({ file.getFullPathName() }, 0, 0);
+    }
+    void shutdown() override { window.reset(); }
+
+private:
+    struct Window : public juce::DocumentWindow
+    {
+        Window() : juce::DocumentWindow(U8("MADIZER Lab（再生方式の聞き比べ）"), juce::Colour(0xff15171b), juce::DocumentWindow::allButtons)
+        {
+            content = new MainComponent();
+            setContentOwned(content, true);
+            setUsingNativeTitleBar(true);
+            setResizable(true, false);
+            centreWithSize(getWidth(), getHeight());
+            setVisible(true);
+            content->grabKeyboardFocus();
+        }
+        void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+        MainComponent* content = nullptr;
+    };
+    std::unique_ptr<Window> window;
+};
+} // namespace lab
+
+// MADIZER の部品はプラグインの設定（JucePlugin_Build_Standalone）でできているので、START_JUCE_APPLICATION は WinMain を作らない。
+// 中身の 2 つを直接書く
+JUCE_CREATE_APPLICATION_DEFINE(lab::LabApplication)
+JUCE_MAIN_FUNCTION_DEFINITION
