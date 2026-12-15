@@ -1038,3 +1038,47 @@ TEST_CASE("Lab Harmor: roughness when slowed down, per setting (diagnostic, 2026
         }
     }
 }
+
+// 調べ用：Resample・Resynth・Additive を決まった設定で書き出し、環境変数 LAB_DUMP_DIR のフォルダに WAV で保存する（前後の版の比べ。2026-12-16）
+TEST_CASE("Lab dump: write Resample, Resynth and Additive for comparing builds (diagnostic, 2026-12-16)", "[.][dump]")
+{
+    const auto dir = juce::File(juce::SystemStats::getEnvironmentVariable("LAB_DUMP_DIR", {}));
+    REQUIRE(dir.getFullPathName().isNotEmpty());
+    dir.createDirectory();
+    struct Case
+    {
+        const char* name;
+        double key, speed;
+    };
+    const Case cases[] = { { "k0_s100", 0, 1.0 }, { "k7_s100", 7, 1.0 }, { "k0_s50", 0, 0.5 }, { "k7_s50", 7, 0.5 }, { "km5_s90", -5, 0.9 },
+                           { "k0_s25", 0, 0.25 } };
+    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
+    {
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        const std::atomic<bool> cancel { false };
+        const juce::String src = file == juce::File() ? "vaiueo2d" : "testA";
+        for (const auto& c : cases)
+            for (const auto method : { lab::Method::resample, lab::Method::resynth, lab::Method::additive })
+            {
+                lab::Globals g;
+                g.from = file == juce::File() ? 0.0 : 0.05;
+                g.to = file == juce::File() ? 1.0 : 0.15;
+                g.semitones = c.key;
+                g.speed = c.speed;
+                const auto out = lab::render(method, m, g, {}, 48000.0, cancel);
+                const auto f = dir.getChildFile(src + "_" + c.name + "_" + juce::String((int) method) + ".wav");
+                f.deleteFile();
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
+                std::unique_ptr<juce::AudioFormatWriter> w(
+                    wav.createWriterFor(os.get(), 48000.0, (unsigned) out.getNumChannels(), 32, {}, 0));
+                if (w != nullptr)
+                {
+                    os.release();
+                    w->writeFromAudioSampleBuffer(out, 0, out.getNumSamples());
+                }
+            }
+    }
+}
