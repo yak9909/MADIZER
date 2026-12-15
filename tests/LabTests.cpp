@@ -1,5 +1,6 @@
 // 聞き比べの Lab の書き出し（tools/lab/LabRender）を本物の声で確かめる（2026-12-15）
 #include "lab/LabRender.h"
+#include "lab/LabWaveform.h"
 
 #include "core/AdditiveSynth.h"
 #include "core/Analysis.h"
@@ -200,4 +201,104 @@ TEST_CASE("Lab renders every method at the key and SPEED, and PSOLA at ±0 is th
     for (int s = 0; s < psola.getNumSamples(); ++s)
         e += std::abs(psola.getSample(0, s) - resample.getSample(0, s));
     CHECK(e == 0.0);
+}
+
+namespace
+{
+juce::MouseEvent labMouse(juce::Component& c, juce::Point<int> p, juce::Point<int> downAt, juce::ModifierKeys mods = {})
+{
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(), mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now,
+                            downAt.toFloat(), now, 1, p != downAt);
+}
+} // namespace
+
+TEST_CASE("Lab waveform: drag cuts the range, click seeks, edges move, wheel zooms (2026-12-15)", "[lab]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto audio = std::make_shared<juce::AudioBuffer<float>>(1, 48000);
+    for (int i = 0; i < audio->getNumSamples(); ++i)
+        audio->setSample(0, i, 0.5f * std::sin(0.05f * (float) i));
+    lab::WaveformView view;
+    view.setSize(1000, 120);
+    view.setAudio(audio, 48000.0);
+    view.setRange(0.0, 1.0);
+
+    double from = -1.0, to = -1.0, seek = -1.0;
+    int finals = 0;
+    view.onRangeChanged = [&](double f, double t, bool final) {
+        from = f;
+        to = t;
+        finals += final ? 1 : 0;
+    };
+    view.onSeek = [&](double p) { seek = p; };
+
+    // ドラッグ：x 200 → 600 で範囲 0.2〜0.6
+    const juce::Point<int> a { 200, 60 }, b { 600, 60 };
+    view.mouseDown(labMouse(view, a, a));
+    view.mouseDrag(labMouse(view, { 400, 60 }, a));
+    view.mouseDrag(labMouse(view, b, a));
+    view.mouseUp(labMouse(view, b, a));
+    CHECK(from == Catch::Approx(0.2).margin(0.002));
+    CHECK(to == Catch::Approx(0.6).margin(0.002));
+    CHECK(finals == 1);
+    CHECK(seek < 0.0);
+
+    // クリック（動かさない）：再生位置、範囲は変わらない
+    const juce::Point<int> c { 450, 60 };
+    view.mouseDown(labMouse(view, c, c));
+    view.mouseUp(labMouse(view, c, c));
+    CHECK(seek == Catch::Approx(0.45).margin(0.002));
+    CHECK(finals == 1);
+
+    // 端をつかむ：TO の端（x 600）を 800 へ
+    const juce::Point<int> e { 602, 60 }, f { 800, 60 };
+    view.mouseDown(labMouse(view, e, e));
+    view.mouseDrag(labMouse(view, f, e));
+    view.mouseUp(labMouse(view, f, e));
+    CHECK(from == Catch::Approx(0.2).margin(0.002));
+    CHECK(to == Catch::Approx(0.8).margin(0.002));
+    CHECK(finals == 2);
+
+    // ホイールで拡大：真ん中で拡大すると、x 500 はそのまま 0.5、x 600 は 0.5 より 0.1 未満の所
+    juce::MouseWheelDetails w {};
+    w.deltaY = 1.0f;
+    view.mouseWheelMove(labMouse(view, { 500, 60 }, { 500, 60 }), w);
+    view.mouseDown(labMouse(view, { 600, 60 }, { 600, 60 }));
+    view.mouseUp(labMouse(view, { 600, 60 }, { 600, 60 }));
+    CHECK(seek > 0.5);
+    CHECK(seek < 0.6 - 0.01);
+
+    // 描画で落ちない（拡大してサンプルの所まで）
+    for (int i = 0; i < 60; ++i)
+        view.mouseWheelMove(labMouse(view, { 500, 60 }, { 500, 60 }), w);
+    auto image = view.createComponentSnapshot(view.getLocalBounds());
+    CHECK(image.getWidth() == 1000);
+}
+
+TEST_CASE("Lab waveform: write a picture of vaiueo2d to %TEMP%/madizer_lab/waveform*.png (diagnostic)", "[.][diag]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    auto m = std::make_shared<lab::Material>(loadVoice());
+    REQUIRE(m->audio.getNumSamples() > 0);
+    lab::WaveformView view;
+    view.setSize(1216, 120);
+    view.setAudio(std::shared_ptr<const juce::AudioBuffer<float>>(m, &m->audio), m->sampleRate);
+    view.setRange(0.25, 0.6);
+    view.getPlayPosition = [] { return 0.4; };
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_lab");
+    dir.createDirectory();
+    auto save = [&](const char* name) {
+        juce::PNGImageFormat png;
+        auto f = dir.getChildFile(name);
+        f.deleteFile();
+        juce::FileOutputStream out(f);
+        png.writeImageToStream(view.createComponentSnapshot(view.getLocalBounds()), out);
+    };
+    save("waveform_all.png");
+    juce::MouseWheelDetails w {};
+    w.deltaY = 1.0f;
+    for (int i = 0; i < 25; ++i)
+        view.mouseWheelMove(labMouse(view, { 486, 60 }, { 486, 60 }), w);
+    save("waveform_zoom.png");
 }

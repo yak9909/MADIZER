@@ -1,6 +1,7 @@
 // MADIZER Lab：再生方式の聞き比べプレーヤー（設計書 docs/superpowers/specs/2026-12-15-method-lab-design.md）。
 // 素材を読み、方式ごとに範囲全体を裏で書き出して、数字キーで切り替えながらループで鳴らす。試験用なので画面の文字は日本語
 #include "LabRender.h"
+#include "LabWaveform.h"
 
 #include "core/AdditiveSynth.h"
 #include "core/Analysis.h"
@@ -80,10 +81,14 @@ public:
     }
     bool isPlaying() const { return playing; }
     void setLoop(bool l) { loop = l; }
-    void rewind()
+    void rewind() { setFraction(0.0); }
+    // 範囲の中の割合の所へ飛ぶ（飛んだ所はフェードインで入る）
+    void setFraction(double f)
     {
         const juce::ScopedLock sl(lock);
-        fraction = 0.0;
+        fraction = juce::jlimit(0.0, 1.0, f);
+        gapLeft = 0;
+        sinceSwitch = 0;
     }
     double getFraction() const { return fraction; }
 
@@ -180,8 +185,27 @@ public:
         addGlobal(U8("SPEED（%）"), 10, 200, 1, 100);
         addGlobal(U8("KEEP（%）"), 0, 100, 1, 100);
         addGlobal(U8("SHIFT（半音）"), -12, 12, 0.1, 0);
-        addGlobal(U8("FROM（%）"), 0, 100, 0.1, 0);
-        addGlobal(U8("TO（%）"), 0, 100, 0.1, 100);
+        addGlobal(U8("FROM（%）"), 0, 100, 0.001, 0);
+        addGlobal(U8("TO（%）"), 0, 100, 0.001, 100);
+
+        // 波形：ドラッグで範囲を切り取り、クリックで再生位置
+        addAndMakeVisible(waveform);
+        waveform.onRangeChanged = [this](double f, double t, bool final) {
+            globals[4]->setValue(f * 100.0, juce::dontSendNotification);
+            globals[5]->setValue(t * 100.0, juce::dontSendNotification);
+            if (final)
+            {
+                player.rewind();
+                changed(-1);
+            }
+        };
+        waveform.onSeek = [this](double p) { seekToSource(p); };
+        waveform.getPlayPosition = [this] {
+            if (selected < 0)
+                return -1.0;
+            const auto g = readGlobals();
+            return g.from + player.getFraction() * (g.to - g.from);
+        };
 
         for (int i = 0; i < (int) Method::count; ++i)
         {
@@ -226,9 +250,9 @@ public:
         deviceManager.initialiseWithDefaultDevices(0, 2);
         sourcePlayer.setSource(&player);
         deviceManager.addAudioCallback(&sourcePlayer);
-        setSize(1240, 660);
+        setSize(1240, 790);
         startThread();
-        startTimerHz(10);
+        startTimerHz(30);
     }
 
     ~MainComponent() override
@@ -261,6 +285,8 @@ public:
         g.setFont(juce::FontOptions(fontName, 13.0f, juce::Font::plain));
         g.drawText(U8("数字キー 1〜5：方式を切り替えて鳴らす　Space：止める・鳴らす　Esc：頭へ　つまみを動かすと裏で書き出し直します（書き出し中は前の音）"),
                    12, getHeight() - 26, getWidth() - 24, 20, juce::Justification::centredLeft);
+        g.drawText(U8("波形：ドラッグで範囲を切り取る（黄色の端はつかんで動かせる）　クリック：そこから鳴らす　ホイール：拡大縮小（Shift＋ホイール：左右へ送る）　ダブルクリック：全体"),
+                   12, getHeight() - 46, getWidth() - 24, 20, juce::Justification::centredLeft);
     }
 
     void resized() override
@@ -282,6 +308,7 @@ public:
             globalLabels[i]->setBounds(cell.removeFromTop(18));
             globals[i]->setBounds(cell);
         }
+        waveform.setBounds(12, 126, getWidth() - 24, 120);
         for (int i = 0; i < (int) Method::count; ++i)
         {
             auto& row = rows[(size_t) i];
@@ -335,7 +362,7 @@ public:
 private:
     juce::Rectangle<int> rowBounds(int i) const
     {
-        const int top = 132, h = 96;
+        const int top = 256, h = 96;
         return { 12, top + i * h, getWidth() - 24, h };
     }
 
@@ -424,8 +451,23 @@ private:
         g.from = globals[4]->getValue() / 100.0;
         g.to = globals[5]->getValue() / 100.0;
         if (g.to <= g.from)
-            g.to = juce::jmin(1.0, g.from + 0.01);
+            g.to = juce::jmin(1.0, g.from + 0.0001);
+        if (g.to <= g.from)
+            g.from = g.to - 0.0001;
         return g;
+    }
+
+    // 素材の中の位置（割合）から鳴らす。範囲の外なら範囲の端
+    void seekToSource(double p)
+    {
+        if (material == nullptr)
+            return;
+        const auto g = readGlobals();
+        player.setFraction((juce::jlimit(g.from, g.to, p) - g.from) / (g.to - g.from));
+        if (selected < 0)
+            select(0, true);
+        else
+            player.setPlaying(true);
     }
 
     // row が −1 なら全部の方式（共通のつまみ）
@@ -434,6 +476,7 @@ private:
         {
             const juce::ScopedLock sl(paramLock);
             globalsSnapshot = readGlobals();
+            waveform.setRange(globalsSnapshot.from, globalsSnapshot.to);
         }
         for (int i = 0; i < (int) Method::count; ++i)
             if (row < 0 || row == i
@@ -572,6 +615,9 @@ private:
         m->audio.setSize(channels, n);
         reader->read(&m->audio, 0, n, 0, true, channels > 1);
         m->sampleRate = reader->sampleRate;
+        // 解析を待たずに波形を出す（素材の音は読んだあと変えない）
+        std::shared_ptr<const juce::AudioBuffer<float>> audio(m, &m->audio);
+        juce::MessageManager::callAsync([this, audio, rate = m->sampleRate] { waveform.setAudio(audio, rate); });
         setStatusAsync(U8("解析中（YIN）…"));
         madizer::AnalysisSettings settings;
         auto quick = madizer::analyse(m->audio, m->sampleRate, settings, [this] { return threadShouldExit(); });
@@ -684,6 +730,7 @@ private:
     juce::AudioDeviceManager deviceManager;
     juce::AudioSourcePlayer sourcePlayer;
     Player player;
+    WaveformView waveform;
     juce::TextButton open, save;
     juce::ToggleButton levelMatch, loopToggle;
     juce::Label fileLabel, statusLabel;
