@@ -296,7 +296,10 @@ void AdditiveSynth::update(const HarmonicModel& m, const NoiseBands* noise, doub
             if (s.absolutePull > 0.0f && std::abs(s.pitchScale - 1.0) < 1e-9)
                 base += (double) juce::jlimit(0.0f, 1.0f, s.absolutePull) * wrap(m.phaseAt(position) + tmpPhase[0] - base);
             osc[0] = std::polar(1.0, base);
-            const double w = juce::jlimit(0.0, 1.0, (double) juce::jmax(s.relativeLock, s.absolutePull));
+            // 山にそろえるのは時定数 5 ms（仮）で少しずつ寄せる（一気に合わせると、読む位置が跳んだ所で倍音の位相が跳ぶ）。
+            // 頭で元の位相へ寄せるのは呼ぶ側の重みのまま
+            const double lockRate = 1.0 - std::exp(-(double) block / (0.005 * hostRate));
+            const double w = juce::jlimit(0.0, 1.0, juce::jmax((double) s.relativeLock * lockRate, (double) s.absolutePull));
             for (int k = 1; k < juce::jmin(active, count); ++k)
             {
                 const double current = std::arg(osc[(size_t) k]);
