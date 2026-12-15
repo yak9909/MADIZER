@@ -474,3 +474,95 @@ TEST_CASE("Lab: how much attack does each method keep after onsets? (diagnostic,
         }
     }
 }
+
+TEST_CASE("Lab loops: the attack sounds only before the first wrap (2026-12-15)", "[lab]")
+{
+    const auto m = loadVoice();
+    REQUIRE(m.analysis != nullptr);
+    const double n = m.audio.getNumSamples();
+    lab::Globals g;
+    g.from = 0.25;
+    g.to = 0.75;
+    const auto spec = lab::findLoops(lab::LoopFinder::spec, m, g.from * n, g.to * n);
+    REQUIRE(! spec.empty());
+    g.loop = true;
+    g.loopFrom = spec.front().start / n;
+    g.loopTo = spec.front().end / n;
+    g.holdSeconds = 1.0;
+    std::atomic<bool> cancel { false };
+    lab::MethodParams with, without;
+    with.attackMs = 30.0;   // 長めにして、折り返しのあとに残っていないかを見る
+    without.attackMs = 0.0;
+    const auto a = lab::render(lab::Method::additive, m, g, with, 48000.0, cancel);
+    const auto b = lab::render(lab::Method::additive, m, g, without, 48000.0, cancel);
+    const auto seams = wrapsOf(lab::readPathFor(lab::Method::additive, m, g, 48000.0), a.getNumSamples());
+    REQUIRE(! seams.empty());
+    // 最初の折り返しから 1 ブロック（64 サンプル）より後ろは、アタックの有無で同じ音
+    double diff = 0.0;
+    for (int i = seams.front() + 64; i < a.getNumSamples(); ++i)
+        diff = juce::jmax(diff, (double) std::abs(a.getSample(0, i) - b.getSample(0, i)));
+    CHECK(diff < 1e-4);
+}
+
+TEST_CASE("Lab: loops and the attack at KEY +7 and SPEED 50% (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
+    {
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        const auto name = file == juce::File() ? juce::String("vaiueo2d") : file.getFileName();
+        const double n = m.audio.getNumSamples();
+        std::atomic<bool> cancel { false };
+        // 1) 継ぎ目：Wave（1 周期）のループを KEY +7・SPEED 50% で
+        lab::Globals g;
+        g.semitones = 7.0;
+        g.speed = 0.5;
+        const double from = file == juce::File() ? 0.25 : 0.1, to = file == juce::File() ? 0.75 : 0.2;
+        const auto wave = lab::findLoops(lab::LoopFinder::wave, m, from * n, to * n, 1);
+        const auto spec = lab::findLoops(lab::LoopFinder::spec, m, from * n, to * n);
+        g.from = from;
+        g.to = to;
+        g.loop = true;
+        g.holdSeconds = 1.0;
+        for (int which = 0; which < 2; ++which)
+        {
+            const auto& list = which == 0 ? wave : spec;
+            if (list.empty())
+                continue;
+            g.loopFrom = list.front().start / n;
+            g.loopTo = list.front().end / n;
+            for (const auto method : { lab::Method::resample, lab::Method::stretch, lab::Method::psola, lab::Method::resynth, lab::Method::additive })
+            {
+                const auto out = lab::render(method, m, g, {}, 48000.0, cancel);
+                const auto seams = method == lab::Method::stretch ? std::vector<int> {} : wrapsOf(lab::readPathFor(method, m, g, 48000.0), out.getNumSamples());
+                if (seams.empty())
+                    continue;
+                const auto [atSeam, typical] = seamJump(out, seams);
+                std::cout << name << " " << (which == 0 ? "wave" : "spec") << " loop, method " << (int) method << ": jump " << atSeam
+                          << " vs p99.5 " << typical << " (x" << atSeam / juce::jmax(1e-9f, typical) << ")\n";
+            }
+        }
+        // 2) アタックの窓（頭の 3 ms 手前〜45 ms）で、出力が元の音とどれだけ相関するか（KEY +7・SPEED 100%。元の高さの持ち込み）
+        lab::Globals k;
+        k.semitones = 7.0;
+        const auto source = lab::render(lab::Method::resample, m, lab::Globals {}, {}, m.sampleRate, cancel);
+        for (const double ms : { 0.0, 15.0, 30.0 })
+        {
+            lab::MethodParams p;
+            p.attackMs = ms;
+            const auto out = lab::render(lab::Method::additive, m, k, p, m.sampleRate, cancel);
+            double so = 0.0, ss = 0.0, oo = 0.0;
+            for (const auto& o : m.analysis->onsets)
+                for (int i = o.sample - (int) (0.003 * m.sampleRate); i < o.sample + (int) (0.045 * m.sampleRate); ++i)
+                    if (i >= 0 && i < out.getNumSamples() && i < source.getNumSamples())
+                    {
+                        so += (double) source.getSample(0, i) * out.getSample(0, i);
+                        ss += (double) source.getSample(0, i) * source.getSample(0, i);
+                        oo += (double) out.getSample(0, i) * out.getSample(0, i);
+                    }
+            std::cout << name << " additive +7 attack " << ms << " ms: share of the output in onset windows that is the source "
+                      << (ss > 0 && oo > 0 ? 100.0 * so * so / (ss * oo) : 0.0) << " %\n";
+        }
+    }
+}

@@ -340,18 +340,22 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
     // Spec のループの継ぎ目：終わりの手前 F で、表をループの頭の手前の所へ移していく（発振器は回したまま）
     const double loopLength = path.loopEnd - path.loopStart;
     const double spectFade = path.loop ? juce::jmin(g.spectFadeSeconds * m.sampleRate, 0.5 * loopLength, path.loopStart) : 0.0;
+    bool wrapped = false;   // 一度ループで折り返したか（アタックは鳴らし始めの 1 回だけ）
+    double previous = path.start;
     for (int i = 0; i < len; ++i)
     {
         if ((i & 4095) == 0 && cancel)
             return {};
         const double pos = path.at(i);
+        wrapped = wrapped || pos < previous;
+        previous = pos;
         s.blendWeight = 0.0f;
         if (spectFade >= 1.0 && pos >= path.loopEnd - spectFade)
         {
             s.blendPosition = pos - loopLength;
             s.blendWeight = (float) ((pos - (path.loopEnd - spectFade)) / spectFade);
         }
-        const float w = p.noiseSource == 0 ? attack.at(pos) : 1.0f;   // 元の残りの重み
+        const float w = p.noiseSource == 0 ? (wrapped ? 0.0f : attack.at(pos)) : 1.0f;   // 元の残りの重み
         s.noise = bandNoise * (1.0f - w);
         const float v = synth.next(model, m.bands.get(), pos, s);
         float l = v, rr = v;

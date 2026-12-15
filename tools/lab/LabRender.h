@@ -62,7 +62,7 @@ struct MethodParams
     int noiseSource = 0;       // 0 Bands、1 Residual
     double blurMs = 0.0;
     int phase = 0;             // 0 Source、1 Random、2 Zero
-    double attackMs = 30.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
+    double attackMs = 15.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
 };
 
 // 出力 i 番目のサンプルで読む素材の位置（ループの折り返しつき）
