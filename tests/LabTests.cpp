@@ -302,3 +302,31 @@ TEST_CASE("Lab waveform: write a picture of vaiueo2d to %TEMP%/madizer_lab/wavef
         view.mouseWheelMove(labMouse(view, { 486, 60 }, { 486, 60 }), w);
     save("waveform_zoom.png");
 }
+
+TEST_CASE("Lab: how long does each analysis stage take? (diagnostic)", "[.][diag]")
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    for (auto path : { "external/World/test/vaiueo2d.wav", "A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav",
+                       "A:/MyProjects/VST/PitchSculpt/test-audio/test_B.wav" })
+    {
+        auto file = juce::File::isAbsolutePath(path) ? juce::File(path)
+                                                     : juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile(path);
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if (reader == nullptr)
+            continue;
+        juce::AudioBuffer<float> audio(juce::jmin(2, (int) reader->numChannels), (int) reader->lengthInSamples);
+        reader->read(&audio, 0, audio.getNumSamples(), 0, true, audio.getNumChannels() > 1);
+        madizer::AnalysisSettings settings;
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto quick = madizer::analyse(audio, reader->sampleRate, settings);
+        auto t1 = juce::Time::getMillisecondCounterHiRes();
+        auto a = madizer::refinePitch(*quick, madizer::PitchMethod::harvest, settings, {}, &audio);
+        auto t2 = juce::Time::getMillisecondCounterHiRes();
+        auto bands = madizer::AdditiveSynth::buildNoiseBands(*a->harmonic);
+        auto t3 = juce::Time::getMillisecondCounterHiRes();
+        std::cout << file.getFileName() << " " << audio.getNumSamples() / reader->sampleRate << " s @" << reader->sampleRate
+                  << " ch" << audio.getNumChannels() << ": YIN " << (t1 - t0) / 1000 << " s, Harvest+model " << (t2 - t1) / 1000
+                  << " s, bands " << (t3 - t2) / 1000 << " s\n";
+    }
+}

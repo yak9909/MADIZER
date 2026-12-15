@@ -137,6 +137,104 @@ private:
     std::atomic<double> fraction { 0.0 };
 };
 
+// 切り取った範囲だけを解析する裏のスレッド。Harvest と倍音のモデルは素材 1 秒あたり約 1.4 秒かかる（44 秒の素材で約 73 秒）ので、
+// 書き出しのスレッドと分け、範囲を変えたら途中でやめてやり直す
+class Analyser : public juce::Thread
+{
+public:
+    std::function<void(const juce::String&)> onStatus;
+    std::function<void()> onDone;
+
+    Analyser() : juce::Thread("lab analysis") {}
+    ~Analyser() override { stop(); }
+
+    void stop()
+    {
+        signalThreadShouldExit();
+        cancel = true;
+        notify();
+        stopThread(10000);
+    }
+
+    // m を解析する（前の頼みはやめる）
+    void request(std::shared_ptr<const Material> m, int id)
+    {
+        {
+            const juce::ScopedLock sl(lock);
+            job = std::move(m);
+            jobId = id;
+            cancel = true;
+        }
+        notify();
+    }
+
+    // 済んだ解析つきの素材（id が合うときだけ）
+    std::shared_ptr<const Material> take(int id)
+    {
+        const juce::ScopedLock sl(lock);
+        return doneId == id ? done : nullptr;
+    }
+
+private:
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            std::shared_ptr<const Material> m;
+            int id = 0;
+            {
+                const juce::ScopedLock sl(lock);
+                std::swap(m, job);
+                id = jobId;
+                cancel = false;
+            }
+            if (m == nullptr)
+            {
+                wait(-1);
+                continue;
+            }
+            const auto stopNow = [this] { return threadShouldExit() || cancel.load(); };
+            const double seconds = m->audio.getNumSamples() / m->sampleRate;
+            const auto range = juce::String(seconds, 2) + U8(" 秒の範囲");
+            onStatus(U8("解析中（YIN）… ") + range + U8("。終わるまで Resample・STRETCH だけ鳴らせます（短く切り取ると早く済みます）"));
+            madizer::AnalysisSettings settings;
+            auto quick = madizer::analyse(m->audio, m->sampleRate, settings, stopNow);
+            if (quick == nullptr || stopNow())
+                continue;
+            onStatus(U8("解析中（Harvest と倍音のモデル。約 ") + juce::String((int) std::ceil(seconds * 1.4)) + U8(" 秒）… ") + range
+                     + U8("。終わるまで Resample・STRETCH だけ鳴らせます"));
+            auto analysis = madizer::refinePitch(*quick, madizer::PitchMethod::harvest, settings, stopNow, &m->audio);
+            if (analysis == nullptr || stopNow())
+                continue;
+            auto out = std::make_shared<Material>();
+            out->audio = m->audio;
+            out->sampleRate = m->sampleRate;
+            out->analysis = analysis;
+            if (analysis->harmonic != nullptr)
+                out->bands = madizer::AdditiveSynth::buildNoiseBands(*analysis->harmonic);
+            {
+                const juce::ScopedLock sl(lock);
+                done = out;
+                doneId = id;
+            }
+            onStatus(U8("解析が済みました（") + range + U8("、周期の位置 ") + juce::String((int) analysis->pitchMarks.size())
+                     + U8(" 個）。数字キーで方式を選んで鳴らせます"));
+            if (onDone)
+                onDone();
+        }
+    }
+
+    juce::CriticalSection lock;
+    std::shared_ptr<const Material> job, done;
+    int jobId = 0, doneId = -1;
+    std::atomic<bool> cancel { false };
+};
+
+bool needsAnalysis(Method m)
+{
+    return m != Method::resample && m != Method::stretch;
+}
+
 struct Row
 {
     Method method = Method::resample;
@@ -251,6 +349,9 @@ public:
         sourcePlayer.setSource(&player);
         deviceManager.addAudioCallback(&sourcePlayer);
         setSize(1240, 790);
+        analyser.onStatus = [this](const juce::String& s) { setStatusAsync(s); };
+        analyser.onDone = [this] { notify(); };
+        analyser.startThread();
         startThread();
         startTimerHz(30);
     }
@@ -259,6 +360,7 @@ public:
     {
         for (auto& r : rows)
             r.cancel = true;
+        analyser.stop();
         signalThreadShouldExit();
         notify();
         stopThread(10000);
@@ -460,7 +562,7 @@ private:
     // 素材の中の位置（割合）から鳴らす。範囲の外なら範囲の端
     void seekToSource(double p)
     {
-        if (material == nullptr)
+        if (! loaded)
             return;
         const auto g = readGlobals();
         player.setFraction((juce::jlimit(g.from, g.to, p) - g.from) / (g.to - g.from));
@@ -530,13 +632,23 @@ private:
             pendingFile = file;
         }
         lastFile = file;
-        fileLabel.setText(file.getFileName() + U8("（解析中…）"), juce::dontSendNotification);
+        fileLabel.setText(file.getFileName() + U8("（読み込み中…）"), juce::dontSendNotification);
         for (auto& r : rows)
             r.cancel = true;
         notify();
     }
 
-    // ---- 裏のスレッド：読み込みと解析、書き出し ----
+    // ---- 裏のスレッド：読み込みと書き出し（解析は Analyser） ----
+    // 範囲（前後に 0.1 秒の余白）だけを切り出した素材。解析が済むまでは analysed が false で、Resample・STRETCH だけ書き出す
+    struct Segment
+    {
+        std::shared_ptr<const Material> material;
+        double from = 0.0, to = 1.0;           // 切り出した所（元の素材の長さに対する割合）
+        double wantFrom = 0.0, wantTo = 1.0;   // 切り出したときの範囲
+        int id = 0;
+        bool analysed = false;
+    };
+
     void run() override
     {
         while (! threadShouldExit())
@@ -550,10 +662,11 @@ private:
                 std::swap(file, pendingFile);
             }
             if (file != juce::File())
-                analyseFile(file);
-            if (material == nullptr)
+                readFile(file);
+            if (source == nullptr)
                 continue;
             wait(120);   // つまみを動かしている間は待つ（動かし終わってから書き出す）
+            updateSegment();
             // 鳴らしている方式を先に
             std::vector<int> order;
             if (selected >= 0)
@@ -569,7 +682,6 @@ private:
                 const int version = row.wanted.load();
                 if (version == row.rendered)
                     continue;
-                row.cancel = false;
                 Globals g;
                 MethodParams p;
                 {
@@ -577,11 +689,22 @@ private:
                     g = globalsSnapshot;
                     p = row.params;
                 }
+                Segment seg;
+                {
+                    const juce::ScopedLock sl(bufferLock);
+                    seg = segment;
+                }
+                if (seg.material == nullptr || ! covers(seg, g))
+                    break;   // 範囲が変わった。次の回で切り出し直す
+                if (needsAnalysis(row.method) && ! seg.analysed)
+                    continue;
+                row.cancel = false;
+                const auto local = toSegment(g, seg);
                 const auto t0 = juce::Time::getMillisecondCounterHiRes();
-                auto out = std::make_shared<juce::AudioBuffer<float>>(render(row.method, *material, g, p, outRate, row.cancel));
+                auto out = std::make_shared<juce::AudioBuffer<float>>(render(row.method, *seg.material, local, p, outRate, row.cancel));
                 if (row.cancel || version != row.wanted.load())
                     continue;
-                const float gain = matchGain(*out, g);
+                const float gain = matchGain(*out, *seg.material, local);
                 {
                     const juce::ScopedLock sl(bufferLock);
                     row.buffer = out;
@@ -595,13 +718,95 @@ private:
         }
     }
 
+    // 切り出した素材が今の範囲に使えるか（解析が済んでいれば、中に収まる範囲には使い回す）
+    static bool covers(const Segment& seg, const Globals& g)
+    {
+        if (g.from < seg.from - 1e-12 || g.to > seg.to + 1e-12)
+            return false;
+        return seg.analysed || (g.from == seg.wantFrom && g.to == seg.wantTo);
+    }
+
+    // 元の素材の割合 → 切り出した素材の割合
+    static Globals toSegment(Globals g, const Segment& seg)
+    {
+        const double span = seg.to - seg.from;
+        g.from = (g.from - seg.from) / span;
+        g.to = (g.to - seg.from) / span;
+        return g;
+    }
+
+    void updateSegment()
+    {
+        Globals g;
+        {
+            const juce::ScopedLock sl(paramLock);
+            g = globalsSnapshot;
+        }
+        Segment seg;
+        {
+            const juce::ScopedLock sl(bufferLock);
+            seg = segment;
+        }
+        if (seg.material == nullptr || ! covers(seg, g))
+        {
+            // 範囲を切り出し、解析を頼み直す
+            const auto& a = source->audio;
+            const double n = a.getNumSamples();
+            const double margin = 0.1 * source->sampleRate;
+            const int s0 = juce::jmax(0, (int) std::floor(g.from * n - margin));
+            const int s1 = juce::jmin((int) n, (int) std::ceil(g.to * n + margin));
+            auto m = std::make_shared<Material>();
+            m->audio.setSize(a.getNumChannels(), juce::jmax(1, s1 - s0));
+            for (int c = 0; c < a.getNumChannels(); ++c)
+                m->audio.copyFrom(c, 0, a, c, s0, juce::jmax(1, s1 - s0));
+            m->sampleRate = source->sampleRate;
+            seg = {};
+            seg.material = m;
+            seg.from = s0 / n;
+            seg.to = s1 / n;
+            seg.wantFrom = g.from;
+            seg.wantTo = g.to;
+            seg.id = ++segmentCounter;
+            {
+                const juce::ScopedLock sl(bufferLock);
+                segment = seg;
+            }
+            analyser.request(m, seg.id);
+            markRows(false);
+        }
+        else if (! seg.analysed)
+        {
+            if (auto done = analyser.take(seg.id))
+            {
+                seg.material = done;
+                seg.analysed = true;
+                {
+                    const juce::ScopedLock sl(bufferLock);
+                    segment = seg;
+                }
+                markRows(true);
+            }
+        }
+    }
+
+    // 書き出し直しを頼む（onlyAnalysed なら解析の要る方式だけ）
+    void markRows(bool onlyAnalysed)
+    {
+        for (auto& r : rows)
+            if (! onlyAnalysed || needsAnalysis(r.method))
+            {
+                r.wanted++;
+                r.cancel = true;
+            }
+    }
+
     bool pendingFileEmpty()
     {
         const juce::ScopedLock sl(paramLock);
         return pendingFile == juce::File();
     }
 
-    void analyseFile(const juce::File& file)
+    void readFile(const juce::File& file)
     {
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
         if (reader == nullptr)
@@ -615,37 +820,38 @@ private:
         m->audio.setSize(channels, n);
         reader->read(&m->audio, 0, n, 0, true, channels > 1);
         m->sampleRate = reader->sampleRate;
-        // 解析を待たずに波形を出す（素材の音は読んだあと変えない）
-        std::shared_ptr<const juce::AudioBuffer<float>> audio(m, &m->audio);
-        juce::MessageManager::callAsync([this, audio, rate = m->sampleRate] { waveform.setAudio(audio, rate); });
-        setStatusAsync(U8("解析中（YIN）…"));
-        madizer::AnalysisSettings settings;
-        auto quick = madizer::analyse(m->audio, m->sampleRate, settings, [this] { return threadShouldExit(); });
-        if (quick == nullptr)
-            return;
-        setStatusAsync(U8("解析中（Harvest と倍音のモデル）…"));
-        m->analysis = madizer::refinePitch(*quick, madizer::PitchMethod::harvest, settings, [this] { return threadShouldExit(); }, &m->audio);
-        if (m->analysis == nullptr)
-            return;
-        if (m->analysis->harmonic != nullptr)
-            m->bands = madizer::AdditiveSynth::buildNoiseBands(*m->analysis->harmonic);
-        material = m;
+        source = m;
+        {
+            const juce::ScopedLock sl(paramLock);   // 新しい素材は全体から（画面のつまみは下の callAsync で合わせる）
+            globalsSnapshot.from = 0.0;
+            globalsSnapshot.to = 1.0;
+        }
+        {
+            const juce::ScopedLock sl(bufferLock);
+            segment = {};
+            for (auto& r : rows)
+                r.buffer = nullptr;   // 前の素材の音を鳴らさない
+        }
         // String::formatted は UTF-8 の書式を読めないので、つないで作る
-        const auto name = file.getFileName() + U8("（") + juce::String(n / m->sampleRate, 2) + U8(" 秒、") + juce::String((int) m->sampleRate)
-                          + U8(" Hz、周期の位置 ") + juce::String((int) m->analysis->pitchMarks.size()) + U8(" 個）");
-        juce::MessageManager::callAsync([this, name] {
+        const auto name = file.getFileName() + U8("（") + juce::String(n / m->sampleRate, 2) + U8(" 秒、") + juce::String((int) m->sampleRate) + U8(" Hz）");
+        std::shared_ptr<const juce::AudioBuffer<float>> audio(m, &m->audio);   // 素材の音は読んだあと変えない
+        juce::MessageManager::callAsync([this, name, audio, rate = m->sampleRate] {
             fileLabel.setText(name, juce::dontSendNotification);
+            waveform.setAudio(audio, rate);
+            loaded = true;
+            // 新しい素材は全体から
+            globals[4]->setValue(0.0, juce::dontSendNotification);
+            globals[5]->setValue(100.0, juce::dontSendNotification);
+            player.rewind();
             changed(-1);
-            if (selected < 0)
-                select(0, false);
+            select(selected < 0 ? 0 : selected.load(), false);
         });
-        setStatusAsync(U8("解析が済みました。数字キーで方式を選んで鳴らせます"));
     }
 
     // 音量をそろえる：範囲の元の音（Resample の ±0）の RMS に合わせる
-    float matchGain(const juce::AudioBuffer<float>& b, const Globals& g) const
+    static float matchGain(const juce::AudioBuffer<float>& b, const Material& m, const Globals& g)
     {
-        const auto& a = material->audio;
+        const auto& a = m.audio;
         const int from = (int) (g.from * a.getNumSamples()), to = (int) (g.to * a.getNumSamples());
         double ref = 0.0, out = 0.0;
         for (int i = from; i < to; ++i)
@@ -671,8 +877,10 @@ private:
             juce::String s;
             {
                 const juce::ScopedLock sl(bufferLock);
-                if (material == nullptr)
+                if (! loaded)
                     s = "";
+                else if (needsAnalysis(r.method) && ! segment.analysed)
+                    s = U8("解析待ち…（解析が済むと書き出します）");
                 else if (r.rendered != r.wanted.load())
                     s = U8("書き出し中…");
                 else if (r.buffer != nullptr)
@@ -687,7 +895,7 @@ private:
 
     void saveWavs()
     {
-        if (material == nullptr)
+        if (! loaded)
             return;
         const auto g = readGlobals();
         const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_lab");
@@ -741,7 +949,11 @@ private:
     juce::File lastFile, pendingFile;
     juce::CriticalSection paramLock, bufferLock;
     Globals globalsSnapshot;
-    std::shared_ptr<const Material> material;
+    std::shared_ptr<const Material> source;   // 読んだ素材全体（書き出しのスレッドだけが触る）
+    Segment segment;                          // bufferLock で守る
+    int segmentCounter = 0;
+    Analyser analyser;
+    std::atomic<bool> loaded { false };
     std::atomic<int> selected { -1 };
     const double outRate = 48000.0;
 };
