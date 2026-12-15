@@ -342,6 +342,8 @@ public:
                     addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
                     addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
                     addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
+                    addCombo(i, U8("SPEED 100% のとき"), { U8("再合成のまま（99% とつながる）"), U8("元の音に戻す（プラグインの今）") }, 0,
+                             [&p](int v) { p.exactAtNatural = v; });
                     break;
                 case Method::additive:
                     addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
@@ -360,7 +362,7 @@ public:
         deviceManager.initialiseWithDefaultDevices(0, 2);
         sourcePlayer.setSource(&player);
         deviceManager.addAudioCallback(&sourcePlayer);
-        setSize(1240, 850);
+        setSize(1240, 896);
         analyser.onStatus = [this](const juce::String& s) { setStatusAsync(s); };
         analyser.onDone = [this] { notify(); };
         analyser.startThread();
@@ -445,6 +447,17 @@ public:
                 loopLabels[(size_t) (2 + k)]->setBounds(c.removeFromTop(18));
                 loopSliders[(size_t) k]->setBounds(c.removeFromTop(26));
             }
+            auto bar2 = juce::Rectangle<int>(12, 304, getWidth() - 24, 46);
+            const auto cell2 = [&bar2](int width) { return bar2.removeFromLeft(width).reduced(4, 0); };
+            auto d = cell2(420);
+            templateLabels[0]->setBounds(d.removeFromTop(18));
+            loopModeBox.setBounds(d.removeFromTop(26));
+            for (size_t k = 0; k < templateSliders.size(); ++k)
+            {
+                d = cell2(300);
+                templateLabels[k + 1]->setBounds(d.removeFromTop(18));
+                templateSliders[k]->setBounds(d.removeFromTop(26));
+            }
         }
         for (int i = 0; i < (int) Method::count; ++i)
         {
@@ -499,7 +512,7 @@ public:
 private:
     juce::Rectangle<int> rowBounds(int i) const
     {
-        const int top = 310, h = 96;
+        const int top = 356, h = 96;
         return { 12, top + i * h, getWidth() - 24, h };
     }
 
@@ -598,6 +611,9 @@ private:
         g.holdSeconds = loopSliders[0]->getValue();
         g.waveFade = loopSliders[1]->getValue() / 100.0;
         g.spectFadeSeconds = loopSliders[2]->getValue() / 1000.0;
+        g.loopMode = loopModeBox.getSelectedItemIndex();
+        g.segmentMinSeconds = templateSliders[0]->getValue() / 1000.0;
+        g.trendSeconds = templateSliders[1]->getValue() / 1000.0;
         return g;
     }
 
@@ -631,6 +647,27 @@ private:
             loopLabels[k]->setFont(juce::FontOptions(fontName, 12.0f, juce::Font::plain));
             if (k != 1)
                 addAndMakeVisible(*loopLabels[k]);
+        }
+        loopModeBox.addItemList({ U8("折り返し（今）"), U8("揺らぎテンプレート（ランダムな区間・ゆっくりした変化をならす）") }, 1);
+        loopModeBox.setSelectedItemIndex(0, juce::dontSendNotification);
+        loopModeBox.setWantsKeyboardFocus(false);
+        loopModeBox.onChange = [this] { changed(-1); };
+        addAndMakeVisible(loopModeBox);
+        const char* templateNames[] = { "ループのしかた", "区間の最短 ms（テンプレート）", "ならす幅 ms（0 でならさない。Additive・Resynth）" };
+        for (size_t k = 0; k < templateLabels.size(); ++k)
+        {
+            templateLabels[k] = std::make_unique<juce::Label>();
+            templateLabels[k]->setText(U8(templateNames[k]), juce::dontSendNotification);
+            templateLabels[k]->setFont(juce::FontOptions(fontName, 12.0f, juce::Font::plain));
+            addAndMakeVisible(*templateLabels[k]);
+        }
+        const double templateRanges[2][4] = { { 30, 1000, 5, 150 }, { 0, 1000, 10, 200 } };
+        for (size_t k = 0; k < templateSliders.size(); ++k)
+        {
+            templateSliders[k] = std::make_unique<juce::Slider>();
+            styleSlider(*templateSliders[k], templateRanges[k][0], templateRanges[k][1], templateRanges[k][2], templateRanges[k][3]);
+            templateSliders[k]->onValueChange = [this] { changed(-1); };
+            addAndMakeVisible(*templateSliders[k]);
         }
         const double ranges[3][4] = { { 1, 10, 0.5, 4 }, { 0, 50, 1, 0 }, { 0, 200, 1, 30 } };
         for (size_t k = 0; k < loopSliders.size(); ++k)
@@ -1162,6 +1199,9 @@ private:
     juce::Label candidateLabel;
     std::array<std::unique_ptr<juce::Slider>, 3> loopSliders;   // 鳴らす長さ、FADE、継ぎ目
     std::array<std::unique_ptr<juce::Label>, 5> loopLabels;
+    juce::ComboBox loopModeBox;
+    std::array<std::unique_ptr<juce::Slider>, 2> templateSliders;   // 区間の最短、ならす幅
+    std::array<std::unique_ptr<juce::Label>, 3> templateLabels;
     double loopFrom = 0.0, loopTo = 0.0, sourceSeconds = 0.0;   // ループ（素材の長さに対する割合）
     struct FoundLoop
     {

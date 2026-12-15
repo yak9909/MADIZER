@@ -34,6 +34,10 @@ public:
         // ループの継ぎ目：blendWeight が 0 より大きいと、倍音を blendPosition の所の倍音と混ぜる（Additive と同じ考え。Lab）
         double blendPosition = 0.0;
         float blendWeight = 0.0f;
+        // SPEED 100% でも残りの粒を散らす（元の速さで粒をそろえて元の音に戻す作りを使わない）。
+        // 2026-12-15 のユーザーの指摘「SPEED 99% と 100% で違いすぎる。100% で無理やり元の音にしているように聞こえる」。Lab の案。
+        // false（初期値）なら今までどおり（D-098：±0 で元の音）
+        bool freeResidual = false;
     };
     // 鳴らし始め（位置を決めたあと）
     void start(const HarmonicModel& m, double position, int direction);

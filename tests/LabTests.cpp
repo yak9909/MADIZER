@@ -1,6 +1,7 @@
 // 聞き比べの Lab の書き出し（tools/lab/LabRender）を本物の声で確かめる（2026-12-15）
 #include "lab/LabLoop.h"
 #include "lab/LabRender.h"
+#include "lab/LabSustain.h"
 #include "lab/LabWaveform.h"
 
 #include "core/AdditiveSynth.h"
@@ -612,5 +613,222 @@ TEST_CASE("Lab: Resynth with BLUR, and its loop seam blended like Additive (2026
             if (fade > 0.0)
                 CHECK(atSeam <= 1.5f * typical);
         }
+    }
+}
+
+TEST_CASE("Lab: how continuous is Resynth around SPEED 100%? (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    // SPEED v の出力と SPEED 100% の出力を、20 ms の窓ごとに、読む位置のずれの分だけ時刻をずらして相関を取る（±6 ms で探す。声の 1 周期より広く）。
+    // 残りだけ（HARM 1・倍音を消す代わりに NOISE だけを比べる）と、全体を見る
+    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
+    {
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        std::atomic<bool> cancel { false };
+        const double rate = 48000.0;
+        lab::Globals g;
+        g.from = file == juce::File() ? 0.2 : 0.05;
+        g.to = file == juce::File() ? 0.8 : 0.1;
+        const auto measure = [&](double speed, const lab::MethodParams& p, const juce::AudioBuffer<float>& ref) {
+            lab::Globals s = g;
+            s.speed = speed;
+            const auto out = lab::render(lab::Method::resynth, m, s, p, rate, cancel);
+            const int win = (int) (0.02 * rate), search = (int) (0.006 * rate);
+            double sum = 0.0, level = 0.0, refLevel = 0.0;
+            int count = 0;
+            for (int w = 0; (w + 1) * win + search < out.getNumSamples(); ++w)
+            {
+                const int o0 = w * win;
+                const int r0 = (int) std::lround(o0 * speed);   // 同じ素材の位置の、100% の出力での時刻
+                double best = -1.0;
+                for (int lag = -search; lag <= search; lag += 2)
+                {
+                    double ab = 0.0, aa = 0.0, bb = 0.0;
+                    for (int i = 0; i < win; ++i)
+                    {
+                        const int j = r0 + i + lag;
+                        if (j < 0 || j >= ref.getNumSamples())
+                            continue;
+                        const double a = out.getSample(0, o0 + i), b = ref.getSample(0, j);
+                        ab += a * b;
+                        aa += a * a;
+                        bb += b * b;
+                    }
+                    if (aa > 1e-12 && bb > 1e-12)
+                        best = juce::jmax(best, ab / std::sqrt(aa * bb));
+                }
+                if (best > -1.0)
+                {
+                    sum += best;
+                    ++count;
+                }
+            }
+            for (int i = 0; i < out.getNumSamples(); ++i)
+                level += (double) out.getSample(0, i) * out.getSample(0, i);
+            for (int i = 0; i < ref.getNumSamples(); ++i)
+                refLevel += (double) ref.getSample(0, i) * ref.getSample(0, i);
+            level /= out.getNumSamples();
+            refLevel /= ref.getNumSamples();
+            return std::make_pair(sum / juce::jmax(1, count), 10.0 * std::log10(level / refLevel));
+        };
+        const auto name = file == juce::File() ? juce::String("vaiueo2d") : file.getFileName();
+        for (int part = 0; part < 2; ++part)
+        {
+            lab::MethodParams p;
+            if (part == 1)
+                p.harmonics = 1;   // ほぼ残りだけ（基本波 1 本は残る）
+            const auto ref = lab::render(lab::Method::resynth, m, g, p, rate, cancel);
+            for (const double v : { 1.0, 0.995, 0.99, 0.98, 0.95, 0.9, 0.75, 0.5 })
+            {
+                const auto [corr, db] = measure(v, p, ref);
+                std::cout << name << (part == 0 ? " all" : " mostly residual") << " speed " << v << ": match with 100% " << corr
+                          << ", level " << db << " dB\n";
+            }
+        }
+    }
+}
+
+TEST_CASE("Lab: Resynth at SPEED 100% joins 99% when it stays resynthesis (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    // 基準を SPEED 99% の出力にして、100%（再合成のまま・元の音に戻す）と 98% がどれだけ似ているか。
+    // 20 ms の窓ごとに、素材の同じ位置の時刻へずらし、±6 ms で一番合う所の相関
+    for (auto file : { juce::File(), juce::File("A:/MyProjects/VST/PitchSculpt/test-audio/test_A.wav") })
+    {
+        const auto m = loadVoice(file);
+        if (m.analysis == nullptr)
+            continue;
+        std::atomic<bool> cancel { false };
+        const double rate = 48000.0, refSpeed = 0.99;
+        lab::Globals g;
+        g.from = file == juce::File() ? 0.2 : 0.05;
+        g.to = file == juce::File() ? 0.8 : 0.1;
+        const auto render = [&](double speed, int exact) {
+            lab::Globals s = g;
+            s.speed = speed;
+            lab::MethodParams p;
+            p.exactAtNatural = exact;
+            return lab::render(lab::Method::resynth, m, s, p, rate, cancel);
+        };
+        const auto ref = render(refSpeed, 0);
+        const auto match = [&](const juce::AudioBuffer<float>& out, double speed) {
+            const int win = (int) (0.02 * rate), search = (int) (0.006 * rate);
+            double sum = 0.0;
+            int count = 0;
+            for (int w = 0; (w + 1) * win + search < out.getNumSamples(); ++w)
+            {
+                const int o0 = w * win, r0 = (int) std::lround(o0 * speed / refSpeed);
+                double best = -1.0;
+                for (int lag = -search; lag <= search; lag += 2)
+                {
+                    double ab = 0.0, aa = 0.0, bb = 0.0;
+                    for (int i = 0; i < win; ++i)
+                    {
+                        const int j = r0 + i + lag;
+                        if (j < 0 || j >= ref.getNumSamples())
+                            continue;
+                        const double a = out.getSample(0, o0 + i), b = ref.getSample(0, j);
+                        ab += a * b;
+                        aa += a * a;
+                        bb += b * b;
+                    }
+                    if (aa > 1e-12 && bb > 1e-12)
+                        best = juce::jmax(best, ab / std::sqrt(aa * bb));
+                }
+                if (best > -1.0)
+                    sum += best, ++count;
+            }
+            return sum / juce::jmax(1, count);
+        };
+        const auto name = file == juce::File() ? juce::String("vaiueo2d") : file.getFileName();
+        std::cout << name << " vs 99%: 100% resynthesis " << match(render(1.0, 0), 1.0) << ", 100% source (plugin) "
+                  << match(render(1.0, 1), 1.0) << ", 98% " << match(render(0.98, 0), 0.98) << ", 99% again (other grains) "
+                  << match(render(0.99, 0), 0.99) << "\n";
+    }
+}
+
+TEST_CASE("Lab loops: the fluctuation template does not repeat the same section, and joins without jumps (2026-12-15)", "[lab]")
+{
+    const auto m = loadVoice();
+    REQUIRE(m.analysis != nullptr);
+    const double n = m.audio.getNumSamples();
+    std::atomic<bool> cancel { false };
+    lab::Globals g;
+    g.from = 0.2;
+    g.to = 0.8;
+    g.loop = true;
+    g.loopFrom = 0.3;
+    g.loopTo = 0.55;   // 約 0.2 秒（あ〜い の母音の所）
+    g.holdSeconds = 4.0;
+    const double loopSamples48 = (g.loopTo - g.loopFrom) * n * 48000.0 / m.sampleRate;
+    // 10 ms ごとの音量（dB）の並びの、ループの長さだけずらした相関（くり返しの強さ）と、ばらつき
+    const auto envelopeStats = [&](const juce::AudioBuffer<float>& b, double& periodic, double& spreadDb) {
+        const int hop = 480, start = (int) (1.0 * 48000.0);   // 頭の 1 秒（アタックと最初の通り）を除く
+        std::vector<double> env;
+        for (int i = start; i + hop <= b.getNumSamples(); i += hop)
+        {
+            double e = 0.0;
+            for (int k = 0; k < hop; ++k)
+                e += (double) b.getSample(0, i + k) * b.getSample(0, i + k);
+            env.push_back(10.0 * std::log10(e / hop + 1e-12));
+        }
+        double mean = 0.0;
+        for (auto v : env)
+            mean += v;
+        mean /= (double) env.size();
+        double var = 0.0;
+        for (auto v : env)
+            var += (v - mean) * (v - mean);
+        spreadDb = std::sqrt(var / (double) env.size());
+        const int lag = (int) std::lround(loopSamples48 / hop);
+        double ab = 0.0, aa = 0.0, bb = 0.0;
+        for (size_t i = 0; i + (size_t) lag < env.size(); ++i)
+        {
+            const double a = env[i] - mean, c = env[i + (size_t) lag] - mean;
+            ab += a * c;
+            aa += a * a;
+            bb += c * c;
+        }
+        periodic = ab / std::sqrt(aa * bb + 1e-12);
+    };
+    for (const auto method : { lab::Method::resample, lab::Method::resynth, lab::Method::additive })
+    {
+        double periodic[2] {}, spread[2] {};
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            g.loopMode = mode;
+            lab::MethodParams p;
+            const auto out = lab::render(method, m, g, p, 48000.0, cancel);
+            REQUIRE(out.getNumSamples() == (int) (4.0 * 48000.0));
+            envelopeStats(out, periodic[mode], spread[mode]);
+        }
+        std::cout << "lab template loop, method " << (int) method << ": repetition at the loop length " << periodic[0] << " -> " << periodic[1]
+                  << ", level spread " << spread[0] << " -> " << spread[1] << " dB\n";
+        CHECK(periodic[1] < periodic[0]);
+    }
+
+    // 継ぎ目：区間の切り替えの所で、隣どうしの差が普段の 1.5 倍以下（Resynth と Additive）
+    g.loopMode = 1;
+    for (const auto method : { lab::Method::resynth, lab::Method::additive })
+    {
+        const auto out = lab::render(method, m, g, {}, 48000.0, cancel);
+        lab::RandomSegments seg(lab::readPathFor(method, m, g, 48000.0).start, g.loopFrom * n, g.loopTo * n, g.segmentMinSeconds * m.sampleRate,
+                                g.spectFadeSeconds * m.sampleRate);
+        std::vector<int> seams;
+        double previous = -1.0;
+        const double advance = lab::readPathFor(method, m, g, 48000.0).advance;
+        for (int i = 0; i < out.getNumSamples(); ++i)
+        {
+            double pos = 0.0, bp = 0.0;
+            float w = 0.0f;
+            seg.next(advance, pos, bp, w);
+            if (previous >= 0.0 && std::abs(pos - previous - advance) > 1.0)
+                seams.push_back(i);
+            previous = pos;
+        }
+        REQUIRE(seams.size() > 5);
+        const auto [atSeam, typical] = seamJump(out, seams);
+        std::cout << "lab template loop seams, method " << (int) method << ": " << seams.size() << " seams, jump x" << atSeam / typical << "\n";
+        CHECK(atSeam <= 1.5f * typical);
     }
 }

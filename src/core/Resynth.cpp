@@ -164,6 +164,7 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
     // ---- 残り ----
     const int dir = advance >= 0.0 ? 1 : -1;
     const double readStep = s.sourcePerHost;   // 粒の中は元の速さで読む
+    const bool scatter = s.freeResidual || std::abs(std::abs(advance) - readStep) > 0.01 * readStep;
     if (untilGrain <= 0)
     {
         for (auto& g : grains)
@@ -171,7 +172,7 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
             {
                 double from = position;
                 // 元の速さでないときは、粒の読み始めを少し散らす（同じ所のくり返しで櫛のような音になるのを避ける）
-                if (std::abs(std::abs(advance) - readStep) > 0.01 * readStep)
+                if (scatter)
                 {
                     seed = seed * 1664525u + 1013904223u;
                     from += ((double) (seed >> 8) / 16777216.0 - 0.5) * grainHop * readStep;
@@ -219,7 +220,7 @@ void Resynth::next(const HarmonicModel& m, double position, double advance, cons
     }
     // 元の速さなら粒はそろっているので、4 重のハン窓の和 2 で割る。速さが違うと粒は互いに無関係（読み始めを散らす）になり、
     // 大きさは窓の 2 乗の和（1.5）の平方根で割るのが合う（割らないと残りが約 4 dB 小さくなる）。切り替えは 50 ms でなめらかに
-    const float target = std::abs(std::abs(advance) - readStep) > 0.01 * readStep ? 0.8164966f : 0.5f;
+    const float target = scatter ? 0.8164966f : 0.5f;
     residualGain += (target - residualGain) * gainCoef;
     // 高さを変えるときは、有声の所の残りを弱める：有声の所の残りには、倍音で表しきれなかった元の高さの成分が入っていて、
     // 高さを変えると元の高さの影として聞こえる（2026-12-12 夜。そろわない倍音を残りに回したので、残りが −17 → −11.7 dB に増えた）。

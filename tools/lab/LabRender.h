@@ -32,7 +32,11 @@ struct Globals
     double loopFrom = 0.0, loopTo = 1.0;   // 素材の長さに対する割合（範囲の中）
     double holdSeconds = 4.0;
     double waveFade = 0.0;                 // Resample・STRETCH のクロスフェード（ループの長さに対する割合。プラグインの FADE と同じ式、D-103）
-    double spectFadeSeconds = 0.03;        // Additive の継ぎ目で表を混ぜる長さ（素材の秒）
+    double spectFadeSeconds = 0.03;        // Additive・Resynth の継ぎ目で表を混ぜる長さ（素材の秒）。揺らぎテンプレートではすべての方式の継ぎ目
+    // ループのしかた：0 折り返し（今）、1 揺らぎテンプレート（ゆっくりした変化を平均にそろえ、ランダムな区間をつなぐ。LabSustain.h）
+    int loopMode = 0;
+    double segmentMinSeconds = 0.15;       // ランダムな区間の最短（仮）
+    double trendSeconds = 0.2;             // ゆっくりした変化とみなす移動平均の幅（0 でそろえない。仮）
     double pitchScale() const;
     double formant() const;   // プラグインと同じ式：2^((SHIFT + (1 − KEEP)·KEY) / 12)
     bool identity() const;
@@ -62,6 +66,7 @@ struct MethodParams
     int noiseSource = 1;       // 0 Bands、1 Residual（2026-12-15 のユーザーの評価で Residual を初期値に）
     double blurMs = 0.0;       // Additive と Resynth
     int phase = 0;             // 0 Source、1 Random、2 Zero
+    int exactAtNatural = 0;    // Resynth：SPEED 100% で元の音に戻す（1。プラグインの今）か、再合成のまま（0）か
     double attackMs = 15.0;    // 発音の頭から、倍音でない成分を元の残りにする長さ（0 で使わない。帯域の雑音のときだけ）
 };
 

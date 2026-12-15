@@ -1,4 +1,5 @@
 #include "LabRender.h"
+#include "LabSustain.h"
 
 #include "core/HarmonicModel.h"
 #include "core/Psola.h"
@@ -127,6 +128,51 @@ struct WaveFade
     }
 };
 
+// 出力のサンプルごとの読む位置と、継ぎ目で混ぜる相手。折り返しのループ（今）なら相手は pos − ループの長さ、
+// 揺らぎテンプレート（loopMode 1）ならランダムな区間をつなぎ、相手は次の区間の頭の手前
+class Positions
+{
+public:
+    Positions(const Material& m, const Globals& g, const ReadPath& p)
+        : path(p), templ(p.loop && g.loopMode == 1), loopLength(p.loopEnd - p.loopStart),
+          fade(p.loop ? juce::jmin(g.spectFadeSeconds * m.sampleRate, 0.5 * (p.loopEnd - p.loopStart), p.loopStart) : 0.0),
+          segments(p.start, p.loopStart, p.loopEnd, g.segmentMinSeconds * m.sampleRate, g.spectFadeSeconds * m.sampleRate)
+    {
+    }
+    bool isTemplate() const { return templ; }
+    void next(double& pos, double& blendPos, float& weight)
+    {
+        if (templ)
+        {
+            segments.next(path.advance, pos, blendPos, weight);
+            return;
+        }
+        pos = path.at(index++);
+        weight = 0.0f;
+        if (fade >= 1.0 && pos >= path.loopEnd - fade)
+        {
+            blendPos = pos - loopLength;
+            weight = (float) ((pos - (path.loopEnd - fade)) / fade);
+        }
+    }
+
+private:
+    ReadPath path;
+    bool templ;
+    double loopLength, fade;
+    RandomSegments segments;
+    int index = 0;
+};
+
+// 2 つの位置の音を等パワーで混ぜて読む（揺らぎテンプレートの継ぎ目。Resample・STRETCH）
+float readBlend(const Material& m, int channel, double pos, double blendPos, float weight)
+{
+    if (weight <= 0.0f)
+        return readHermite(m.audio, channel, pos);
+    const float a = std::cos(weight * juce::MathConstants<float>::halfPi), b = std::sin(weight * juce::MathConstants<float>::halfPi);
+    return a * readHermite(m.audio, channel, pos) + b * readHermite(m.audio, channel, blendPos);
+}
+
 // STRETCH（Signalsmith。ブロック 120 ms・間隔 30 ms は presetDefault。D-097）。範囲を出力のレートに読み直してから伸ばす。
 // ループのときは、読み直す所でループを折り返して（クロスフェードも入れて）から伸ばす
 juce::AudioBuffer<float> renderStretch(const Material& m, const Globals& g, double outRate, const std::atomic<bool>& cancel)
@@ -143,9 +189,22 @@ juce::AudioBuffer<float> renderStretch(const Material& m, const Globals& g, doub
     const int pad = (int) (0.5 * outRate);
     const int padOut = (int) (pad / g.speed);
     std::vector<std::vector<float>> in((size_t) channels, std::vector<float>((size_t) (inLen + pad), 0.0f));
-    for (int c = 0; c < channels; ++c)
+    if (in0.loop && g.loopMode == 1)
+    {
+        Positions positions(m, g, in0);
         for (int i = 0; i < inLen; ++i)
-            in[(size_t) c][(size_t) i] = fade.read(m, c, in0.at(i));
+        {
+            double pos = 0.0, bp = 0.0;
+            float w = 0.0f;
+            positions.next(pos, bp, w);
+            for (int c = 0; c < channels; ++c)
+                in[(size_t) c][(size_t) i] = readBlend(m, c, pos, bp, w);
+        }
+    }
+    else
+        for (int c = 0; c < channels; ++c)
+            for (int i = 0; i < inLen; ++i)
+                in[(size_t) c][(size_t) i] = fade.read(m, c, in0.at(i));
     std::vector<std::vector<float>> out((size_t) channels, std::vector<float>((size_t) (outLenFinal + padOut), 0.0f));
     if (cancel)
         return {};
@@ -227,9 +286,19 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
     if (method == Method::resample)
     {
         const WaveFade fade(m, path, g.waveFade);
+        Positions positions(m, g, path);
         juce::AudioBuffer<float> out(2, len);
         for (int i = 0; i < len; ++i)
         {
+            if (positions.isTemplate())
+            {
+                double pos = 0.0, bp = 0.0;
+                float w = 0.0f;
+                positions.next(pos, bp, w);
+                for (int c = 0; c < 2; ++c)
+                    out.setSample(c, i, readBlend(m, c, pos, bp, w));
+                continue;
+            }
             const double pos = path.at(i);
             for (int c = 0; c < 2; ++c)
                 out.setSample(c, i, fade.read(m, c, pos));
@@ -239,7 +308,11 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
 
     if (m.analysis == nullptr || m.analysis->harmonic == nullptr)
         return {};
-    const auto& model = *m.analysis->harmonic;
+    // 揺らぎテンプレート：ループの範囲のゆっくりした変化を平均にそろえたモデルで鳴らす（Additive・Resynth）
+    std::shared_ptr<const madizer::HarmonicModel> flat;
+    if (path.loop && g.loopMode == 1 && g.trendSeconds > 0.0 && (method == Method::resynth || method == Method::additive))
+        flat = flattenSlowTrend(*m.analysis->harmonic, path.loopStart, path.loopEnd, g.trendSeconds);
+    const auto& model = flat != nullptr ? *flat : *m.analysis->harmonic;
     juce::AudioBuffer<float> out(2, len);
     out.clear();
 
@@ -295,20 +368,15 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         s.harmonics = p.harmonics;
         s.noise = (float) p.noise;
         s.blurSeconds = p.blurMs / 1000.0;
+        s.freeResidual = p.exactAtNatural == 0;
         // ループの継ぎ目（Additive と同じ「継ぎ目 ms」）
-        const double loopLength = path.loopEnd - path.loopStart;
-        const double spectFade = path.loop ? juce::jmin(g.spectFadeSeconds * m.sampleRate, 0.5 * loopLength, path.loopStart) : 0.0;
+        Positions positions(m, g, path);
         for (int i = 0; i < len; ++i)
         {
             if ((i & 4095) == 0 && cancel)
                 return {};
-            const double pos = path.at(i);
-            s.blendWeight = 0.0f;
-            if (spectFade >= 1.0 && pos >= path.loopEnd - spectFade)
-            {
-                s.blendPosition = pos - loopLength;
-                s.blendWeight = (float) ((pos - (path.loopEnd - spectFade)) / spectFade);
-            }
+            double pos = 0.0;
+            positions.next(pos, s.blendPosition, s.blendWeight);
             float l = 0.0f, rr = 0.0f;
             rs.next(model, pos, advance, s, l, rr);
             out.setSample(0, i, l);
@@ -347,25 +415,20 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         rs.sourcePerHost = natural;
         rs.harmonics = 0;
         rs.noise = (float) p.noise;
+        rs.freeResidual = true;   // Additive は元の音に戻る作りではないので、残りもいつも散らす（SPEED 100% と 99% をつなぐ）
     }
-    // Spec のループの継ぎ目：終わりの手前 F で、表をループの頭の手前の所へ移していく（発振器は回したまま）
-    const double loopLength = path.loopEnd - path.loopStart;
-    const double spectFade = path.loop ? juce::jmin(g.spectFadeSeconds * m.sampleRate, 0.5 * loopLength, path.loopStart) : 0.0;
+    // ループの継ぎ目：終わりの手前 F で、表を次に読む所の手前へ移していく（発振器は回したまま）
+    Positions positions(m, g, path);
     bool wrapped = false;   // 一度ループで折り返したか（アタックは鳴らし始めの 1 回だけ）
     double previous = path.start;
     for (int i = 0; i < len; ++i)
     {
         if ((i & 4095) == 0 && cancel)
             return {};
-        const double pos = path.at(i);
+        double pos = 0.0;
+        positions.next(pos, s.blendPosition, s.blendWeight);
         wrapped = wrapped || pos < previous;
         previous = pos;
-        s.blendWeight = 0.0f;
-        if (spectFade >= 1.0 && pos >= path.loopEnd - spectFade)
-        {
-            s.blendPosition = pos - loopLength;
-            s.blendWeight = (float) ((pos - (path.loopEnd - spectFade)) / spectFade);
-        }
         const float w = p.noiseSource == 0 ? (wrapped ? 0.0f : attack.at(pos)) : 1.0f;   // 元の残りの重み
         s.noise = bandNoise * (1.0f - w);
         const float v = synth.next(model, m.bands.get(), pos, s);

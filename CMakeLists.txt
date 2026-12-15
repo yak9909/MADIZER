@@ -130,7 +130,8 @@ add_executable(madizer_tests
     tests/RenderTool.cpp
     tests/LabTests.cpp
     tools/lab/LabRender.cpp
-    tools/lab/LabLoop.cpp)
+    tools/lab/LabLoop.cpp
+    tools/lab/LabSustain.cpp)
 
 target_link_libraries(madizer_tests PRIVATE MADIZER Catch2::Catch2WithMain signalsmith-stretch)
 target_include_directories(madizer_tests PRIVATE src tools $<TARGET_PROPERTY:MADIZER,INCLUDE_DIRECTORIES>)
@@ -140,7 +141,8 @@ target_compile_definitions(madizer_tests PRIVATE $<TARGET_PROPERTY:MADIZER,COMPI
 add_executable(madizer_lab WIN32
     tools/lab/LabMain.cpp
     tools/lab/LabRender.cpp
-    tools/lab/LabLoop.cpp)
+    tools/lab/LabLoop.cpp
+    tools/lab/LabSustain.cpp)
 target_link_libraries(madizer_lab PRIVATE MADIZER signalsmith-stretch)
 target_include_directories(madizer_lab PRIVATE src $<TARGET_PROPERTY:MADIZER,INCLUDE_DIRECTORIES>)
 target_compile_definitions(madizer_lab PRIVATE $<TARGET_PROPERTY:MADIZER,COMPILE_DEFINITIONS> JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
