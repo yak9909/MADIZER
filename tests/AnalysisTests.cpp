@@ -1278,6 +1278,93 @@ TEST_CASE("PSOLA switches between the source and grains without clicks when the 
         REQUIRE(out[(size_t) i] == x[i]);
 }
 
+TEST_CASE("PSOLA windows: Praat-like vs symmetric normalised (diagnostic, 2026-12-15)", "[.][diag]")
+{
+    // 窓の形を変えるかを数字で決めるための比べ（助言役の手順 7）。全部の半音で良くなったときだけ変える
+    const double fs = 44100.0;
+    const auto render = [](const juce::AudioBuffer<float>& audio, const Analysis& a, double scale, bool normalised, int samples,
+                           double startAt) {
+        Psola psola;
+        psola.normalisedWindows = normalised;
+        psola.prepare();
+        psola.reset();
+        const Psola::Source source { &audio, &a, 1.0 };
+        std::vector<float> out((size_t) samples);
+        for (int i = 0; i < samples; ++i)
+        {
+            float l = 0.0f, r = 0.0f;
+            psola.next(source, startAt + i, 1.0, scale, 1.0, l, r);
+            out[(size_t) i] = l;
+        }
+        return out;
+    };
+    for (const int kind : { 0, 1 })
+    {
+        const auto x = kind == 0 ? sawtooth(220.0, 1.0, fs) : vowelLike(1.0, fs);
+        const auto buffer = bufferOf(x);
+        const auto a = analyse(buffer, fs, AnalysisSettings {});
+        for (const double semitones : { -24.0, -12.0, -7.0, -3.0, 3.0, 7.0, 12.0 })
+        {
+            const double scale = std::pow(2.0, semitones / 12.0);
+            for (const bool normalised : { false, true })
+            {
+                const auto out = render(buffer, *a, scale, normalised, (int) (0.7 * fs), 0.1 * fs);
+                const std::vector<float> body(out.begin() + 4410, out.end());
+                const double period = fs / (220.0 * scale);
+                double ein = 0.0, eout = 0.0;
+                for (size_t i = 0; i < body.size(); ++i)
+                {
+                    ein += (double) x[i + 8820] * x[i + 8820];
+                    eout += (double) body[i] * body[i];
+                }
+                std::cout << (kind == 0 ? "saw  " : "vowel") << " " << semitones << " st " << (normalised ? "symmetric" : "praat    ")
+                          << ": periodicity " << localPeriodicity(body, period) << ", ripple " << loudnessRipple(body, period)
+                          << ", level " << 10.0 * std::log10(eout / ein) << " dB\n";
+            }
+        }
+    }
+    // 本物の声：聞き比べの WAV（%TEMP%\madizer_diag\window_*.wav）と音量
+    const auto file = juce::File(__FILE__).getParentDirectory().getParentDirectory().getChildFile("external/World/test/vaiueo2d.wav");
+    if (! file.existsAsFile())
+        return;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const double rate = reader->sampleRate;
+    juce::AudioBuffer<float> audio(1, (int) reader->lengthInSamples);
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, false);
+    AnalysisSettings settings;
+    auto a = analyse(audio, rate, settings);
+    a = refinePitch(*a, PitchMethod::harvest, settings, {}, &audio);
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("madizer_diag");
+    dir.createDirectory();
+    double ein = 0.0;
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+        ein += (double) audio.getSample(0, i) * audio.getSample(0, i);
+    for (const double semitones : { -12.0, -7.0, 7.0, 12.0 })
+        for (const bool normalised : { false, true })
+        {
+            const auto out = render(audio, *a, std::pow(2.0, semitones / 12.0), normalised, audio.getNumSamples(), 0.0);
+            double eout = 0.0;
+            for (auto v : out)
+                eout += (double) v * v;
+            std::cout << "voice " << semitones << " st " << (normalised ? "symmetric" : "praat    ") << ": level "
+                      << 10.0 * std::log10(eout / ein) << " dB\n";
+            juce::AudioBuffer<float> b(1, (int) out.size());
+            b.copyFrom(0, 0, out.data(), (int) out.size());
+            auto f = dir.getChildFile("window_" + juce::String((int) semitones) + (normalised ? "_symmetric" : "_praat") + ".wav");
+            f.deleteFile();
+            juce::WavAudioFormat wav;
+            if (auto stream = f.createOutputStream())
+                if (auto* w = wav.createWriterFor(stream.get(), rate, 1, 24, {}, 0))
+                {
+                    stream.release();
+                    std::unique_ptr<juce::AudioFormatWriter> writer(w);
+                    writer->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+                }
+        }
+}
+
 TEST_CASE("resynth tables of neighbouring frames do not cancel when crossfaded", "[resynth]")
 {
     // 2026-12-12 夜の指摘「Resynth がガラガラ」：隣の刻みの θ が違うと、表を混ぜた途中で倍音が打ち消し合い 5 ms ごとに揺れた

@@ -46,6 +46,10 @@ public:
 
     static constexpr double dryFadeSeconds = 0.005;
 
+    // 試し（2026-12-15。窓を測って比べるため。製品では使わない）：有声の粒を左右対称のハン（半幅 1 周期）にし、
+    // √(高さの倍率) の補正をやめ、出力を重みの和（1 未満なら 1）で割る
+    bool normalisedWindows = false;
+
 private:
     // 今の読む位置が有声か（F0 があり、一番近い元のマークが 1 周期以内）
     static bool voicedAt(const Source& source, double sourcePosition);
@@ -55,6 +59,7 @@ private:
     // 先に書くのは長くても粒の右半分（元の周期 ÷ 粒を縮める倍率 ≦ 882 ÷ 0.125。無声は 12 ms）なので、16384 で足りる
     static constexpr int ringSize = 1 << 14;
     std::array<std::vector<float>, 2> ring;
+    std::vector<float> weights;   // 窓の重みの和（normalisedWindows のときに割る）
     std::int64_t outTime = 0, writtenEnd = -1;
     double nextSynth = 0.0;
     double lastSpacing = 0.0;   // 前の粒との間隔（出力のサンプル数。0 なら鳴らし始め）

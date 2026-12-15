@@ -9,6 +9,7 @@ void Psola::prepare()
 {
     for (auto& r : ring)
         r.assign((size_t) ringSize, 0.0f);
+    weights.assign((size_t) ringSize, 0.0f);
 }
 
 void Psola::reset()
@@ -16,8 +17,11 @@ void Psola::reset()
     // 読んだ所は 0 に戻しているので、汚れているのは「今」から「書いた一番先」までだけ。そこだけ消す
     // （リング全体を消すと、ノートのたびにオーディオスレッドで数百 KB を書くことになる）
     for (auto t = outTime; t <= writtenEnd; ++t)
+    {
         for (auto& r : ring)
             r[(size_t) (t & (ringSize - 1))] = 0.0f;
+        weights[(size_t) (t & (ringSize - 1))] = 0.0f;
+    }
     writtenEnd = outTime - 1;
     nextSynth = (double) outTime;
     lastSpacing = 0.0;
@@ -112,6 +116,7 @@ void Psola::addGrain(const Source& source, double centreOut, double leftOut, dou
             ring[(size_t) c][index] += w * readHermite(audio, c, from);
         if (channels == 1)
             ring[1][index] = ring[0][index];
+        weights[index] += gain != 0.0f ? w / gain : 0.0f;
         writtenEnd = juce::jmax(writtenEnd, t);
     }
 }
@@ -205,13 +210,17 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
             spacing = (0.008 + 0.004 * (double) random.nextFloat()) * fs * source.hostPerSource;   // 8〜12 ms
         // 左の幅は前の粒との間隔、右の幅は次の粒との間隔（隣どうしの窓が補い合う）
         const double previous = lastSpacing > 0.0 ? lastSpacing : spacing;
-        const double leftOut = juce::jlimit(1.0, maxWidth, juce::jmin(previous, leftLimit));
+        const bool symmetric = normalisedWindows && voiced;
+        // 試しの形：半幅は元の周期（出力のサンプル数。高さで変えず、フォルマントの倍率でも縮めない）
+        const double half = juce::jlimit(1.0, maxWidth, spacing * pitchScale);
+        const double leftOut = symmetric ? half : juce::jlimit(1.0, maxWidth, juce::jmin(previous, leftLimit));
         if (nextSynth - leftOut > (double) outTime)
             break;
-        const double rightOut = juce::jlimit(1.0, maxWidth, juce::jmin(spacing, rightLimit));
+        const double rightOut = symmetric ? half : juce::jlimit(1.0, maxWidth, juce::jmin(spacing, rightLimit));
         // 高くすると狭い窓で山の近くだけを多く並べるので、音量がおよそ √(高さの倍率) で上がる。有声の粒だけ割ってそろえる
         // （無声の粒は高さで間隔が変わらないので割らない。Praat はこの補正をしない）
-        addGrain(source, nextSynth, leftOut, rightOut, centre, factor, voiced ? (float) (1.0 / std::sqrt(pitchScale)) : 1.0f);
+        const float gain = voiced && ! normalisedWindows ? (float) (1.0 / std::sqrt(pitchScale)) : 1.0f;
+        addGrain(source, nextSynth, leftOut, rightOut, centre, factor, gain);
         spacing = juce::jmax(1.0, spacing);
         lastSpacing = spacing;
         lastVoiced = voiced;
@@ -219,9 +228,11 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
     }
 
     const size_t index = (size_t) (outTime & (ringSize - 1));
-    left = ring[0][index];
-    right = ring[1][index];
+    const float norm = normalisedWindows ? 1.0f / juce::jmax(1.0f, weights[index]) : 1.0f;
+    left = ring[0][index] * norm;
+    right = ring[1][index] * norm;
     ring[0][index] = ring[1][index] = 0.0f;
+    weights[index] = 0.0f;
     ++outTime;
 }
 } // namespace madizer
