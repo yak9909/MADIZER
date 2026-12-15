@@ -418,6 +418,9 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         rs.noise = (float) p.noise;
         rs.scatterRamp = 0.25;   // Resynth の案と同じ（いつも散らすと SPEED 100% で大きく劣化した）
     }
+    // 位相のそろえ：山にそろえるのはいつも、元の位相へ寄せるのは発音の頭の近く（3 ms 手前〜20 ms のあと＋10 ms で抜ける）
+    s.relativeLock = (float) p.phaseLock;
+    const AttackWeight pullWindow(m, p.onsetPull > 0.0 ? 20.0 : 0.0);
     // ループの継ぎ目：終わりの手前 F で、表を次に読む所の手前へ移していく（発振器は回したまま）
     Positions positions(m, g, path);
     bool wrapped = false;   // 一度ループで折り返したか（アタックは鳴らし始めの 1 回だけ）
@@ -430,6 +433,7 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         positions.next(pos, s.blendPosition, s.blendWeight);
         wrapped = wrapped || pos < previous;
         previous = pos;
+        s.absolutePull = p.onsetPull >= 2.0 ? 1.0f : (float) p.onsetPull * pullWindow.at(pos);   // 2 以上はいつも（調べ用）
         const float w = p.noiseSource == 0 ? (wrapped ? 0.0f : attack.at(pos)) : 1.0f;   // 元の残りの重み
         s.noise = bandNoise * (1.0f - w);
         const float v = synth.next(model, m.bands.get(), pos, s);
