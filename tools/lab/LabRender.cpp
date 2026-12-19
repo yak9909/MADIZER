@@ -220,47 +220,6 @@ juce::AudioBuffer<float> renderStretch(const Material& m, const Globals& g, doub
     return result;
 }
 
-// 発音の頭の前後で 1（倍音でない成分を元の残りにする）、離れると 0。頭の 3 ms 手前から入り、attack のあと attack/2 で抜ける
-struct AttackWeight
-{
-    std::vector<double> onsets;
-    double pre = 0.0, hold = 0.0, release = 0.0;
-
-    AttackWeight(const Material& m, double attackMs)
-    {
-        if (attackMs <= 0.0 || m.analysis == nullptr)
-            return;
-        for (const auto& o : m.analysis->onsets)
-            onsets.push_back((double) o.sample);
-        pre = 0.003 * m.sampleRate;
-        hold = attackMs * 0.001 * m.sampleRate;
-        release = 0.5 * hold;
-    }
-
-    float at(double pos) const
-    {
-        if (onsets.empty())
-            return 0.0f;
-        // pos より後ろで一番近い頭と、前で一番近い頭
-        auto it = std::upper_bound(onsets.begin(), onsets.end(), pos);
-        float w = 0.0f;
-        if (it != onsets.end())
-        {
-            const double d = *it - pos;   // 頭の手前
-            if (d < pre)
-                w = juce::jmax(w, (float) (1.0 - d / pre));
-        }
-        if (it != onsets.begin())
-        {
-            const double d = pos - *(it - 1);   // 頭のあと
-            if (d <= hold)
-                w = 1.0f;
-            else if (d < hold + release)
-                w = juce::jmax(w, (float) (1.0 - (d - hold) / release));
-        }
-        return w;
-    }
-};
 } // namespace
 
 ReadPath readPathFor(Method method, const Material& m, const Globals& g, double outRate)
@@ -401,16 +360,15 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         s.sourcePerHost = natural;
         s.harmonics = p.harmonics;
         s.noise = (float) p.noise;
-        // BLUR とループの継ぎ目（Additive と同じ「継ぎ目 ms」）。BLUR 0・ループなしなら 12/15 夕の聞き比べのときと同じ音。
-        // SPEED 100% 付近の粒の散らし方（scatterRamp・freeResidual）は 2026-12-16 に外したまま
-        s.blurSeconds = p.blurMs / 1000.0;
+        // 2026-12-16：12/15 夕の聞き比べのときの形（BLUR・継ぎ目の混ぜ合わせ・SPEED 100% 付近の扱いはなし）。読む位置だけループに従う
         Positions positions(m, g, path);
         for (int i = 0; i < len; ++i)
         {
             if ((i & 4095) == 0 && cancel)
                 return {};
-            double pos = 0.0;
-            positions.next(pos, s.blendPosition, s.blendWeight);
+            double pos = 0.0, unusedBlend = 0.0;
+            float unusedWeight = 0.0f;
+            positions.next(pos, unusedBlend, unusedWeight);
             float l = 0.0f, rr = 0.0f;
             rs.next(model, pos, advance, s, l, rr);
             out.setSample(0, i, l);
@@ -427,18 +385,16 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
     s.formant = f;
     s.sourcePerHost = natural;
     s.harmonics = p.harmonics;
-    const float bandNoise = p.noiseSource == 0 ? (float) p.noise : 0.0f;
-    s.noise = bandNoise;
+    s.noise = p.noiseSource == 0 ? (float) p.noise : 0.0f;
     s.blurSeconds = p.blurMs / 1000.0;
     s.phase = p.phase == 0 ? madizer::AdditiveSynth::Phase::source
                            : p.phase == 1 ? madizer::AdditiveSynth::Phase::random : madizer::AdditiveSynth::Phase::zero;
     synth.start(model, path.start, s);
-    // Residual：倍音でない成分を、今の Resynth と同じく残りを粒で読んで足す（倍音 0 本の Resynth）。
-    // 帯域の雑音のときも、発音の頭の前後（attackMs）だけは元の残りにする（初期値 0 で使わない。2026-12-16 に初期値を外した）
-    const AttackWeight attack(m, p.noiseSource == 0 ? p.attackMs : 0.0);
+    // Residual：倍音でない成分を、今の Resynth と同じく残りを粒で読んで足す（倍音 0 本の Resynth）
+    // 2026-12-16：12/15 夕の聞き比べのときの形（頭だけ元の残りにするアタック・継ぎ目の混ぜ合わせはなし）。読む位置だけループに従う
     madizer::Resynth residual;
     madizer::Resynth::Settings rs;
-    const bool useResidual = p.noise > 0.0 && (p.noiseSource == 1 || ! attack.onsets.empty());
+    const bool useResidual = p.noiseSource == 1 && p.noise > 0.0;
     if (useResidual)
     {
         residual.prepare(outRate);
@@ -450,28 +406,22 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         rs.harmonics = 0;
         rs.noise = (float) p.noise;
     }
-    // ループの継ぎ目：終わりの手前 F で、表を次に読む所の手前へ移していく（発振器は回したまま）
     Positions positions(m, g, path);
-    bool wrapped = false;   // 一度ループで折り返したか（アタックは鳴らし始めの 1 回だけ）
-    double previous = path.start;
     for (int i = 0; i < len; ++i)
     {
         if ((i & 4095) == 0 && cancel)
             return {};
-        double pos = 0.0;
-        positions.next(pos, s.blendPosition, s.blendWeight);
-        wrapped = wrapped || pos < previous;
-        previous = pos;
-        const float w = p.noiseSource == 0 ? (wrapped ? 0.0f : attack.at(pos)) : 1.0f;   // 元の残りの重み
-        s.noise = bandNoise * (1.0f - w);
+        double pos = 0.0, unusedBlend = 0.0;
+        float unusedWeight = 0.0f;
+        positions.next(pos, unusedBlend, unusedWeight);
         const float v = synth.next(model, m.bands.get(), pos, s);
         float l = v, rr = v;
         if (useResidual)
         {
             float nl = 0.0f, nr = 0.0f;
             residual.next(model, pos, advance, rs, nl, nr);
-            l += w * nl;
-            rr += w * nr;
+            l += nl;
+            rr += nr;
         }
         out.setSample(0, i, l);
         out.setSample(1, i, rr);

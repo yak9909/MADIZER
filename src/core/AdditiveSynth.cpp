@@ -114,7 +114,6 @@ void AdditiveSynth::prepare(double rate)
     ampFrom.assign(k, 0.0f);
     tmpA.assign(k, 0.0f);
     tmpB.assign(k, 0.0f);
-    tmpC.assign(k, 0.0f);
     tmpPhase.assign(k, 0.0f);
     for (int b = 0; b < bands; ++b)
     {
@@ -172,8 +171,7 @@ void AdditiveSynth::start(const HarmonicModel& m, double position, const Setting
     }
 }
 
-double AdditiveSynth::targetsAt(const HarmonicModel& m, const NoiseBands* noise, double position, const Settings& s, float* ampOut,
-                                float* bandOut)
+void AdditiveSynth::update(const HarmonicModel& m, const NoiseBands* noise, double position, const Settings& s)
 {
     const int frames = m.frames();
     double alpha = 0.0;
@@ -193,46 +191,18 @@ double AdditiveSynth::targetsAt(const HarmonicModel& m, const NoiseBands* noise,
         f0 = fa + (fb - fa) * alpha;
     else
         f0 = std::max(fa, fb);
-    const float a = (float) (1.0 - alpha);
-    for (int k = 0; k < (int) amp.size(); ++k)
-        ampOut[k] = (k < countA ? tmpA[(size_t) k] * a : 0.0f) + (k < countB ? tmpB[(size_t) k] * (1.0f - a) : 0.0f);
-    for (int b = 0; b < bands; ++b)
-    {
-        float target = 0.0f;
-        if (noise != nullptr && noise->frames > 0 && calib[(size_t) b] > 0.0f)
-        {
-            const int nf = juce::jlimit(0, noise->frames - 1, f), ng = juce::jlimit(0, noise->frames - 1, g);
-            const float r = noise->at(nf)[b] * a + noise->at(ng)[b] * (1.0f - a);
-            target = s.noise * r / calib[(size_t) b];
-        }
-        bandOut[b] = target;
-    }
-    return f0;
-}
-
-void AdditiveSynth::update(const HarmonicModel& m, const NoiseBands* noise, double position, const Settings& s)
-{
-    double f0 = targetsAt(m, noise, position, s, ampTarget.data(), gainTarget.data());
-    if (s.blendWeight > 0.0f)
-    {
-        // ループの継ぎ目：もう 1 つの位置の表と混ぜる（大きさは直線、F0 は両方が有声なら直線）
-        const float w = juce::jlimit(0.0f, 1.0f, s.blendWeight);
-        const double f0b = targetsAt(m, noise, s.blendPosition, s, tmpC.data(), gainBlend.data());
-        for (size_t k = 0; k < ampTarget.size(); ++k)
-            ampTarget[k] = ampTarget[k] * (1.0f - w) + tmpC[k] * w;
-        for (int b = 0; b < bands; ++b)
-            gainTarget[(size_t) b] = gainTarget[(size_t) b] * (1.0f - w) + gainBlend[(size_t) b] * w;
-        if (f0 > 0.0 && f0b > 0.0)
-            f0 = f0 + (f0b - f0) * w;
-        else if (w >= 0.5f)
-            f0 = f0b;
-    }
     if (f0 > 0.0)
         lastF0 = f0;
     const double outF0 = lastF0 * s.pitchScale;
     const int limit = outF0 > 0.0 ? juce::jmin((int) amp.size(), (int) std::floor(0.45 * hostRate / outF0)) : 0;
-    for (int k = limit; k < (int) amp.size(); ++k)
-        ampTarget[(size_t) k] = 0.0f;
+    const float a = (float) (1.0 - alpha);
+    for (int k = 0; k < (int) amp.size(); ++k)
+    {
+        float t = 0.0f;
+        if (k < limit)
+            t = (k < countA ? tmpA[(size_t) k] * a : 0.0f) + (k < countB ? tmpB[(size_t) k] * (1.0f - a) : 0.0f);
+        ampTarget[(size_t) k] = t;
+    }
     const double c = s.blurSeconds > 0.0 ? 1.0 - std::exp(-(double) block / (s.blurSeconds * hostRate)) : 1.0;
     int newActive = 0;
     const int previousActive = active;
@@ -265,8 +235,15 @@ void AdditiveSynth::update(const HarmonicModel& m, const NoiseBands* noise, doub
     // 倍音でない成分の大きさ
     for (int b = 0; b < bands; ++b)
     {
-        gainFrom[(size_t) b] = started ? gain[(size_t) b] : gainTarget[(size_t) b];
-        gain[(size_t) b] = gainTarget[(size_t) b];
+        float target = 0.0f;
+        if (noise != nullptr && noise->frames > 0 && calib[(size_t) b] > 0.0f)
+        {
+            const int nf = juce::jlimit(0, noise->frames - 1, f), ng = juce::jlimit(0, noise->frames - 1, g);
+            const float r = noise->at(nf)[b] * a + noise->at(ng)[b] * (1.0f - a);
+            target = s.noise * r / calib[(size_t) b];
+        }
+        gainFrom[(size_t) b] = started ? gain[(size_t) b] : target;
+        gain[(size_t) b] = target;
     }
     started = true;
 }

@@ -343,17 +343,15 @@ public:
                 case Method::resynth:
                     addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
                     addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
-                    addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
                     break;
                 case Method::additive:
-                    // 2026-12-16：ユーザーの指示で初期の音を 12/15 夕の聞き比べのときの形に戻した（NOISE の初期値は帯域の雑音、アタックは 0）
+                    // 2026-12-16：ユーザーの指示で 12/15 夕の聞き比べのときの形に戻した（NOISE の初期値は帯域の雑音、頭の元の残りはなし）
                     addSlider(i, U8("HARM（倍音の数）"), 1, 512, 1, 512, [&p](double v) { p.harmonics = (int) v; });
                     addSlider(i, "NOISE %", 0, 200, 1, 100, [&p](double v) { p.noise = v / 100.0; });
                     addCombo(i, U8("NOISE の作り方"), { U8("帯域の雑音（案）"), U8("元の残り（今の Resynth と同じ）") }, 0,
                              [&p](int v) { p.noiseSource = v; });
                     addSlider(i, U8("BLUR ms（ならし）"), 0, 300, 1, 0, [&p](double v) { p.blurMs = v; });
                     addCombo(i, U8("始めの位相"), { U8("元の位相"), U8("ばらばら"), "0" }, 0, [&p](int v) { p.phase = v; });
-                    addSlider(i, U8("アタック ms（頭だけ元の残り）"), 0, 120, 1, 0, [&p](double v) { p.attackMs = v; });
                     break;
                 case Method::harmor:
                     addSlider(i, U8("SHARP %（−：立ち上がりだけ ＋：山にもそろえる）"), -100, 100, 1, 100, [&p](double v) { p.harmorSharp = v / 100.0; });
