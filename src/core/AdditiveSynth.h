@@ -46,6 +46,10 @@ public:
         float noise = 1.0f;           // 倍音でない成分の大きさ（0〜2）
         double blurSeconds = 0.0;     // 倍音の大きさの時間のならし（1 次の平滑の時定数）
         Phase phase = Phase::source;
+        // ループの継ぎ目：blendWeight が 0 より大きいと、倍音と雑音の大きさ・F0 を blendPosition の所の値と混ぜる
+        // （発振器は回したまま、表だけをループの頭の手前へ移していく。Lab の Spec のループ。2026-12-15）
+        double blendPosition = 0.0;
+        float blendWeight = 0.0f;
     };
 
     void prepare(double hostRate);
@@ -55,6 +59,8 @@ public:
 
 private:
     void update(const HarmonicModel& m, const NoiseBands* noise, double position, const Settings& s);
+    // position の所の倍音の大きさ（ampOut、ナイキストで切る前）と帯の大きさ（bandOut）。戻り値は F0（無声は 0）
+    double targetsAt(const HarmonicModel& m, const NoiseBands* noise, double position, const Settings& s, float* ampOut, float* bandOut);
 
     static constexpr int block = 32;   // 大きさと速さを決め直す間隔（その間は大きさを直線で変える）
     double hostRate = 44100.0;
@@ -62,7 +68,7 @@ private:
     double lastF0 = 0.0;
     std::vector<std::complex<double>> osc, step;   // 倍音ごとの今の位相と 1 サンプルの回転
     std::vector<float> amp, ampTarget, ampFrom;    // 倍音ごとの大きさ（ならしたもの）、目標、ブロックの頭の値
-    std::vector<float> tmpA, tmpB, tmpPhase;
+    std::vector<float> tmpA, tmpB, tmpC, tmpPhase;
     int active = 0;   // 鳴らしている倍音の数
     int blockPos = 0;
     bool started = false;
@@ -80,7 +86,7 @@ private:
     };
     std::array<Biquad, bands> filters;
     std::array<float, bands> calib {};          // 単位の白色雑音を通したときの RMS
-    std::array<float, bands> gain {}, gainFrom {}, gainTarget {};
+    std::array<float, bands> gain {}, gainFrom {}, gainTarget {}, gainBlend {};
     juce::uint32 seed = 0x2468ace;
     float white();
 };

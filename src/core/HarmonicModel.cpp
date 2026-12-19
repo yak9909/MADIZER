@@ -108,6 +108,12 @@ bool HarmonicTableBuilder::build(const HarmonicModel& m, int frame, const Params
 {
     std::array<float, tableSize / 2> amps {}, phases {};
     const int n = partials(m, frame, p, amps.data(), phases.data(), tableSize / 2);
+    return buildFrom(amps.data(), phases.data(), n, table);
+}
+
+bool HarmonicTableBuilder::buildFrom(const float* amps, const float* phases, int n, float* table)
+{
+    n = juce::jmin(n, tableSize / 2 - 1);
     if (n < 1)
     {
         std::fill(table, table + tableSize, 0.0f);
