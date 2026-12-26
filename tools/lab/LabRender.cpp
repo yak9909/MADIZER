@@ -4,6 +4,7 @@
 
 #include "core/HarmonicModel.h"
 #include "core/Psola.h"
+#include "core/VoiceDsp.h"
 #include "core/Resynth.h"
 
 #include <signalsmith-stretch/signalsmith-stretch.h>
@@ -89,7 +90,7 @@ int outputLength(const Material& m, const Globals& g, const ReadPath& p, double 
 struct WaveFade
 {
     double length = 0.0, loopLength = 0.0, loopEnd = 0.0;
-    double correlation = 1.0;
+    double correlation = 1.0, start = 0.0;
 
     WaveFade(const Material& m, const ReadPath& p, double fraction)
     {
@@ -97,25 +98,13 @@ struct WaveFade
             return;
         loopLength = p.loopEnd - p.loopStart;
         loopEnd = p.loopEnd;
-        const double fade = juce::jmin(juce::jlimit(0.0, 1.0, fraction) * loopLength, p.loopStart);
+        start = p.start;
+        const double fade = juce::jlimit(0.0, 1.0, fraction) * loopLength;
         if (fade < 2.0)
             return;
         length = fade;
-        const int step = juce::jmax(1, (int) (fade / 1024.0));
-        double ab = 0.0, aa = 0.0, bb = 0.0;
-        for (double d = 0.0; d < fade; d += step)
-        {
-            float a = 0.0f, b = 0.0f;
-            for (int c = 0; c < m.audio.getNumChannels(); ++c)
-            {
-                a += readHermite(m.audio, c, p.loopEnd - fade + d);
-                b += readHermite(m.audio, c, p.loopStart - fade + d);
-            }
-            ab += (double) a * b;
-            aa += (double) a * a;
-            bb += (double) b * b;
-        }
-        correlation = aa > 1e-12 && bb > 1e-12 ? juce::jlimit(0.0, 1.0, ab / std::sqrt(aa * bb)) : 0.0;
+        correlation = madizer::fadeCorrelation(loopEnd, loopLength, fade, start, m.audio.getNumChannels(),
+                                                [&](int c, double pos) { return readHermite(m.audio, c, pos); });
     }
 
     float read(const Material& m, int channel, double pos) const
@@ -125,7 +114,7 @@ struct WaveFade
         const double t = (pos - (loopEnd - length)) / length;
         const double o = 0.5 * std::sin(juce::MathConstants<double>::pi * (t - 0.5));
         const double e = std::sqrt(juce::jmax(0.0, (1.0 - 2.0 * o * o * (1.0 - correlation)) / (2.0 * (1.0 + correlation))));
-        return (float) ((e - o) * readHermite(m.audio, channel, pos) + (e + o) * readHermite(m.audio, channel, pos - loopLength));
+        return (float) ((e - o) * readHermite(m.audio, channel, pos) + (e + o) * readHermite(m.audio, channel, madizer::fadeSource(pos, loopLength, start)));
     }
 };
 
@@ -174,7 +163,7 @@ float readBlend(const Material& m, int channel, double pos, double blendPos, flo
     return a * readHermite(m.audio, channel, pos) + b * readHermite(m.audio, channel, blendPos);
 }
 
-// STRETCH（Signalsmith。ブロック 120 ms・間隔 30 ms は presetDefault。D-097）。範囲を出力のレートに読み直してから伸ばす。
+// STRETCH（Signalsmith。製品と同じ窓と間隔）。範囲を出力のレートに読み直してから伸ばす。
 // ループのときは、読み直す所でループを折り返して（クロスフェードも入れて）から伸ばす
 juce::AudioBuffer<float> renderStretch(const Material& m, const Globals& g, double outRate, const std::atomic<bool>& cancel)
 {
@@ -210,9 +199,10 @@ juce::AudioBuffer<float> renderStretch(const Material& m, const Globals& g, doub
     if (cancel)
         return {};
     signalsmith::stretch::SignalsmithStretch<float> st(0x4d41);
-    st.presetDefault(channels, (float) outRate);
-    st.setTransposeFactor((float) g.pitchScale());
-    st.setFormantFactor((float) g.formant(), true);
+    madizer::configureVoiceStretch(st, channels, outRate, false);
+    st.setTransposeFactor((float) g.pitchScale(), madizer::voiceTonalityLimit(outRate, g.keep));
+    if (g.keep > 0.0 || std::abs(g.shift) >= 1e-3)
+        st.setFormantFactor((float) g.formant(), true);
     st.exact(in, inLen + pad, out, outLenFinal + padOut);
     juce::AudioBuffer<float> result(2, outLenFinal);
     for (int c = 0; c < 2; ++c)
@@ -323,7 +313,9 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
         psola.tuning.fadeSeconds = p.fadeMs / 1000.0;
         psola.tuning.dryAtAnySpeed = useShifted;
         psola.tuning.unvoicedGain = (float) juce::Decibels::decibelsToGain(p.unvoicedGainDb, -100.0);
-        const madizer::Psola::Source source { &m.audio, m.analysis.get(), outRate / m.sampleRate };
+        const WaveFade fade(m, path, g.waveFade);
+        const madizer::Psola::Source source { &m.audio, m.analysis.get(), outRate / m.sampleRate,
+                                              path.loopStart, path.loop ? path.loopEnd : 0.0 };
         for (int i = 0; i < len; ++i)
         {
             if ((i & 4095) == 0 && cancel)
@@ -337,8 +329,8 @@ juce::AudioBuffer<float> render(Method method, const Material& m, const Globals&
             }
             else
             {
-                dl = readHermite(m.audio, 0, pos);
-                dr = readHermite(m.audio, 1, pos);
+                dl = fade.read(m, 0, pos);
+                dr = fade.read(m, 1, pos);
             }
             float l = 0.0f, rr = 0.0f;
             psola.next(source, pos, advance, r, f, dl, dr, l, rr);

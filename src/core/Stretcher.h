@@ -6,7 +6,7 @@ namespace madizer
 {
 // ボイス 1 つのタイムストレッチ（Signalsmith Stretch、MIT。設計書 2026-12-12-playback-rework-design.md §1-3）。
 // 高さ（transpose）と長さ（入力と出力の数の比）を別々に決め、フォルマントを保つ・動かす。
-// 入力は素材の音を 1 サンプルずつ（素材のサンプルレートのまま）ボイスが詰め、出力はホストのサンプルレートで読む。
+// 入力は素材の音を 1 サンプルずつ（ホストのサンプルレートに変換して）ボイスが詰め、出力はホストのサンプルレートで読む。
 // 確保はすべて prepare で行い、オーディオスレッドでは確保しない
 class Stretcher
 {
@@ -33,7 +33,7 @@ public:
     int outputLatency() const;
     int inputLatency() const;   // 入力側の遅れ（入力のサンプル）
 
-    void setTranspose(double factor);
+    void setTranspose(double factor, float tonalityLimit = 0.0f);
     // フォルマント：compensate なら高さを変えても保ち、factor 倍に動かす。base は声の高さの目安（入力の 1 サンプルあたりの周期数、0 なら自動）
     void setFormant(double factor, bool compensate, double base);
 

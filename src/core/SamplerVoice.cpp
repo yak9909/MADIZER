@@ -1,3 +1,4 @@
+#include "core/VoiceDsp.h"
 #include "core/SamplerVoice.h"
 
 #include <cmath>
@@ -172,31 +173,12 @@ void SamplerVoice::prepareLoopFade()
     if (material == nullptr || spec.loop != RegionSpec::Loop::forward || spec.loopFade <= 0.0f)
         return;
     const double length = loopEnd - loopStart;
-    // 入ってくる側はループの開始の F 手前から読むので、素材の頭より前は使えない（その分だけ短くする）
-    const double fade = juce::jmin((double) juce::jlimit(0.0f, 1.0f, spec.loopFade) * length, loopStart);
+    const double fade = juce::jlimit(0.0f, 1.0f, spec.loopFade) * length;
     if (fade < 2.0)
         return;
     loopFadeLength = fade;
-    // 相関：出ていく側 [loopEnd − F, loopEnd) と入ってくる側 [loopStart − F, loopStart) を、多くても 1024 点に間引いて比べる
-    // （鳴らし始めにオーディオスレッドで、ボイスごとに計算する。UNI 16 × 8 音でも軽く済むよう少なく）
-    const auto& audio = material->audio;
-    const int channels = audio.getNumChannels();
-    const int step = juce::jmax(1, (int) (fade / 1024.0));
-    double ab = 0.0, aa = 0.0, bb = 0.0;
-    for (double d = 0.0; d < fade; d += step)
-    {
-        float a = 0.0f, b = 0.0f;
-        for (int c = 0; c < channels; ++c)
-        {
-            a += readChannel(c, loopEnd - fade + d);
-            b += readChannel(c, loopStart - fade + d);
-        }
-        ab += (double) a * b;
-        aa += (double) a * a;
-        bb += (double) b * b;
-    }
-    // 負の相関は 0 として扱う（等パワー。負のまま式に入れると e が大きくなりすぎる）
-    loopFadeCorrelation = aa > 1e-12 && bb > 1e-12 ? (float) juce::jlimit(0.0, 1.0, ab / std::sqrt(aa * bb)) : 0.0f;
+    loopFadeCorrelation = (float) fadeCorrelation(loopEnd, length, fade, startPosition, material->audio.getNumChannels(),
+                                                  [this](int c, double pos) { return readChannel(c, pos); });
 }
 
 bool SamplerVoice::loopFadeGains(double pos, float& out, float& in) const
@@ -241,8 +223,9 @@ void SamplerVoice::readSource(double pos, float& left, float& right)
     }
     else if (! loopFadeGains(pos, out, in))
         return;
-    const float l2 = readChannel(0, pos - offset);
-    const float r2 = channels > 1 ? readChannel(1, pos - offset) : l2;
+    const double incoming = fadeSource(pos, offset, startPosition);
+    const float l2 = readChannel(0, incoming);
+    const float r2 = channels > 1 ? readChannel(1, incoming) : l2;
     left = out * left + in * l2;
     right = out * right + in * r2;
 }
@@ -295,15 +278,18 @@ void SamplerVoice::advanceLoop()
             if (position >= loopEnd)
                 position = loopStart + std::fmod(position - loopStart, length);
         }
-        else if (direction > 0 && position >= loopEnd)
+        else
         {
-            position = juce::jmax(loopStart, loopEnd - std::fmod(position - loopEnd, length));
-            direction = -1;
-        }
-        else if (direction < 0 && position <= loopStart)
-        {
-            position = juce::jmin(loopEnd, loopStart + std::fmod(loopStart - position, length));
-            direction = 1;
+            // A region's end is exclusive. Fold large advances over both
+            // turns, including the case where the loop ends at the file edge.
+            const double high = juce::jmin(loopEnd, endPosition - 1.0);
+            const double span = high - loopStart;
+            if ((direction > 0 && position >= high) || (direction < 0 && position <= loopStart))
+            {
+                const double phase = std::fmod(direction > 0 ? position - loopStart : 2 * span + loopStart - position, 2 * span);
+                direction = phase < span ? 1 : -1;
+                position = loopStart + (direction > 0 ? phase : 2 * span - phase);
+            }
         }
     }
     // Trigger：ループしていないとき、範囲の終わりでちょうど 0 になるよう逆算してリリースに入る（D-022）
@@ -333,14 +319,9 @@ int SamplerVoice::gatherStretchInput(Stretcher& stretcher, int count)
             continue;
         }
         readSource(position, left[i], right[i]);   // ループのクロスフェードを含む
-        // 入力はホストのサンプルレートの音に読み直して渡す（1 入力で素材を sourcePerHost 進む。2026-12-13 の指摘「鳴るたびにズレた場所から、
-        // アタックも不安定」：前は素材のサンプルをそのままホストの音として渡し、素材とホストのレートが違うと要らない伸縮がかかった。
-        // 22.05 kHz の素材を 48 kHz で鳴らすと SPEED 100% でも 2.18 倍で、Signalsmith は 2 倍を超えると位相を乱数でばらすので、
-        // 押すたびに音が変わった）。伸び縮みの印：今いる区間の倍率で、素材を読む速さを割る（D-076。出力の長さが伸びる）
-        double advance = material->sampleRate / hostRate;
-        if (stretchMap != nullptr && ! stretchMap->stretch.empty())
-            advance /= juce::jmax(1e-3, stretchMap->stretchRate(position));
-        position += advance * direction;
+        // Keep the input at its native pitch. Markers change the number of frames
+        // consumed by the stretcher, never the sample-rate conversion ratio.
+        position += material->sampleRate / hostRate * direction;
         advanceLoop();
     }
     return count;
@@ -352,7 +333,8 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
 {
     const double sourcePerHost = material->sampleRate / hostRate;
     // 出力 1 に対する入力の数。入力はホストのサンプルレートに読み直してあるので、SPEED そのもの（100% で元の長さ）
-    const double rate = juce::jmax(0.0, (double) playback.speed);
+    const double speed = juce::jmax(0.0, (double) playback.speed);
+    const bool mapped = stretchMap != nullptr && ! stretchMap->stretch.empty();
     auto& stretcher = stretchPool->at(stretchSlot);
     // 裏で鳴らし始めの計算を待っている間は、置き場に触らず無音（ENV も進めない。立ち上がりを削らないため）
     if (stretchWaiting)
@@ -364,7 +346,7 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     const double pitchScale = ratio / sourcePerHost;
     if (! stretchStarted)
         stretcher.setStereo(material->audio.getNumChannels() > 1);   // モノラルの素材は 1 チャンネルで計算する
-    stretcher.setTranspose(pitchScale);
+    stretcher.setTranspose(pitchScale, voiceTonalityLimit(hostRate, playback.formantKeep));
     // compensate で高さを変えてもフォルマントを保ち、そこから (高さ)^(1 − KEEP) と SHIFT だけ動かす
     const double formant = std::pow(2.0, (double) playback.formantShift / 12.0)
                            * std::pow(pitchScale, 1.0 - (double) playback.formantKeep);
@@ -374,11 +356,19 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
         stretcher.setFormant(1.0, false, 0.0);
     else
         stretcher.setFormant(formant, true, spec.pitchHz > 0.0f ? (double) spec.pitchHz / hostRate : 0.0);   // 入力はホストのレート
-    stretchLag = stretcher.startLength(juce::jmax(0.01, rate));   // 今の速さでの遅れ（入力の数。カーソル用）
+    // The input head runs ahead of the analysis frame by inputLatency().
+    // Look up the marker at the frame centre, including across loop wraps.
+    const auto frameRate = [&]() {
+        if (! mapped)
+            return speed;
+        const auto centre = juce::jmax<std::int64_t>(0, stretchFed - stretcher.inputLatency());
+        const double at = stretchFed == 0 ? position : stretchHistory[(size_t) ((centre / stretchHistoryStep) % stretchHistorySize)];
+        return juce::jlimit(0.0, 8.0, speed / stretchMap->stretchRate(at));
+    };
     if (! stretchStarted)
     {
         stretchStarted = true;
-        const int n = stretcher.startLength(juce::jmax(0.01, rate));
+        const int n = stretchLag = stretcher.startLength(juce::jmax(0.01, frameRate()));
         if (stretchPool->requestStart(stretchSlot, gatherStretchInput(stretcher, n)))
         {
             stretchWaiting = true;   // 次のブロックから、計算が終わっていれば鳴らす
@@ -392,7 +382,9 @@ void SamplerVoice::renderStretch(juce::AudioBuffer<float>& out, int startSample,
     int done = 0;
     while (done < numSamples)
     {
-        const int n = juce::jmin(numSamples - done, Stretcher::maxOutput);
+        const double rate = frameRate();
+        stretchLag = stretcher.startLength(juce::jmax(0.01, rate));
+        const int n = juce::jmin(numSamples - done, mapped ? 64 : Stretcher::maxOutput);
         stretchDebt += rate * (double) n;
         const int inputs = juce::jmin(Stretcher::maxInput, (int) stretchDebt);
         stretchDebt -= inputs;
@@ -788,7 +780,7 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
     const double sourcePerHost = material->sampleRate / hostRate;
     const bool usePsola = playback.method == PlaybackMethod::psola && usesAnalysis();
     const bool useResynth = playback.method == PlaybackMethod::resynth && usesAnalysis();
-    const Psola::Source source { &material->audio, analysis.get(), 1.0 / sourcePerHost };
+    Psola::Source source { &material->audio, analysis.get(), 1.0 / sourcePerHost };
     const bool useWavetable = usesWavetable();
     const double step = stepPerSample();
     // 高さはブロックの中で変わらない（retune はブロックの頭）ので、倍率・フォルマント・波形テーブルの段はここで 1 回だけ決める
@@ -839,6 +831,8 @@ void SamplerVoice::renderAdd(juce::AudioBuffer<float>& out, int startSample, int
             // 元の音（Resample と同じ読み方）を渡す。高さそのまま・無声の所はこれを鳴らす（D-115）
             float dryLeft = 0.0f, dryRight = 0.0f;
             readSource(position, dryLeft, dryRight);
+            source.loopStart = loopStart;
+            source.loopEnd = looping && spec.loop == RegionSpec::Loop::forward ? loopEnd : 0.0;
             psola.next(source, position, advance * direction, pitchScale, formant, dryLeft, dryRight, left, right);
         }
         else if (harmonicModel != nullptr)

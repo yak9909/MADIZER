@@ -179,6 +179,37 @@ AdsrSettings flatEnv(float releaseSec = 0.0f)
 }
 } // namespace
 
+TEST_CASE("loop boundaries at the file edges remain playable", "[core][loop]")
+{
+    auto material = test::makeMaterial(counting(512), 48000.0);
+    RegionSpec r;
+    r.loopEnd = 512;
+    SamplerVoice v;
+    v.setSampleRate(48000.0);
+    SECTION("forward fade has no pre-roll and keeps its period")
+    {
+        r.loop = RegionSpec::Loop::forward;
+        r.loopFade = 0.25f;
+        v.noteOn(60, 1.0f, material, 1.0, flatEnv(), 1, r);
+        const auto y = voicePositions(v, 1050);
+        REQUIRE(y[383] == Approx(383.0f));
+        REQUIRE(std::abs(y[511] - y[512]) < 2.0f);
+        REQUIRE(y[512] == Approx(0.0f));
+        REQUIRE(y[1025] == Approx(1.0f));
+    }
+    SECTION("ping-pong turns at the last valid sample even for multi-turn steps")
+    {
+        r.loop = RegionSpec::Loop::pingPong;
+        r.playStart = r.loopStart = 508;
+        v.noteOn(60, 1.0f, material, 7.0, flatEnv(), 1, r);
+        const auto y = voicePositions(v, 200);
+        REQUIRE(v.isActive());
+        REQUIRE(y[3] == Approx(511.0f));
+        REQUIRE(y[4] == Approx(510.0f));
+        REQUIRE(y[6] == Approx(508.0f));
+    }
+}
+
 TEST_CASE("ping-pong loops turn around at both ends", "[core]")
 {
     auto material = test::makeMaterial(counting(1000), 48000.0);

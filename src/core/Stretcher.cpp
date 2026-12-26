@@ -1,3 +1,4 @@
+#include "core/VoiceDsp.h"
 #include "core/Stretcher.h"
 
 #include <signalsmith-stretch/signalsmith-stretch.h>
@@ -25,11 +26,8 @@ Stretcher& Stretcher::operator=(Stretcher&&) noexcept = default;
 
 void Stretcher::prepare(double hostRate)
 {
-    // ブロック 120 ms、間隔 30 ms（presetDefault と同じ。重なり 4 倍）。2026-12-12 夜の指摘「TIME STRETCH の質がゴミ」で、
-    // 軽さで選んだ 100/40（presetCheaper、重なり 2.5 倍）をやめた。Spinal も同じ Signalsmith Stretch を使っている（research/plugin-analysis.md §1-1）。
-    // splitComputation で計算を均す（サンプラーのボイスで一度に計算すると CPU が跳ねる：research/time-stretch-oss の HISE の実測）
-    impl->mono.configure(1, (int) (hostRate * 0.12), (int) (hostRate * 0.03), true);
-    impl->stereo.configure(2, (int) (hostRate * 0.12), (int) (hostRate * 0.03), true);
+    configureVoiceStretch(impl->mono, 1, hostRate, true);
+    configureVoiceStretch(impl->stereo, 2, hostRate, true);
     for (auto& v : impl->in)
         v.assign((size_t) maxInput, 0.0f);
     for (auto& v : impl->out)
@@ -68,7 +66,10 @@ void Stretcher::process(int inputCount, int outputCount)
 int Stretcher::outputLatency() const { return impl->active().outputLatency(); }
 int Stretcher::inputLatency() const { return impl->active().inputLatency(); }
 
-void Stretcher::setTranspose(double factor) { impl->active().setTransposeFactor((float) factor); }
+void Stretcher::setTranspose(double factor, float tonalityLimit)
+{
+    impl->active().setTransposeFactor((float) factor, tonalityLimit);
+}
 
 void Stretcher::setFormant(double factor, bool compensate, double base)
 {

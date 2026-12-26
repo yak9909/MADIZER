@@ -423,6 +423,23 @@ TEST_CASE("pitch marks follow the waveform smoothly, to a fraction of a sample (
     REQUIRE(median < 0.003);   // 0.3%（粗さが出始める 0.5〜1% より小さい）
 }
 
+TEST_CASE("PSOLA aligns weakly pitched audio when pitch marks drop out", "[psola]")
+{
+    Analysis missing;
+    missing.sampleRate = 48000;
+    missing.numSamples = 48000;
+    missing.f0.assign(201, 0.0f);
+    juce::AudioBuffer<float> audio(1, missing.numSamples);
+    juce::Random rng(42);
+    for (int i = 0; i < missing.numSamples; ++i)
+        audio.setSample(0, i, (float) std::sin(juce::MathConstants<double>::twoPi * i / 160.0)
+                              + 0.06f * (rng.nextFloat() - 0.5f));
+    const auto y = renderPsola(audio, missing, 1.0, 0.5, 1.0, 36000, 4800);
+    const double correlation = periodicity(y, 160);
+    INFO("300 Hz periodicity with no pitch marks: " << correlation);
+    REQUIRE(correlation > 0.98);
+}
+
 TEST_CASE("PSOLA output repeats cleanly at the target period (no roughness, 2026-12-12)")
 {
     const double fs = 44100.0;
@@ -808,7 +825,7 @@ TEST_CASE("resynthesis with one harmonic and no noise plays a sine at the key's 
     REQUIRE(jump < peak * 0.1f);   // 270 Hz の正弦波なら 1 サンプルの差は振幅の約 4%
 }
 
-TEST_CASE("stretch markers lengthen PSOLA without changing the pitch (D-076)")
+TEST_CASE("stretch markers lengthen PSOLA and STRETCH without changing the pitch (D-076)")
 {
     RegionMap map;
     map.stretch = { { 1000.0, 3000.0 }, { 2000.0, 4000.0 } };   // 0〜1000 を 3 倍、1000〜2000 は 1 倍
@@ -825,7 +842,8 @@ TEST_CASE("stretch markers lengthen PSOLA without changing the pitch (D-076)")
     engine.setMaterial(pool.get(id));
     engine.setAnalysis(analyse(pool.get(id)->audio, fs, AnalysisSettings {}));
     PlaybackSettings p;
-    p.method = PlaybackMethod::psola;
+    SECTION("PSOLA") { p.method = PlaybackMethod::psola; }
+    SECTION("STRETCH") { p.method = PlaybackMethod::resample; p.stretch = true; }
     engine.setPlayback(p);
     auto stretched = std::make_shared<RegionMap>();
     stretched->stretch = { { fs, 2.0 * fs } };   // 素材全体を 2 倍の長さに

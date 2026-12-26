@@ -30,6 +30,7 @@ public:
         const juce::AudioBuffer<float>* audio = nullptr;
         const Analysis* analysis = nullptr;
         double hostPerSource = 1.0;   // ホストのサンプルレート ÷ 素材のサンプルレート
+        double loopStart = 0.0, loopEnd = 0.0; // Forward loop, exclusive end
     };
 
     // sourcePosition：今の読む位置。advance：出力 1 サンプルで読む位置が進む量（向きを含む）。
@@ -82,6 +83,7 @@ private:
     bool lastVoiced = false;    // 前の粒が有声か（有声の始まりで、粒を元の印に合わせる）
     double wet = -1.0;          // 粒の音を混ぜる割合（0 で元の音。負なら鳴らし始めで、目標の値から始める）
     double dryGain = 1.0;       // 元の音に掛ける大きさ（Tuning::unvoicedGain へなめらかに寄せる）
+    double previousCentre = 0.0, previousFactor = 0.0;
     juce::Random random { 0x5053 };   // 無声の粒の間隔（種を決めて結果をそろえる）
 };
 } // namespace madizer

@@ -26,6 +26,8 @@ void Psola::reset()
     nextSynth = (double) outTime;
     lastSpacing = 0.0;
     lastVoiced = false;
+    previousFactor = 0.0;
+    random.setSeed(0x5053);
     wet = -1.0;
 }
 
@@ -116,6 +118,51 @@ float readHermite(const juce::AudioBuffer<float>& audio, int channel, double pos
     const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
     return ((c3 * t + c2) * t + c1) * t + y1;
 }
+
+// WSOLA for consonants and uncertain F0. Compare the incoming grain with
+// the previous grain's continuation, using one displacement for both ears.
+// Bound the work per grain and keep the search tied to the transport.
+double alignOverlap(const Psola::Source& source, double predicted, double continuation, double width)
+{
+    const auto& audio = *source.audio;
+    const int radius = (int) std::min(0.003 * source.analysis->sampleRate, width * 0.45);
+    if (radius < 2 || std::abs(predicted - continuation) < 0.5)
+        return predicted;
+    const int channels = std::min(2, audio.getNumChannels());
+    const int stride = std::max(1, radius / 24);
+    double best = 0.32;
+    int offset = 0;
+    const auto check = [&](int lag) {
+        const double centre = predicted + lag;
+        if (centre < width || centre >= audio.getNumSamples() || continuation < width || continuation >= audio.getNumSamples())
+            return;
+        double ab = 0, energy = 0;
+        for (int c = 0; c < channels; ++c)
+        {
+            const float* data = audio.getReadPointer(c);
+            for (int k = 0; k < 40; ++k)
+            {
+                const double d = width * (0.1 + 0.02 * k);
+                const double a = data[(int) (continuation - d)], b = data[(int) (centre - d)];
+                ab += a * b;
+                energy += a * a + b * b;
+            }
+        }
+        const double score = 2 * ab / (energy + 1e-10) - 0.08 * std::abs(lag) / radius;
+        if (score > best)
+        {
+            best = score;
+            offset = lag;
+        }
+    };
+    for (int lag = -radius; lag <= radius; lag += stride)
+        check(lag);
+    const int coarse = offset;
+    if (best > 0.32)
+        for (int lag = std::max(-radius, coarse - stride); lag <= std::min(radius, coarse + stride); ++lag)
+            check(lag);
+    return predicted + offset;
+}
 } // namespace
 
 void Psola::addGrain(const Source& source, double centreOut, double leftOut, double rightOut, double centreSource, double factor,
@@ -160,7 +207,9 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
     // 出力の時刻 nextSynth の粒は、粒の左の端に来たときに作る（読む位置は今の進み方で先を読む）
     for (int guard = 0; guard < 64; ++guard)
     {
-        const double predicted = sourcePosition + (nextSynth - (double) outTime) * advance;
+        double predicted = sourcePosition + (nextSynth - (double) outTime) * advance;
+        if (source.loopEnd > source.loopStart && predicted >= source.loopEnd)
+            predicted = source.loopStart + std::fmod(predicted - source.loopStart, source.loopEnd - source.loopStart);
         // 有声のときの周期（F0 から。Tuning::reach が 1 より大きければ、F0 が 0 の所も周期の位置の間隔から）
         const double nearPeriod = periodNear(source, predicted, tuning.reach);
         double centre = predicted, spacing = 0.0, leftLimit = maxWidth, rightLimit = maxWidth;
@@ -189,7 +238,9 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
                     else if (advance < 0.0 && markAt(index) < predicted && index + 1 < a.pitchMarks.size()
                              && markAt(index + 1) - predicted <= period)
                         ++index;
-                    nextSynth += (markAt(index) - predicted) / advance;   // 0 以下（過去の側）
+                    // At slow speeds, dividing by advance can move the first
+                    // grain dozens of periods into the past or future.
+                    nextSynth += (markAt(index) - predicted) / std::copysign(std::max(std::abs(advance), factor), advance);
                 }
                 else if (! lastVoiced && std::abs(advance) > 1.0e-3)
                 {
@@ -244,7 +295,14 @@ void Psola::next(const Source& source, double sourcePosition, double advance, do
         // 高くすると狭い窓で山の近くだけを多く並べるので、音量がおよそ √(高さの倍率) で上がる。有声の粒だけ割ってそろえる
         // （無声の粒は高さで間隔が変わらないので割らない。Praat はこの補正をしない）
         const float gain = voiced && ! normalisedWindows ? (float) (1.0 / std::sqrt(pitchScale)) : 1.0f;
-        addGrain(source, nextSynth, leftOut, rightOut, centre, factor, gain);
+        // Preserve the spectrum of unvoiced speech when moving formants.
+        const double readStep = voiced ? factor : sourcePerOut;
+        if (! voiced && ! lastVoiced && previousFactor > 0 && ! tuning.dryAtAnySpeed
+            && std::abs(advance - sourcePerOut) > 1e-6 && advance > 0)
+            centre = alignOverlap(source, predicted, previousCentre + previous * previousFactor, leftOut * readStep);
+        addGrain(source, nextSynth, leftOut, rightOut, centre, readStep, gain);
+        previousCentre = centre;
+        previousFactor = readStep;
         spacing = juce::jmax(1.0, spacing);
         lastSpacing = spacing;
         lastVoiced = voiced;
